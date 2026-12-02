@@ -1,0 +1,49 @@
+# Bakemonogatari Portable — engine research
+
+Notes and tools for understanding how *Bakemonogatari Portable* (PSP, 2012) works,
+with the long-term goal of a native PC reimplementation of its engine.
+
+**No game data is in this repository.** You need your own dump of the game. The
+scripts here only read files extracted from your copy.
+
+## Status
+
+| Area | State |
+|---|---|
+| Archives (`rom.cpk`, `exrom.cpk`) | Extracted with [AGTTeam/BakeTranslation](https://github.com/AGTTeam/BakeTranslation) |
+| File groups (CPK GTOC) | Decoded: every file belongs to one of 17 groups |
+| Original file names | 12,383 of 14,314 files named from the game's own name lists + EBOOT registry; the rest have no name anywhere in the game |
+| `#AMB` container | Decoded |
+| Scene command lists (`SCENE_*.amb`) | Layout decoded; opcode meanings in progress |
+| Models / motions / cameras / effects | Not yet |
+
+## Docs
+
+- [docs/file-system.md](docs/file-system.md): how the game stores and finds its files (CPK, groups, name lists, the EBOOT file registry).
+- [docs/formats.md](docs/formats.md): file types and the formats decoded so far.
+
+## Tools
+
+| Script | What it does |
+|---|---|
+| `tools/scripts/gtoc_dump.py` | Dumps a CPK's GTOC (group table) to JSON |
+| `tools/scripts/name_map.py` | Matches the game's name lists to the EBOOT's ID arrays → `id,name` CSV |
+| `tools/scripts/sort_files.py` | Hardlinks extracted files into `rom/<original path>` or `_unnamed/<group>/<type>/`, writes `index.csv` |
+| `tools/scripts/amb_list.py` | Lists the entries of `#AMB` containers |
+| `tools/ghidra/scripts/DumpAll.java` | Ghidra headless script: decompiles every function to one C file |
+
+## Reproducing
+
+Requirements: Python 3, the BakeTranslation tool (Python package `hacktools[psp,cli]`),
+and for the EBOOT work Ghidra 12.2 with [ghidra-allegrex](https://github.com/kotcrab/ghidra-allegrex).
+
+1. Put the ISO next to BakeTranslation as `bake.iso`, then run `python tool.py extract --iso --cpk`.
+2. Decrypt the EBOOT:
+   `python -c "from hacktools import psp; psp.decryptBIN('BakeData/extract/PSP_GAME/SYSDIR/EBOOT.BIN', 'EBOOT_dec.BIN')"`
+3. `python tools/scripts/gtoc_dump.py BakeData/extract/PSP_GAME/USRDIR/rom/rom.cpk gtoc_rom.json`
+4. `python tools/scripts/name_map.py BakeData/extract_CPK/rom EBOOT_dec.BIN names_rom.csv gtoc_rom.json`
+5. `python tools/scripts/sort_files.py BakeData/extract_CPK/rom gtoc_rom.json sorted names_rom.csv`
+
+Running Ghidra headless from a packaged Windows app (for example the Claude desktop app):
+set `APPDATA` and `LOCALAPPDATA` to a normal folder first, or its OSGi framework fails
+with "The data file must be inside the data dir".

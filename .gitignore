@@ -1,0 +1,17 @@
+# Whitelist only: this folder also holds the game ISO, extracted game data and
+# third-party tools, none of which may be committed.
+/*
+!/.gitignore
+!/README.md
+!/docs/
+!/tools/
+/tools/*
+!/tools/scripts/
+/tools/scripts/*
+!/tools/scripts/*.py
+!/tools/ghidra/
+/tools/ghidra/*
+!/tools/ghidra/scripts/
+/tools/ghidra/scripts/*
+!/tools/ghidra/scripts/*.java
+__pycache__/
