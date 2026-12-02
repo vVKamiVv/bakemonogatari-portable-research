@@ -64,15 +64,4 @@ All 1,800 scenes (6,468 commands) in the 12 files fit `size = 4 + count × 0x30`
 
 ### Opcodes
 
-Decoding in progress. Opcodes the preload pass treats as needing resources:
-
-| Opcode | Preload behaviour (what it loads) |
-|---|---|
-| `0x04`, `0x1D` | a motion for a participant (`args[0]` = motion index; `0x1D` takes `args[1]` for side 1 when ≥ 0) |
-| `0x0F`, `0x44` | a voice/line pair (`0x44` takes indices from `args[0..1]`) |
-| `0x11`, `0x2C`, `0x2D` | resource `args[0]` via loader `FUN_00059568` |
-| `0x14`, `0x15` | resource `args[0]` via loader `FUN_000592c8` (side 0 only) |
-| `0x35` | same as `0x14`, but only with probability `args[1]` % |
-| `0x36`, `0x37`, `0x3E`–`0x41` | indexed resources through lookup tables at `0x23d480` / `0x23d528` |
-| `0x39` | a random motion from a category (`args[0]` = side, `args[1]` = category or −1) |
-| `0x3C` | a motion picked through table `0x23d480` |
+See [scene-opcodes.md](scene-opcodes.md): the executor, the handler table and all 70 opcodes.

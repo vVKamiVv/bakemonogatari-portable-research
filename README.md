@@ -14,13 +14,14 @@ scripts here only read files extracted from your copy.
 | File groups (CPK GTOC) | Decoded: every file belongs to one of 17 groups |
 | Original file names | 12,383 of 14,314 files named from the game's own name lists + EBOOT registry; the rest have no name anywhere in the game |
 | `#AMB` container | Decoded |
-| Scene command lists (`SCENE_*.amb`) | Layout decoded; opcode meanings in progress |
+| Scene command lists (`SCENE_*.amb`) | Layout and all 70 opcodes decoded from the EBOOT's handlers; not yet checked in-game |
 | Models / motions / cameras / effects | Not yet |
 
 ## Docs
 
 - [docs/file-system.md](docs/file-system.md): how the game stores and finds its files (CPK, groups, name lists, the EBOOT file registry).
 - [docs/formats.md](docs/formats.md): file types and the formats decoded so far.
+- [docs/scene-opcodes.md](docs/scene-opcodes.md): how scenes run, and what every scene command does.
 
 ## Tools
 
@@ -30,7 +31,9 @@ scripts here only read files extracted from your copy.
 | `tools/scripts/name_map.py` | Matches the game's name lists to the EBOOT's ID arrays → `id,name` CSV |
 | `tools/scripts/sort_files.py` | Hardlinks extracted files into `rom/<original path>` or `_unnamed/<group>/<type>/`, writes `index.csv` |
 | `tools/scripts/amb_list.py` | Lists the entries of `#AMB` containers |
+| `tools/scripts/scene_dump.py` | Prints `SCENE_*.amb` scenes as named command lists |
 | `tools/ghidra/scripts/DumpAll.java` | Ghidra headless script: decompiles every function to one C file |
+| `tools/ghidra/scripts/DecompHandlers.java` | Ghidra headless script: decompiles every entry of a function-pointer table (used for the scene opcodes) |
 
 ## Reproducing
 
