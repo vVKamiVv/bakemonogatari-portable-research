@@ -11,6 +11,13 @@ Scenes are lists of 0x30-byte commands (layout in [formats.md](formats.md#scene-
   (0x00–0x45). Null entries are skipped. Commands with `start == −1` run in the setup pass.
 - **Preload pass:** before playback, `FUN_00054bdc` walks the commands and queues the motions, voices,
   sprites and particles they need.
+- **Scene length (END):** at scene start, `FUN_0004df48` finds the first `END` (0x01) command; its `start`
+  is the last frame (player+0x14). The frame counter stops there, so commands at that frame (including the
+  empty `END` handler) run once. The scene then holds its last frame while looping motions keep looping.
+  If the scene has a voice (0x0F / 0x44), `END.a0` is the number of frames to wait after the voice ends
+  (−1 = ignore the voice); without a voice it is forced to −1. Game code polls `FUN_0005604c` ("finished")
+  and moves on; the player does not loop or wait for input. *Checked in-game.*
+- **Frame rate:** one scene frame per game frame, 30 per second (a 90-frame scene lasted 3 s in-game).
 - **Durations:** a "dur" argument is a frame count. A value ≤ 0 applies the change at once. A value > 0
   starts a task (linked into `player+0xA8`) that interpolates linearly over that many frames.
 - **Camera cancel:** every camera command first cancels running camera animations (0x28, 0x42).
@@ -33,28 +40,28 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 
 | Op | Uses | Name | Args | Notes | Conf |
 |---|---:|---|---|---|---|
-| 01 | 1802 | `END` | – | Empty handler. It is the last command of all 1,800 scenes, and at/after every other command's start in 1,797. Read as the scene-end frame elsewhere (reader not found yet). | M |
+| 01 | 1802 | `END` | a0 frames to wait after the voice ends (−1 = don't wait) | Empty handler; its `start` is the scene length (see *Scene length* above). Last command of all 1,800 scenes. | H ✓ |
 | 00 0C 12 13 18 19 1C 23 26 2F | 0 | `NOP` | – | empty handlers | H |
 
 ### Characters
 
 | Op | Uses | Name | Args | Notes | Conf |
 |---|---:|---|---|---|---|
-| 04 | 105 | `MOTION_PLAY` | a0 motion index, a1 play mode, a2 blend frames | index into the character's motion table | H (mode/blend: M) |
-| 1D | 340 | `MOTION_PLAY_EX` | a0 motion, a1 alt motion for role 1 (≥0), a2 blend, a3 mode, a4 start frame | | H |
-| 3C | 113 | `MOTION_PLAY_TABLE` | a0 side, a1 index (per-character table), a2 alt, a3 blend, a4 mode, a5 start, a6 random start | | H |
+| 04 | 105 | `MOTION_PLAY` | a0 motion index, a1 mode, a2 blend frames | mode 0 = play once and hold the last frame, any other value = loop; blend = cross-fade from the previous motion over that many frames (≤ 1 = cut) | H (via 1D ✓) |
+| 1D | 340 | `MOTION_PLAY_EX` | a0 motion, a1 alt motion for role 1 (≥0), a2 blend, a3 mode, a4 start frame | mode/blend as 04. In-game: blend 30 ran a 30-frame cross-fade; mode 0 played frames 0→50 and held 50 | H ✓ |
+| 3C | 113 | `MOTION_PLAY_TABLE` | a0 side, a1 index (per-character table), a2 alt, a3 blend, a4 mode, a5 start, a6 random start | mode/blend as 04; a6 = 1: start at a random frame | H ✓ |
 | 39 | 32 | `RANDOM_MOTION` | a0 side, a1 category (<0 = default), a2 keep other actor visible | *side0*; up to 5 motions + face + camera preset; error "not found random motion category" | H |
 | 02 | 0 | `CHAR_SET_POS` | a0–a2 xyz, a3 dur, a4 relative, a5 other side | | H |
-| 1E | 326 | `CHAR_SET_POS_EX` | a0 target selector, a1–a3 offset, a4 frame, a5 mirror, a6 dur | | H |
+| 1E | 326 | `CHAR_SET_POS_EX` | a0 target selector, a1–a3 offset, a4 frame, a5 mirror, a6 dur | | H ✓ |
 | 17 | 0 | `CHAR_SET_ROT` | a0–a2 degrees XYZ, a3 other side | absolute | H |
-| 1F | 334 | `CHAR_SET_ROT_EX` | a0 selector, a1–a3 degrees, a4 mirror | absolute | H |
+| 1F | 334 | `CHAR_SET_ROT_EX` | a0 selector, a1–a3 degrees, a4 mirror | absolute; a2 = Y (facing) | H ✓ |
 | 03 | 0 | `CHAR_ROTATE` | a0–a2 degrees, a3 dur, a4 other side | relative | H |
 | 20 | 3 | `CHAR_ROTATE_EX` | a0 selector, a1–a3 degrees, a4 mirror, a5 dur | relative | H |
-| 1A | 341 | `CHAR_VISIBLE` | a0 side (0, 1, ≥2 = both), a1 visible | | H |
+| 1A | 341 | `CHAR_VISIBLE` | a0 side (0, 1, ≥2 = both), a1 visible | | H ✓ |
 | 31 | 5 | `CHAR_TINT` | a0 other side, a1–a3 RGB 0–255, a4 dur | | M |
-| 32 | 225 | `SET_FORMATION` | a0 1 = normal, 2 = swapped | *side0*; actors to preset slots (x = ±5) | M |
+| 32 | 225 | `SET_FORMATION` | a0 1 = normal, 2 = swapped | *side0*; actors to preset slots (x = ±5). Scenes usually re-place the actors right after, so the in-game test only showed a small shift | M |
 | 30 | 151 | `LOOK_AT` | a0 mode (0 off, 1 other's bone, 2 direction, 3 camera), a1 bone or numpad direction, a2 weight, a3 other side | | M |
-| 16 | 560 | `FACE_SET` | a0 part (1 eyes, 2 mouth, 3, 4), a1 pattern, a2 let motion drive face | texture-pattern swap; e.g. KAN scene 101 sets eye pattern 0→1→2→1→0 over frames 5–12, a blink | H (parts 3/4: M) |
+| 16 | 560 | `FACE_SET` | a0 part (1 eyes, 2 mouth, 3, 4), a1 pattern, a2 let motion drive face | texture-pattern swap; e.g. KAN scene 101 sets eye pattern 0→1→2→1→0 over frames 5–12, a blink. In-game: Hanekawa's eye pattern 13 = closed smile, 0 = open | H ✓ (parts 3/4: M) |
 | 3D | 19 | `FACE_SET_TABLE` | a0 side, a1 part, a2 table index, a3 flag | | H |
 | 38 | 0 | `AUTO_BLINK` | a0 enable, a1 pattern set | | H |
 
@@ -66,15 +73,15 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 |---|---:|---|---|---|---|
 | 05 | 0 | `CAMERA_SET` | a0–a2 target, a3–a5 eye, a6 roll, a7 FOV, a8 dur | | H |
 | 06 / 07 | 0 | `CAMERA_EYE` / `CAMERA_TARGET` | a0–a2 xyz, a3 dur, a4 relative | | H |
-| 21 | 218 | `CAMERA_EYE_REL` | a0–a2 offset, a3 frame, a4 mirror, a5 dur | relative to a character | H |
-| 24 | 214 | `CAMERA_TARGET_REL` | as 21 | | H |
+| 21 | 218 | `CAMERA_EYE_REL` | a0–a2 offset, a3 frame, a4 mirror, a5 dur | relative to a character; a2 = distance | H ✓ |
+| 24 | 214 | `CAMERA_TARGET_REL` | as 21 | a1 = height | H ✓ |
 | 22 | 27 | `CAMERA_EYE_BONE` | a0–a2 offset, a3 other side, a4 attach point, a5 mirror, a6 blend frames, a7 follow frames | tracks a bone | H |
 | 25 | 28 | `CAMERA_TARGET_BONE` | as 22 | | H |
 | 08 | 0 | `CAMERA_FOV` | a0 FOV, a1 dur, a2 relative | | H |
-| 27 | 197 | `CAMERA_FOV2` | a0 FOV, a1 relative, a2 dur | arg order differs from 08. **Verified in-game** (test 1): a0 is the FOV in degrees, stored at camera+0x80 (camera = `*(0x175270)` + 0x10) | H |
+| 27 | 197 | `CAMERA_FOV2` | a0 FOV, a1 relative, a2 dur | arg order differs from 08. In-game (test 1): a0 is the FOV in degrees, stored at camera+0x80 (camera = `*(0x175270)` + 0x10) | H ✓ |
 | 09 0A 0B | 0 | `CAMERA_PITCH/YAW/ROLL` | a0 degrees, a1 dur, a2 relative | | H |
 | 29 2A 2B | 3 | `CAMERA_PITCH/YAW/ROLL_EX` | a0 degrees, a1 relative, a2 dur, a3 negate for role 1 | | H |
-| 28 | 189 | `CAMERA_ANIM` | a0 camera animation id, a1 alt for role 1, a2 mode, a3 dur (≤0 = until cancelled), a4 start frame | plays a camera path | M |
+| 28 | 189 | `CAMERA_ANIM` | a0 camera animation id, a1 alt for role 1, a2 mode, a3 dur (≤0 = until cancelled), a4 start frame | plays a camera path. In-game: id 57 instead of 58 gave the other path's shot | H ✓ |
 | 42 | 7 | `CAMERA_ANIM_CHAR` | a0 side, a1 per-character index, a2 alt, a3 mode, a4 dur, a5 start | *side0* | M |
 
 ### Sound
@@ -87,8 +94,8 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | 34 | 0 | `LIPSYNC_ENABLE` | a0 | | H |
 | 0D | 206 | `SE_PLAY` | a0 sound id, a1 use character's bank | | H |
 | 0E | 0 | `SE_STOP` | as 0D | | H |
-| 3A | 16 | `STREAM_START` | – | *side0*; hides actors and stage, starts an audio stream (`AMFS` file) | M |
-| 43 | 0 | `STREAM_STOP` | – | | M |
+| 3A | 16 | `MOVIE_START` | – (args ignored) | *side0*; hides both actors and the stage and un-pauses a movie (CRI Sofdec, PSMF video). The movie is not named in the scene: it comes from the talk script (player+0x60, registry category 28 = 180 `.pmf` files) and is opened paused before the scene starts. In-game: TUB scene 52 plays `movie/TUB/w02_tub_mouth.pmf` (a lips close-up) at frame 120 | H ✓ |
+| 43 | 0 | `MOVIE_STOP` | – | stops the movie | M |
 
 ### Effects, sprites, stage
 
@@ -97,21 +104,42 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | 11 | 0 | `PARTICLE_PLAY` | a0 resource, a1–a3 position, a4 dur | | H |
 | 2C | 14 | `PARTICLE_PLAY_REL` | a0 resource, a1–a5 as 1E, a6 dur, a7 variant flag | | H (flag: L) |
 | 2D | 13 | `PARTICLE_ATTACH` | a0 resource, a1–a3 offset, a4 other side, a5 attach point, a6 mirror, a7 follow bone, a8 dur, a9 variant flag | | H |
-| 14 / 15 | 0 | `SPRITE_PLAY` / `_B` | a0 resource, a1 anim, a2 start, a3 dur, a4 layer | *side0*; two sprite classes, difference unknown | M |
+| 14 / 15 | 0 | `SPRITE_PLAY` / `_B` | a0 resource, a1 anim, a2 start, a3 dur, a4 layer | *side0*; class A / class B, see below | M |
 | 35 | 0 | `SPRITE_PLAY_RANDOM` | a0 resource, a1 chance %, a2/a3 delay range, a4/a5 duration range | | H |
 | 36 / 3E / 40 | 99 / 0 / 28 | `SPRITE_SHOW` | 36: a0 sub-anim+1, a1 resource, a2 anim, a3 start, a4 dur, a5 layer. 3E: a0 side, rest shifted by one, character table. 40: stage table | | M |
 | 37 / 3F / 41 | 241 / 5 / 0 | `SPRITE_SHOW_B` | as 36, plus a6 flag | | M |
-| 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; per-stage camera path or reset, stage variant, clear colour, fog/light | M |
+
+**Sprite classes.** Each pair is a class A (even: 14, 36, 3E, 40) and a class B (odd: 15, 37, 3F, 41)
+command. 36/3E/40 share one handler (0x52E94) and 37/3F/41 another (0x530D4); within a class they only differ
+in where the resource comes from. Both classes draw the same kind of sprite on the same layers (layer arg
+−2→2, −1→3, 0→10, 1→11, 2→12, 3→14). The difference: **class A shows the sprite frozen on its start frame;
+class B plays it**, or with a6 = 1 shows a meter driven by a counter at player+0x7E8 (probably button
+presses). In KYM scene 71 (the "變態" combo cut-in), 0x36 holds the sprite for 45 frames and 0x37 then plays
+it. In-game, changing that 0x36 into 0x37 made the sprite appear and move, where 0x36 showed a blank first
+frame. (Static analysis: high confidence; in-game: consistent, but not a clean A/B.)
+| 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; per-stage camera path or reset, stage variant, clear colour, fog/light. In-game: preset 49 instead of 51 switched the background lighting | M ✓ |
 | 1B | 39 | `STAGE_PARTS_VISIBLE` | a0 visible | | M |
 | 3B | 1 | `STAGE_ROT_Y` | a0 angle, a1 dur | *side0* | M |
 | 33 | 0 | `SET_CLEAR_COLOR` | a0–a3 RGBA | | M |
 
+## Checked in the running game
+
+✓ in the tables = changed live in PPSSPP, and the result matched. The method and log are in
+[testing.md](testing.md). All opcodes in the first two groups ran with exactly the arguments in the scene
+files.
+
+- **Effect confirmed (A/B or live state):** 01, 16, 1A, 1D (mode, blend; 04 and 3C call the same motion
+  function), 1E, 1F, 21, 24, 27, 28, 2E, 3A, 3C (index), and the sprite classes 36/37 (consistent, see above).
+  04 itself ran with its file arguments.
+- **Ran with the file's arguments, effect not A/B-tested:** 0D, 0F, 1B, 22, 25, 2D, 30, 32, 39, 3D, 42.
+- **Not reached:** 20, 2A, 2C, 3B (only in scene files of characters that are not loaded in the tutorial
+  battle); 31, 3F, 40, 44 (their scenes were injected but the commands were not caught); and every opcode
+  with 0 uses.
+
 ## Not yet verified
 
-- Only `CAMERA_FOV2` (0x27) has been checked in the running game so far; see [testing.md](testing.md) for the test loop and log.
-- Exact meaning of the motion "mode" and "blend" args: the decompiler lost the float registers.
-- The difference between the two sprite classes (0x14/0x15, 0x36/0x37).
-- What `STREAM_START` plays (BGM or another audio stream).
-- Where the scene length is read (0x01 `END`).
+- The effects of the "ran, not A/B-tested" opcodes above (bone cameras, particles, look-at, face tables).
+- Sprite class B's meter mode (a6 = 1) and what drives its counter.
+- Face parts 3 and 4 of `FACE_SET`.
 
 `tools/scripts/scene_dump.py` prints scenes with these names.

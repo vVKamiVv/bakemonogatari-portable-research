@@ -57,8 +57,28 @@ WebSocket debugger (`ws://127.0.0.1:<port>/debugger`, port 51171 here; check wit
   (VRAM +0 and +0x88000, 512×272 RGBA8888; one of them is on screen). `press BUTTON [N]` presses a PSP button
   (`circle` = confirm in this game, `cross` = back, `start`, `up`/`down`/...). Any other name sends that debugger
   event with optional JSON parameters, for example `hle.module.list` or `memory.read`.
-- **`tools/scripts/scene_trace.py PORT OPCODE [SECONDS]`:** puts a breakpoint on that opcode's handler and logs
-  every command the game runs with it (start frame and args) plus the camera FOV, then resumes.
+- **`tools/scripts/scene_trace.py PORT OPS ...`:** puts a breakpoint on each opcode's handler (`all` or a list
+  such as `0x27,0x1f`) and logs every command the game runs (side, start frame, args, camera FOV), then
+  resumes. Options:
+  - `--log FILE.jsonl`, `--shot DIR --delay SEC` (screenshot after each command), `--press circle:6` (press a
+    button every 6 s to keep the game moving), `--seconds S`, `--verbose`.
+  - `--set OP[@START]:ARG=VALUE` changes one argument of a command in memory just before its handler reads
+    it, so no ISO rebuild is needed. For example, `--set 0x1f@-1:2=0` turns a character that starts with its
+    back to the camera around. The original value is written back when the scene's `END` runs.
+  - `--inject TYPE:INDEX[:SLOT]` (repeatable, one per scene start) makes the game play another scene: it
+    breaks on the scene start `FUN_0004df48(player, desc)` and rewrites the descriptor (`desc[0]` 1 = common
+    file CMN, 0 = a character file; `desc[1]` = scene index; `desc[3]` = which of the two battle characters'
+    files, in the tutorial 0 = KYM/Araragi, 1 = TUB/Hanekawa). Motions and effects then load normally. It
+    does not always take effect on the next scene, so queue each scene twice.
+- **`tools/scripts/scene_state.py PORT [N INTERVAL]`:** prints the scene player (frame, END frame, END.a0,
+  movie index) and each character's motion state (frame, mode, loop count, blend counter).
+- **Debugger pitfalls (PPSSPP 1.20.4):**
+  - Do everything that needs breakpoints over one connection. Another client connecting or leaving can let a
+    stopped CPU run on, and a second tracer's cleanup removes breakpoints at the same addresses. So the
+    tracer takes screenshots and presses buttons itself.
+  - With many breakpoints, a stop that comes right after another one is sometimes not reported (for example
+    the sprite handlers right after `SCENE_PRESET`). Hook only the opcodes you are testing.
+  - `TaskStop`/killing a tracer skips its cleanup. The next tracer clears all breakpoints when it starts.
 - **Addresses at runtime:** the EBOOT module (`AMVIEWER4PSP`) loads at `0x08804000`, so runtime address =
   `0x08804000` + static address (for example, handler table `0x176F60` → `0x0897AF60`). The scene camera
   pointer is at static `0x175270`. Its FOV (float, degrees) is at `camera + 0x90`. Writing it with
@@ -66,10 +86,23 @@ WebSocket debugger (`ws://127.0.0.1:<port>/debugger`, port 51171 here; check wit
 - **Reaching a talk scene from a fresh memory stick:** press circle on the notices, `start` twice at the title,
   then New Game (はじめから) → new save data → "Back" → decline the install (いいえ) → `start` to skip the
   opening movie. The tutorial (会話劇指南) plays real scenes in the classroom with Hanekawa; about 50 circle
-  presses into it, a `CAMERA_FOV2` runs.
+  presses into it, a `CAMERA_FOV2` runs. Presses need about 10 frames (`duration` 10) to register.
+- **Replaying the same scenes:** "Continue" (つづきから) on that save restarts the tutorial, and it plays the
+  same scenes in the same order every time (CMN 0, 130, 116, 131, then TUB 52 about 20 presses in), so a
+  baseline run and a run with `--set` can be compared screenshot by screenshot. `game.reset` and a script that
+  recognises each menu screen from a reference screenshot get there in about 2.5 minutes.
 
 ## Test log
 
 | # | Change | Expected if the docs are right | Result |
 |---|---|---|---|
 | 1 | Every `CAMERA_FOV2` (0x27) FOV → 10, all 12 scene files (197 commands) | Most talk scenes cut to a heavy zoom where they normally set the field of view | **Confirmed** (2026-12-02, headless). In the tutorial, the handler ran for a command with `start` 50, `a0` = 10.0, `a1` = `a2` = 0; the camera FOV went from 35.0 to 10.0. On the same frame, the picture showed Hanekawa filling the screen, and writing 35.0 back into `camera+0x90` showed the whole classroom with her small. So `a0` is the camera's field of view in degrees, applied at once when `a2` (dur) is 0. |
+| 2 | Trace every command on the unmodified game (tutorial) | Commands run in file order at their `start` frame, with the file's args | **Confirmed.** Every traced run matched one scene exactly (CMN 0, 116, 130, 131, TUB 52), from the first command to `END`; 17 opcodes seen. |
+| 3 | TUB 52 live: `1F@-1` a2 180→0; `1A@50` a1 1→0; `16@170` a1 13→0 | She faces the camera; Araragi disappears; her eyes open | **Confirmed**, all three (baseline vs changed screenshots of the same moment). |
+| 4 | TUB 52 live: `28@0` a0 58→57; `21@50/51` a2 45→90; `24@170` a1 14→0 | Other camera path; camera further away; camera aims lower | **Confirmed**: the frame-0 shot became the legs shot, Araragi appeared full-body and small, the last shot showed the floor. |
+| 5 | TUB 52 live: `1D@0` a2 0→30 (blend), a3 1→0 (mode) | 30-frame cross-fade; play once and hold | **Confirmed** from motion state: the blend counter ran 1→29 over 30 frames; mode 0 motions played to the last frame (50/50) and held it, mode 1 loops (loop count kept rising). |
+| 6 | Scene length (`scene_state.py` during the tutorial) | Frame stops at `END.start`; END.a0 used only with a voice | **Confirmed**: END frames 45/90/120/200 were never passed; `end_a0` = file value for scenes with a voice (0, −1), −1 for the voiceless CMN 116. |
+| 7 | `MOVIE_START` (0x3A, was STREAM_START) in TUB 52 | Something plays | **A movie**: at frame 120 the 3D scene is replaced by a 2D lips close-up; player movie index 3 = registry category 28 entry 3 = `movie/TUB/w02_tub_mouth.pmf`. |
+| 8 | TUB 52 live: `1E@50` a1 23→13; `3C@50` a1 7→44; `2E@170` a0 51→49; `32@-1` a0 1→2 | Araragi moves; other pose; other lighting; actors swap | **Confirmed** for the first three. Formation: only a small shift, because the scene re-places both actors right after. |
+| 9 | `--inject` CMN 100, 108, 117, KYM 71, TUB 1, TUB 60 | The injected scenes' commands run | **Confirmed** for 04, 0D, 1B, 22, 25, 2D, 30, 3D, 42 (file args). 31, 3F, 40, 44 not caught. |
+| 10 | KYM 71: change its `SPRITE_SHOW` (0x36, class A) into 0x37 (class B); frame-45 0x37 → NOP | B plays the sprite, A holds the start frame | **Consistent**: as class A only a blank start frame showed; as class B the blob sprite appeared and moved. Not a clean A/B, because the tutorial cuts the scene short. |
