@@ -14,7 +14,7 @@ scripts here only read files extracted from your copy.
 | File groups (CPK GTOC) | Decoded: every file belongs to one of 17 groups |
 | Original file names | 12,383 of 14,314 files named from the game's own name lists + EBOOT registry; the rest have no name anywhere in the game |
 | `#AMB` container | Decoded |
-| Scene command lists (`SCENE_*.amb`) | Layout and all 70 opcodes decoded from the EBOOT's handlers; not yet checked in-game |
+| Scene command lists (`SCENE_*.amb`) | Layout and all 70 opcodes decoded from the EBOOT's handlers; first one (`CAMERA_FOV2`) confirmed in-game |
 | Models / motions / cameras / effects | Not yet |
 
 ## Docs
@@ -22,7 +22,7 @@ scripts here only read files extracted from your copy.
 - [docs/file-system.md](docs/file-system.md): how the game stores and finds its files (CPK, groups, name lists, the EBOOT file registry).
 - [docs/formats.md](docs/formats.md): file types and the formats decoded so far.
 - [docs/scene-opcodes.md](docs/scene-opcodes.md): how scenes run, and what every scene command does.
-- [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP, with a test log.
+- [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP (also fully headless), with a test log.
 
 ## Tools
 
@@ -34,6 +34,8 @@ scripts here only read files extracted from your copy.
 | `tools/scripts/amb_list.py` | Lists the entries of `#AMB` containers |
 | `tools/scripts/scene_dump.py` | Prints `SCENE_*.amb` scenes as named command lists |
 | `tools/scripts/scene_patch.py` | Changes one argument of matching scene commands (same file size), for testing |
+| `tools/scripts/ppsspp_dbg.py` | Minimal PPSSPP WebSocket-debugger client: screenshots, button presses, raw events |
+| `tools/scripts/scene_trace.py` | Logs every scene command of one opcode the running game executes (breakpoint on its handler) |
 | `tools/ghidra/scripts/DumpAll.java` | Ghidra headless script: decompiles every function to one C file |
 | `tools/ghidra/scripts/DecompHandlers.java` | Ghidra headless script: decompiles every entry of a function-pointer table (used for the scene opcodes) |
 

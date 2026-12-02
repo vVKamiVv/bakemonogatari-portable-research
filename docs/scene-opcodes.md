@@ -71,7 +71,7 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | 22 | 27 | `CAMERA_EYE_BONE` | a0–a2 offset, a3 other side, a4 attach point, a5 mirror, a6 blend frames, a7 follow frames | tracks a bone | H |
 | 25 | 28 | `CAMERA_TARGET_BONE` | as 22 | | H |
 | 08 | 0 | `CAMERA_FOV` | a0 FOV, a1 dur, a2 relative | | H |
-| 27 | 197 | `CAMERA_FOV2` | a0 FOV, a1 relative, a2 dur | arg order differs from 08 | H |
+| 27 | 197 | `CAMERA_FOV2` | a0 FOV, a1 relative, a2 dur | arg order differs from 08. **Verified in-game** (test 1): a0 is the FOV in degrees, stored at camera+0x80 (camera = `*(0x175270)` + 0x10) | H |
 | 09 0A 0B | 0 | `CAMERA_PITCH/YAW/ROLL` | a0 degrees, a1 dur, a2 relative | | H |
 | 29 2A 2B | 3 | `CAMERA_PITCH/YAW/ROLL_EX` | a0 degrees, a1 relative, a2 dur, a3 negate for role 1 | | H |
 | 28 | 189 | `CAMERA_ANIM` | a0 camera animation id, a1 alt for role 1, a2 mode, a3 dur (≤0 = until cancelled), a4 start frame | plays a camera path | M |
@@ -108,7 +108,7 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 
 ## Not yet verified
 
-- None of this has been checked against the running game yet; see [testing.md](testing.md) for the test loop and log.
+- Only `CAMERA_FOV2` (0x27) has been checked in the running game so far; see [testing.md](testing.md) for the test loop and log.
 - Exact meaning of the motion "mode" and "blend" args: the decompiler lost the float registers.
 - The difference between the two sprite classes (0x14/0x15, 0x36/0x37).
 - What `STREAM_START` plays (BGM or another audio stream).
