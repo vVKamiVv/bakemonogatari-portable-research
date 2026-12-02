@@ -22,6 +22,7 @@ scripts here only read files extracted from your copy.
 - [docs/file-system.md](docs/file-system.md): how the game stores and finds its files (CPK, groups, name lists, the EBOOT file registry).
 - [docs/formats.md](docs/formats.md): file types and the formats decoded so far.
 - [docs/scene-opcodes.md](docs/scene-opcodes.md): how scenes run, and what every scene command does.
+- [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP, with a test log.
 
 ## Tools
 
@@ -32,6 +33,7 @@ scripts here only read files extracted from your copy.
 | `tools/scripts/sort_files.py` | Hardlinks extracted files into `rom/<original path>` or `_unnamed/<group>/<type>/`, writes `index.csv` |
 | `tools/scripts/amb_list.py` | Lists the entries of `#AMB` containers |
 | `tools/scripts/scene_dump.py` | Prints `SCENE_*.amb` scenes as named command lists |
+| `tools/scripts/scene_patch.py` | Changes one argument of matching scene commands (same file size), for testing |
 | `tools/ghidra/scripts/DumpAll.java` | Ghidra headless script: decompiles every function to one C file |
 | `tools/ghidra/scripts/DecompHandlers.java` | Ghidra headless script: decompiles every entry of a function-pointer table (used for the scene opcodes) |
 

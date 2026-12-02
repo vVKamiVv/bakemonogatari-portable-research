@@ -108,8 +108,7 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 
 ## Not yet verified
 
-- None of this has been checked against the running game (for example by editing a scene and watching it
-  in PPSSPP).
+- None of this has been checked against the running game yet; see [testing.md](testing.md) for the test loop and log.
 - Exact meaning of the motion "mode" and "blend" args: the decompiler lost the float registers.
 - The difference between the two sprite classes (0x14/0x15, 0x36/0x37).
 - What `STREAM_START` plays (BGM or another audio stream).
