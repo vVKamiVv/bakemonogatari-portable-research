@@ -116,11 +116,52 @@ The bar moves over 30 frames (`FUN_00037114`). In the tutorial it stops at ±999
 
 **The gauge** (player +0x10, 0–1000): every card adds its power (+0x16) × the same factor.
 
-**Specials:** with a full gauge (1000), △ starts the player's special (choice 4). The gauge is emptied and the
-special runs as a chain of steps (player +0x24 = 0, 1, 2, …). Each step plays system lines (36 or 38, 0, then line
-step − 1 from slot 10, and line 4 at the end) and asks for buttons (input mode 5: face buttons, L, R, L + R). When
-it ends, `FUN_0003a7e0` pushes the bar by 667 if the chain reached step 2 or 3 and succeeded, capped at ±999. It
-pushes by 2000 (a win) at step 4.
+**Specials:** with a full gauge (1000), △ starts the player's special (choice 4). See [Specials](#specials) for
+the timed presses, counters and pushes.
+
+## Specials
+
+A special is a chain of steps (player +0x24 = 0 … 4, then 5 = over). `FUN_000368dc` plays each step's scene and
+advances the step (`FUN_0003cdc0`); the battle runs states 9–0xB meanwhile (`FUN_00035e7c`, `FUN_000394d4`).
+
+1. Step 0: system line 36 (TUB: 38) plays and the gauge empties.
+2. Presses 1–3: during each of the next three scenes (system line 0, then lines 1 and 2 from slot 10) the attacker
+   gets one **timed press** (`FUN_000307c8`, `FUN_00030efc`). When the scene ends, a landed press pushes the bar
+   (`FUN_0003a7e0`): 667 toward the opponent after presses 1 and 2, stopping at ±999, and 2000 after press 3, which
+   wins. Each push adds 125 to the defender's gauge (`FUN_0003d490`). A missed press ends the special (state 0xB).
+3. After press 3, line 3 plays and the special is over. The turn passes either way.
+
+**The timed press** comes from ID14307 (talk db slot 34): u32 count 11, then per character (talk db order: KYM,
+HTG, MYO, KAN, NAD, TUB, BLK, KRN, TUK, MEM, SNB) three `{button, frame, width}` triples of s32, one per press. t
+counts frames from the start of the press (+0x54):
+
+| button | Press | Lands when |
+|---|---|---|
+| 0–6 | △, ○, ✕, □, L, R, L + R (input codes 8, 9, 10, 11, 14, 15, 16) | frame − width < t < frame + 2 |
+| 7–13 | the same buttons, the wide window | frame − 39 < t < frame + width |
+
+The right button outside the window, or a wrong button inside it, misses (+0x5C = 2). For example, KYM's presses
+are ○ at frames 240 and 124 (width 8), then ○ in the wide window at 139 (width 70). The input codes come from the
+hand-card buttons (`FUN_0003d6c4`: 8 = △, `FUN_0003d6f0`: 9 = ○, `FUN_0003d71c`: 10 = ✕, `FUN_0003d748`: 11 = □).
+Codes 14 and 15 are taken as L and R, since 16 also counts when both are held; which is which is not checked.
+
+**Counters:** if the defender's gauge is full (`FUN_0003d58c`), the defender gets a press of its own with each of
+the attacker's (`FUN_0003039c`, `FUN_00030628`: input code 8, △). If it lands (+0x6C = 1), both gauges empty and
+both sides race through 12 button prompts (`FUN_00036064`, `FUN_00030a6c`, `FUN_00031438`). The prompts are one
+random face button, with two of the defender's swapped for another. The first to finish wins, else whoever pressed
+more. If the attacker wins, the press counts as landed (`FUN_0003a7e0` with 1). If the defender wins, the attacker's
+special ends and the defender's starts (`FUN_0003c970`), and the bar stops at ±999.
+
+**The CPU** (`FUN_00030efc`, `FUN_00030628`, `FUN_00031438`) lands a timed press with odds +8 / +0xA / +0xC of its
+AI record, rolled at the window's frame. It counters with odds +2 and makes each race press with odds +4 per
+frame. In the tutorial the CPU always lands its presses. A CPU only starts specials and counters against KYM
+(player +0x5AC, `FUN_0003c048`), and never when setup word 5 is 29 (player +0x5A8, `FUN_0003d1ac`; battle 3:3).
+
+A story battle's AI record (`FUN_0004cdf4`, `FUN_0004d818`) is one of five records from 0x10 + (chapter − 1) ×
+0x14 + battle × 5 (chapter 0: from 0xB): the one whose +0 matches the lowest bit set in `FUN_0004cdb0`'s mask.
+That mask is 0x40 (record id 6) while setup words +0x134 and +0x138 are 0. They are 0 after a reset; what sets
+them is not found yet. The id-6 records have counter 50, special 50 and presses 80 / 80 / 80. The race odds grow
+from 1 (chapter 0) and 12 (chapter 1) to 20 (chapter 5).
 
 **Winning** (`FUN_0003b210`, at the end of every turn): the battle ends when the bar is at ±1000. Plus means side 0
 wins, minus side 1. Battle +0x4DC becomes the winner (it starts at 3 = none) and +0x4E0 records how the battle
@@ -154,8 +195,8 @@ chapter and battle):
    does. Then with odds +0x1E the strongest (+0x14), or with odds +0x1E + +0x20 the one with the most power
    (+0x16), or else any of them. Ties are broken at random.
 
-`FUN_0003e3a4` runs first. The special: a CPU playing against KYM (player +0x5AC) starts it with odds +6 when
-`FUN_0003d564` allows (not read yet). Otherwise, with odds +0x10 (or +0x12), it picks a card that passes
+`FUN_0003e3a4` runs first. The special: a CPU playing against KYM (player +0x5AC) starts it with odds +6 when its
+gauge is full (`FUN_0003d564`). Otherwise, with odds +0x10 (or +0x12), it picks a card that passes
 `FUN_0004b3b0` (line +0x1F set, cost ≤ gauge). What that choice does is not known yet.
 
 ## The player object
@@ -248,8 +289,9 @@ played by `battle_trace.py --auto --no-tutorial`. It took 14 rounds and TUB won:
 
 - **Bar:** all 20 normal exchanges moved the bar exactly as the formula predicts (for example TUB's first card:
   230 × 120 % × 1.2 = −331, then KYM's card 7: 170 × 100 % × 1.2 = +204).
-- **Specials:** KYM's (the autoplay pressed ○ in its button steps) stopped at step 2 and did not move the bar.
-  TUB's reached step 3 and pushed the bar from −858 to −999.
+- **Specials:** KYM's (the autoplay pressed ○ every 1.5 s) missed press 1 and did not move the bar. TUB's landed
+  press 1, which pushed the bar from −858 to −999 (667, stopped at −999), then missed press 2. The second run
+  (`--draws`) went the same way: −818 to −999, and KYM's gauge rose from 150 to 275 (+125).
 - **The end:** TUB's next normal card took the bar to −1000. +0x4DC became 1 (side 1 won) and slot 14 played
   TUB's line 18.
 
@@ -267,8 +309,8 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 
 ## Not yet known
 
-- The special's button steps (which buttons, how the game judges them), choices 2 and 5, and the bonus rules in
-  practice.
+- A timed press checked live at the frame level, the counter and the 12-press race in play, choices 2 and 5,
+  and the bonus rules in practice.
 - How the AI record is picked outside story battles (`FUN_0004cdb0`, `FUN_0004ced0`, `FUN_0004cf7c`), the combo
   rules, and the system lines' meanings (only their slots are known).
 - Who attacks first: side 1 did in every traced battle (`FUN_000353a4`).

@@ -49,6 +49,25 @@ impl Battle {
         f
     }
 
+    /// A special (FUN_000394d4, FUN_0003a7e0): the gauge empties, then up to three timed presses (ID14307). Each
+    /// landed press pushes the bar toward the other side's end: 667 for presses 1 and 2 (stopping at ±999), 2000
+    /// for press 3 (a win). Each push gives the defender 125 gauge. The first missed press ends it. Returns the
+    /// presses landed.
+    pub fn special(&mut self, side: usize, mut hit: impl FnMut(usize) -> bool) -> usize {
+        self.gauge[side] = 0;
+        for press in 1..=3 {
+            if !hit(press) {
+                return press - 1;
+            }
+            let push = if press == 3 { 2000 } else { 667 };
+            let bar = self.bar + if side == 0 { push } else { -push };
+            let cap = if press == 3 { END } else { END - 1 };
+            self.bar = bar.clamp(-cap, cap);
+            self.gauge[side ^ 1] = (self.gauge[side ^ 1] + 125).min(FULL);
+        }
+        3
+    }
+
     /// FUN_0003b210: the winning side once the bar is at an end.
     pub fn winner(&self) -> Option<usize> {
         match self.bar {
@@ -138,12 +157,43 @@ impl Hand {
     }
 }
 
+/// A CPU's AI record (ID14282: u32 count, then 0x28-byte records), odds in percent.
+pub struct Ai {
+    /// +2: counter another player's special (FUN_00030628)
+    pub counter: i16,
+    /// +6: start a special with a full gauge (FUN_0003e3a4)
+    pub special: i16,
+    /// +8, +0xA, +0xC: land the special's timed press 1, 2, 3 (FUN_00030efc)
+    pub press: [i16; 3],
+}
+
+/// FUN_0004cdf4 -> FUN_0004d818, a story battle: of the five records from 0x10 + (chapter − 1) × 0x14 +
+/// battle × 5 (chapter 0: from 0xB), the one whose +0 is 6. shortcut: that id comes from setup words +0x134 and
+/// +0x138 (`FUN_0004cdb0`), taken as 0 as after a reset; what sets them is not found yet.
+pub fn story_ai(table: &[u8], chapter: i32, battle: i32) -> Option<Ai> {
+    let base = match chapter {
+        0 => 0xB,
+        1..=5 if (0..4).contains(&battle) => 0x10 + (chapter - 1) * 0x14 + battle * 5,
+        _ => return None,
+    } as usize;
+    let s =
+        |r: usize, o: usize| i16::from_le_bytes([table[4 + r * 0x28 + o], table[5 + r * 0x28 + o]]);
+    let r = (base..base + 5).find(|&r| s(r, 0) == 6)?;
+    Some(Ai {
+        counter: s(r, 2),
+        special: s(r, 6),
+        press: [s(r, 8), s(r, 0xA), s(r, 0xC)],
+    })
+}
+
 /// A battle setup (0x128 bytes): the characters of side 0 and 1, the chapter, the other-battle index (-1 for a
 /// story battle), the battle number and the tutorial flag.
 pub struct Setup {
     /// word 0: 2 = a story battle
     pub mode: i32,
     pub chr: [usize; 2],
+    /// words 4 and 5: each side's model; side 1's 29 turns the CPU's specials off (FUN_0003d1ac, player +0x5A8)
+    pub models: [i32; 2],
     pub chapter: i32,
     pub other: i32,
     pub battle: i32,
@@ -166,6 +216,7 @@ pub fn setup(eboot: &[u8], arg: &str) -> Setup {
     Setup {
         mode: w(0),
         chr: [w(2) as usize, w(3) as usize],
+        models: [w(4), w(5)],
         chapter: w(7),
         other: w(8),
         battle: w(9),
@@ -267,6 +318,22 @@ mod tests {
         assert_eq!(b.winner(), None);
         b.out_of_cards();
         assert_eq!(b.winner(), Some(1));
+    }
+
+    /// The two specials of the traced battle (battle_trace.py --draws run): KYM missed press 1; TUB landed press 1
+    /// (the bar stopped at −999, KYM's gauge rose by 125) and missed press 2.
+    #[test]
+    fn traced_specials() {
+        let mut b = Battle::new([0, 4]);
+        (b.bar, b.gauge) = (-657, [1000, 846]);
+        assert_eq!(b.special(0, |_| false), 0);
+        assert_eq!((b.bar, b.gauge), (-657, [0, 846]));
+        (b.bar, b.gauge) = (-818, [150, 1000]);
+        assert_eq!(b.special(1, |press| press == 1), 1);
+        assert_eq!((b.bar, b.gauge), (-999, [275, 0]));
+        b.bar = 0;
+        assert_eq!(b.special(0, |_| true), 3);
+        assert_eq!(b.winner(), Some(0));
     }
 
     /// TUB's hands in the same trace: a story CPU draws in order and plays its oldest card.

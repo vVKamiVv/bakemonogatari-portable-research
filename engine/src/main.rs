@@ -160,8 +160,10 @@ impl Data {
     /// --battle CH:BT | other:N: plays the battle with the battle rules and prints every card as CHR:LINE (render
     /// one with --line CHR:LINE), its type factor, the bar and both gauges. Hands are dealt as in the game: side 0
     /// draws random undealt cards (`seed` is the random state), a story battle's CPU draws in order and plays its
-    /// oldest card. port-only: side 0 plays the hand card that does best in the type matchup; side 1 starts (as in
-    /// the traced battles); specials, combos and the tutorial's lessons are not played.
+    /// oldest card. The CPU starts specials, lands their presses and counters with its AI record's odds.
+    /// port-only: side 0 plays the hand card that does best in the type matchup, starts a special whenever its gauge
+    /// is full, lands every press and wins every 12-press race; side 1 starts (as in the traced battles); combos and
+    /// the tutorial's lessons are not played.
     fn battle(&self, arg: &str, seed: u32) {
         let eb = &self.registry.0;
         let s = battle::setup(eb, arg);
@@ -202,6 +204,10 @@ impl Data {
         let line_of = |side: usize, card: i32| {
             &lines[side][card as usize + battle::first_card_line(s.chr[side])]
         };
+        let ai = battle::story_ai(&self.file(14282), s.chapter, s.battle).expect("AI record");
+        // FUN_0003e3a4, FUN_0003d58c: a CPU uses specials and counters only against KYM (player +0x5AC)
+        let cpu_specials = s.chr[0] == 0 && s.chr[1] != 0 && s.models[1] != 29;
+        let roll = |rng: &mut battle::Rng, odds: i16| (rng.next() % 100) < odds as u32;
         let mut b = battle::Battle::new(s.chr);
         let mut side = 1;
         while b.winner().is_none() {
@@ -209,6 +215,29 @@ impl Data {
                 b.out_of_cards();
                 println!("both out of cards");
                 break;
+            }
+            if b.gauge[side] >= battle::FULL
+                && (side == 0 || (cpu_specials && roll(&mut rng, ai.special)))
+            {
+                // shortcut: the counter is rolled once, before press 1; the game rolls before every press while the
+                // defender's gauge is full. A counter starts a 12-press race, which empties both gauges.
+                if side == 0
+                    && cpu_specials
+                    && b.gauge[1] >= battle::FULL
+                    && roll(&mut rng, ai.counter)
+                {
+                    b.gauge[1] = 0;
+                    println!("{} counters; {} wins the race", name[1], name[0]);
+                }
+                let landed = b.special(side, |press| {
+                    side == 0 || roll(&mut rng, ai.press[press - 1])
+                });
+                println!(
+                    "{} special: {landed} of 3 presses  bar {:>5}  gauge {:>4} {:>4}",
+                    name[side], b.bar, b.gauge[0], b.gauge[1]
+                );
+                side ^= 1;
+                continue;
             }
             let h = &hands[side];
             let slot = if side == 1 {

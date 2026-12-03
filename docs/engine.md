@@ -55,9 +55,11 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 - **Character lighting** ([lighting.md](lighting.md)): the stage's ambient colour on lit materials (CPU, in
   `main.rs`) and a second pass with the stage's shade map, like the game's two-pass character draw.
 - `src/battle.rs`: the battle rules (type factor, bar, gauge, winning), the game's random numbers, hands and
-  draws, a story CPU's choice, and the setup and deck tables. Port-only in `--battle`: side 0 plays the card that
-  does best in the type matchup, side 1 starts, and specials and combos are not played. Unit tests replay the 20
-  cards of the traced battle (every bar and gauge value) and TUB's traced hands.
+  draws, a story CPU's choice, specials, and the setup, deck and AI tables. The CPU starts specials, lands
+  presses and counters with its AI record's odds. Port-only in `--battle`: side 0 plays the card that does best in
+  the type matchup, starts a special whenever its gauge is full, lands every press and wins every race; side 1
+  starts; combos are not played. Unit tests replay the 20 cards of the traced battle (every bar and gauge
+  value), its two specials and TUB's traced hands.
 - `src/main.rs`: command line, loading (stage, characters, the motion and camera tables), building each layout's
   stage parts when a preset first uses it, and the frame loop.
 
