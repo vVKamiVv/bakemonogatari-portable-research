@@ -59,6 +59,17 @@ within a few levels per channel.
 - The texture function (`0xC9`) of the shade-map pass: it is not set in that part of the display list. The
   engine uses the texture as it is (modulate with white gives the same).
 - Which record of a stage's pair is used (they are equal everywhere).
-- Stages: part of the classroom's sunlight is brighter in the game than in the engine (the wall: about ×1.2–1.3);
-  floor and desks match. Probably a stage part with an additive blend function (material +0x34), which the
-  engine draws with ordinary alpha blending.
+- At scene frames 71–120 the classroom wall is still about 7 % brighter in the game than in the engine (exact at
+  frames 15 and 35).
+
+## Stage sunlight: additive parts
+
+Stages have no lighting, but their sunbeams and window glow are separate parts drawn **additively**. Only two
+blend functions (material +0x34, GE `0xDF`) occur in all the game's models: `0x32` (src × src alpha +
+dst × (1 − src alpha), ordinary alpha blending; 328 materials) and `0xA2` (src × src alpha + dst × FIX; 135
+materials). The display list sets FIX B (`0xE1`) to white for the `0xA2` draws, so they add their colour. All
+are stage materials; character materials never blend.
+
+The engine draws `0xA2` with a `SrcAlpha, One` blend. In scene 52, the background's mean error against the game
+dropped from 11–19.5 to 6–11 levels at the five captured frames, and the wall went from ×1.2–1.3 too dark to
+equal at frames 15 and 35.

@@ -64,6 +64,8 @@ pub struct Draw {
     pub flags: u32,
     /// material ambient colour RGBA (material + 0x18, GE 0x55/0x58), used when lighting is on
     pub ambient: [f32; 4],
+    /// GE blend function (material + 0x34, command 0xDF) when flag bit 5 blends: 0x32 alpha, 0xA2 additive
+    pub blend: u32,
     pub verts: Vec<Vertex>,
     /// AMG-relative offset of each vertex's normal field (what skin entries point at), if it has one.
     pub src: Vec<Option<u32>>,
@@ -202,6 +204,7 @@ fn mesh(d: &[u8], amg: usize, l: usize, node: usize) -> Vec<Draw> {
             texture: i32_at(d, mat + 0x2C),
             flags: u32_at(d, mat + 0x28),
             ambient: std::array::from_fn(|k| d[mat + 0x18 + k] as f32 / 255.0),
+            blend: u32_at(d, mat + 0x34),
             verts: Vec::new(),
             src: Vec::new(),
         };

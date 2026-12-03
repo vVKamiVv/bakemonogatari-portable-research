@@ -118,7 +118,7 @@ fn vertices(
     world: Mat4,
     pose: &[NodePose],
     ambient: Option<Vec3>,
-) -> Vec<(Vec<Vertex>, i32, u32)> {
+) -> Vec<Part> {
     let (nodes, skinned) = model.pose(pose);
     model
         .draws
@@ -151,13 +151,13 @@ fn vertices(
                     }
                 })
                 .collect();
-            (verts, d.texture, d.flags)
+            (verts, d.texture, d.flags, d.blend)
         })
         .collect()
 }
 
 /// The stage parts of a layout, posed and placed.
-fn layout_parts(stage: &Stage, models: &[Model], layout: usize) -> Vec<(Vec<Vertex>, i32, u32)> {
+fn layout_parts(stage: &Stage, models: &[Model], layout: usize) -> Vec<Part> {
     let mut parts = Vec::new();
     for p in &stage.layouts[layout] {
         if !p.shown || p.cam_attached {
@@ -257,8 +257,13 @@ fn args() -> Args {
     a
 }
 
-/// A character draw in world space: vertices, texture id, material flags, texture set, shade map.
-type Posed = (Vec<Vertex>, i32, u32, usize, Option<(usize, i32)>);
+/// A draw in world space: vertices, texture id, material flags, GE blend function.
+type Part = (Vec<Vertex>, i32, u32, u32);
+/// GE blend function 0xA2: src x src alpha + dst x FIX, with FIX B = white in the game's display list
+const ADDITIVE: u32 = 0xA2;
+
+/// A character draw in world space: vertices, texture id, material flags, blend function, texture set, shade map.
+type Posed = (Vec<Vertex>, i32, u32, u32, usize, Option<(usize, i32)>);
 
 /// The stage, the models, the loaded motions, and the scene player that moves them.
 struct Scene {
@@ -266,7 +271,7 @@ struct Scene {
     stage: Stage,
     stage_models: Vec<Model>,
     /// stage parts per layout, built when a preset first uses the layout
-    layouts: HashMap<usize, Vec<(Vec<Vertex>, i32, u32)>>,
+    layouts: HashMap<usize, Vec<Part>>,
     layout: Option<usize>,
     player: scene::Player,
     motions: HashMap<u32, Motion>,
@@ -507,18 +512,20 @@ impl Scene {
         let p = &self.stage.presets[self.player.preset];
         let mut items: Vec<render::Item> = self.layouts[&self.current_layout()]
             .iter()
-            .map(|(v, t, fl)| render::Item {
+            .map(|(v, t, fl, bl)| render::Item {
                 verts: v,
                 texture: (*t >= 0).then_some((0, *t)),
                 flags: *fl,
+                additive: *bl == ADDITIVE,
                 shade_map: false,
             })
             .collect();
-        for (v, t, fl, set, shade) in posed {
+        for (v, t, fl, bl, set, shade) in posed {
             items.push(render::Item {
                 verts: v,
                 texture: (*t >= 0).then_some((*set, *t)),
                 flags: *fl,
+                additive: *bl == ADDITIVE,
                 shade_map: false,
             });
             if let Some(key) = shade {
@@ -526,6 +533,7 @@ impl Scene {
                     verts: v,
                     texture: Some(*key),
                     flags: *fl,
+                    additive: false,
                     shade_map: true,
                 });
             }
@@ -557,7 +565,7 @@ impl Scene {
                     .unwrap_or_default();
                 vertices(&a.model, s.world, &pose, Some(self.ambient))
                     .into_iter()
-                    .map(move |(v, t, fl)| (v, t, fl, a.tex_set, *shade))
+                    .map(move |(v, t, fl, bl)| (v, t, fl, bl, a.tex_set, *shade))
             })
             .collect()
     }

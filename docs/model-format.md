@@ -79,7 +79,7 @@ material list:  u32 count, u32 table (rel list); table = count × u32 material o
 | 0x28 | flags, below |
 | 0x2C | texture id in the `.amt` (−1 = none) |
 | 0x30 | texture wrap mode (0xC7) |
-| 0x34 | alpha blend function (0xDF) |
+| 0x34 | alpha blend function (GE `0xDF`): only `0x32` (alpha blending) and `0xA2` (additive, FIX B = white) occur ([lighting.md](lighting.md#stage-sunlight-additive-parts)) |
 
 Flags: bit 0 lighting (0x50), bit 1 back-face culling (0x1D), bit 2 use the material colours above, bit 3
 texturing (0x1E), bit 4 fog (bit 8: the second fog setting), bit 5 alpha blending (0x21), bit 6 alpha test

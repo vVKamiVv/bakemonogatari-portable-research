@@ -11,6 +11,8 @@ pub struct Item<'a> {
     /// key into the textures given to `add_textures`; None = untextured
     pub texture: Option<(usize, i32)>,
     pub flags: u32,
+    /// blended additively (GE blend function 0xA2: src x src alpha + dst) instead of alpha blending
+    pub additive: bool,
     /// the characters' second pass (FUN_00026f3c): the texture is a shade map looked up at
     /// u = v = (1 + normal . light) / 2 (GE texture-map mode 2) and blended as dst * (1 + texture)
     pub shade_map: bool,
@@ -41,7 +43,7 @@ pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub format: wgpu::TextureFormat,
-    pipelines: [wgpu::RenderPipeline; 4], // opaque, blended, blended without depth write, shade map
+    pipelines: [wgpu::RenderPipeline; 6], // opaque, blended, blended w/o depth write, shade map, additive (2)
     tex_layout: wgpu::BindGroupLayout,
     draw_layout: wgpu::BindGroupLayout,
     globals: wgpu::Buffer,
@@ -152,11 +154,25 @@ impl Renderer {
                 operation: wgpu::BlendOperation::Add,
             },
         });
+        let additive = Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        });
         let pipelines = [
             pipeline(None, true),
             pipeline(alpha, true),
             pipeline(alpha, false),
             pipeline(shade, false),
+            pipeline(additive, true),
+            pipeline(additive, false),
         ];
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -336,11 +352,14 @@ impl Renderer {
             pass.set_bind_group(0, &self.globals_bg, &[]);
             for (slot, (i, range)) in ranges.into_iter().enumerate() {
                 let it = &frame.items[i];
-                let p = match (it.shade_map, it.flags >> 5 & 1 != 0, it.flags >> 31 != 0) {
-                    (true, _, _) => 3,
-                    (false, false, _) => 0,
-                    (false, true, false) => 1,
-                    (false, true, true) => 2,
+                let blended = it.flags >> 5 & 1 != 0;
+                let p = match (it.shade_map, blended, it.flags >> 31 != 0, it.additive) {
+                    (true, ..) => 3,
+                    (false, false, ..) => 0,
+                    (false, true, false, false) => 1,
+                    (false, true, true, false) => 2,
+                    (false, true, false, true) => 4,
+                    (false, true, true, true) => 5,
                 };
                 pass.set_pipeline(&self.pipelines[p]);
                 let tex = it
