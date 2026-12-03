@@ -18,7 +18,7 @@ of that type; "known" means the meaning is understood too.
 | `.amc` | `#AMC` | camera animation | decoded, see [camera-format.md](camera-format.md) |
 | `.ame` | `#AME` | particle effect | not decoded |
 | `.amb` | `#AMB` | container ("bundle") | **decoded**, see below |
-| `.bin` | (none) | tables, name lists | per file |
+| `.bin` | (none) | tables, name lists; talk lines and their text ([talk-lines.md](talk-lines.md)) | per file |
 | `.bip` | (none) | lip-sync line, one level and vowel per frame (`rom/clipper/`) | decoded, see [model-format.md](model-format.md#lip-sync) |
 
 ## `#AMB` container

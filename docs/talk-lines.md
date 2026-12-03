@@ -1,0 +1,89 @@
+# Talk lines: what a line plays
+
+In a battle, the characters trade lines. Each line is a record in its speaker's **line file**. The record says
+what the line plays: a scene, a voice, a lip-sync line and mouth row, and a movie. The scene files
+(`SCENE_<CHR>.amb`) only hold the commands. They don't name the voice, the lip-sync line or the movie; those
+come from the line.
+
+Found from the EBOOT (the call chain below), checked against the patch tool's notes, and confirmed live in the
+tutorial (PPSSPP, 2026-12-03).
+
+## The files
+
+**Line files**, one per character. The game loads them by raw file ID (`FUN_00049094`). They have no name in
+the game's lists. `FUN_0004d050` maps the battle index to a slot of the talk database (`*(0x176DE8)`, slot g
+at +0xC + g · 0x18, records at +8):
+
+| Slot | Character | Line file | Lines | Text file |
+|---|---|---|---|---|
+| 0 | KYM | ID14294 (0x37D6) | 670 | ID14272 |
+| 1 | HTG | ID14285 (0x37CD) | 545 | ID14269 |
+| 2 | MYO | ID14300 (0x37DC) | 483 | ID14274 |
+| 3 | NAD | ID14303 (0x37DF) | 459 | ID14275 |
+| 4 | TUB | ID14310 (0x37E6) | 486 | ID14277 |
+| 5 | KAN | ID14288 (0x37D0) | 499 | ID14270 |
+| 6 | BLK | ID14281 (0x37C9) | 180 | ID14268 |
+| 7 | KRN | ID14291 (0x37D3) | 217 | ID14271 |
+| 8 | TUK | ID14313 (0x37E9) | 203 | ID14278 |
+| 9 | MEM | ID14297 (0x37D9) | 458 | ID14273 |
+| 10 | SNB | ID14306 (0x37E2) | 55 | ID14276 |
+
+A line file is a u32 count, then 0x7E-byte records (`FUN_0004adb0`):
+
+| Offset | Type | Meaning |
+|---|---|---|
+| 0x00 | 2 × u8 | story order |
+| 0x04 | 4 × s8 | alphabetical order (the in-game line list; the English patch rewrites it) |
+| 0x08 | s16 | text: 1-based index in the text file |
+| 0x20 | s16 | type: 0 paper, 1 rock, 2 scissors (from the patch tool) |
+| 0x6A, 0x6C | s16 | copied into the scene request (meaning not known) |
+| 0x6E | s16 | voice: index in the 4,020-entry voice list (EBOOT ID array at 0x168418) |
+| 0x70 | s16 | lip-sync line: index in the speaker's `rom/clipper` list, −1 none ([model-format.md](model-format.md#lip-sync)) |
+| 0x72 | s16 | mouth row of the lip-sync table |
+| 0x74 | s16 | scene id in the speaker's scene table, or −1 |
+| 0x76 | s16 | common scene id, used when +0x74 < 0 |
+| 0x78 | s16 | movie: registry category 28, −1 none |
+
+The other fields are not decoded. Records are read either from the file's start, or from a per-character
+offset (`FUN_0004d0cc`: 45, 47 for KAN, 54 for KYM) when the caller passes a relative number.
+
+**Text files**: u32 count, then `{u32 byte length, UTF-16LE text}`. Lines are paired with these as in the
+patch tool's `game.py`.
+
+**Scene tables** `rom/database/scene_table_<chr>.bin` (and `_cmn`): u32 count, then 72-byte rows, one per
+scene id. The game keeps each row's first two s32 (`FUN_00066080`/`FUN_000660a4`, or `FUN_00066248`/
+`FUN_0006625c` for the common table at db+0x124): the scene index for side 0 and the one for side 1 (−1 = none).
+Its table for a role is at `*(0x177B38) + role · 0x3C + 0xC4`.
+
+## From a line to a scene
+
+1. `FUN_00031a94` reads the line's fields: own scene id (+0x74), or the common one (+0x76) as type 1; voice,
+   lip-sync line, mouth row and movie.
+2. `FUN_00055b10` → `FUN_000569d8` turns the scene id into the two scene indexes through the scene table. For
+   common scenes it swaps a few at random: 131 becomes 130 three times in ten; TUK's 51/52 and 119/128 depend
+   on other state.
+3. `FUN_00056648` → `FUN_0004df48` start the scene. The scene request's fields go to player+0x50…0x6C: voice
+   +0x54, lip-sync line +0x58, mouth row +0x5C, movie +0x60. `VOICE_START` (0x0F) and `MOVIE_START` (0x3A)
+   use them ([scene-opcodes.md](scene-opcodes.md)).
+
+Most lines use common scenes: 4,107 of 4,255 lines. Common id 30 (scene CMN 131) alone is used by 3,094 lines.
+143 lines use the speaker's own scenes, and none of them gives side 1 a scene. One common row does: id 24 plays
+CMN 117 on side 0 and 118 on side 1.
+
+## Checked
+
+- **Tutorial, live:** Hanekawa's scene 52 ran with player+0x54…0x60 = voice 2427, lip-sync line 4, row 0, movie
+  3. That is TUB line 49: voice 2427 = `B_TUB_052.adx`, scene id 1 → `scene_table_tub` row 1 → scene 52, movie 3
+  = `w02_tub_mouth.pmf`. Its text, 「何でもは知らないわよ　知ってることだけ」, is the subtitle on the game's
+  screen.
+- **Talk database in RAM:** all 11 slots equal their line files byte for byte.
+- **Scene table in RAM:** Hanekawa's table (role 1) holds `{51, −1}, {52, −1}, {53, −1}, …`, the first two
+  words of each row of `scene_table_tub.bin`.
+- Most lines' voices are the speaker's (TUB: 393 of 486; KYM: 569 of 670). Each file also has about 50 lines
+  with another character's voice, probably that character's replies. Not checked.
+
+## Not yet known
+
+- How a battle picks the lines (the line list, the paper/rock/scissors rules, the opponent's reply): the game
+  flow.
+- `scene_reaction_table_<chr>.bin`, the rest of the 72-byte scene table rows, and the other line fields.

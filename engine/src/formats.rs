@@ -45,6 +45,10 @@ impl Registry {
         let list = u32_at(&self.0, 0x174E14 + 4 * cat + 0xC0) as usize;
         u32_at(&self.0, list + 4 * idx + 0xC0)
     }
+    /// File ID of voice i (the 4,020-entry voice list's ID array at 0x168418).
+    pub fn voice(&self, i: usize) -> u32 {
+        u32_at(&self.0, 0x168418 + 4 * i + 0xC0)
+    }
 }
 
 // ---------------------------------------------------------------- models
@@ -612,6 +616,61 @@ pub fn bsk_motions(d: &[u8]) -> Vec<Option<(u16, Vec<FaceKey>)>> {
         .collect()
 }
 
+/// One talk line: a 0x7E-byte record of a character's line file (u32 count, then records; FUN_0004adb0).
+pub struct TalkLine {
+    /// +0x08: 1-based index into the character's text file
+    pub text: i16,
+    /// +0x6E voice (index in the voice list), +0x70 lip-sync line, +0x72 mouth row
+    pub voice: i16,
+    pub lip: i16,
+    pub row: i16,
+    /// +0x74 the character's scene id, or < 0 and +0x76 a common scene id
+    pub scene: i16,
+    pub common: i16,
+    /// +0x78 movie (registry category 28), -1 none
+    pub movie: i16,
+}
+
+pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
+    let s = |r: usize, o: usize| u16_at(d, r + o) as i16;
+    (0..u32_at(d, 0) as usize)
+        .map(|i| 4 + 0x7E * i)
+        .map(|r| TalkLine {
+            text: s(r, 0x08),
+            voice: s(r, 0x6E),
+            lip: s(r, 0x70),
+            row: s(r, 0x72),
+            scene: s(r, 0x74),
+            common: s(r, 0x76),
+            movie: s(r, 0x78),
+        })
+        .collect()
+}
+
+/// `scene_table_<chr>.bin`: u32 count, then 72-byte rows by scene id. The game keeps each row's first two s32:
+/// the scene index for side 0 and for side 1 (-1 = none) (FUN_00066080 / FUN_000660a4).
+pub fn scene_table(d: &[u8]) -> Vec<(i32, i32)> {
+    (0..u32_at(d, 0) as usize)
+        .map(|i| 4 + 72 * i)
+        .map(|r| (i32_at(d, r), i32_at(d, r + 4)))
+        .collect()
+}
+
+/// Text file: u32 count, then {u32 byte length, UTF-16LE text}.
+pub fn strings(d: &[u8]) -> Vec<String> {
+    let mut o = 4;
+    (0..u32_at(d, 0))
+        .map(|_| {
+            let n = u32_at(d, o) as usize;
+            let u: Vec<u16> = (0..n / 2).map(|k| u16_at(d, o + 4 + 2 * k)).collect();
+            o += 4 + n;
+            String::from_utf16_lossy(&u)
+                .trim_end_matches('\0')
+                .to_string()
+        })
+        .collect()
+}
+
 /// Lip-sync line `rom/clipper/<chr>/*.bip`: u32 count, then one 12-byte entry per frame {u16 frame, u16, s16 level,
 /// s8 vowel 0-5, ...} (FUN_00061b30) -> (level, vowel). Level -96 = silence.
 pub fn bip(d: &[u8]) -> Vec<(i16, i8)> {
@@ -779,12 +838,30 @@ mod lip_tests {
     fn mouth_table_matches_game() {
         // the start of model_clipper_tub.bin; live (TUB scene 52) B_TUB_004 entry 6 (level -15, vowel 1) showed
         // mouth 10 and entry 42 (level -21, vowel 3) mouth 12
-        let ints = [19, -20, -17, -10, -8, 0, 0, 0, 0, 10, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12];
+        let ints = [
+            19, -20, -17, -10, -8, 0, 0, 0, 0, 10, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12,
+        ];
         let d: Vec<u8> = ints.iter().flat_map(|i: &i32| i.to_le_bytes()).collect();
         let t = MouthTable::parse(&d);
         assert_eq!(t.pattern(0, -15, 1), Some(10));
         assert_eq!(t.pattern(0, -21, 3), Some(12));
         assert_eq!(t.pattern(0, -96, 0), Some(0));
         assert_eq!(t.pattern(0, 0, 5), None); // past the table
+    }
+
+    #[test]
+    fn talk_line_and_text() {
+        // TUB line 49 (ID14310): text 5, voice 2427, lip-sync 4, row 0, scene id 1, no common scene, movie 3
+        let mut d = vec![0u8; 4 + 0x7E];
+        d[0] = 1;
+        for (o, v) in [(0x08, 5i16), (0x6E, 2427), (0x70, 4), (0x72, 0), (0x74, 1), (0x76, -1), (0x78, 3)] {
+            d[4 + o..6 + o].copy_from_slice(&v.to_le_bytes());
+        }
+        let l = &talk_lines(&d)[0];
+        assert_eq!((l.text, l.voice, l.lip, l.row, l.scene, l.common, l.movie), (5, 2427, 4, 0, 1, -1, 3));
+        // text file: count, then {byte length, UTF-16LE with a trailing NUL}
+        let mut t = vec![1, 0, 0, 0, 6, 0, 0, 0];
+        t.extend("何で\0".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(strings(&t), ["何で"]);
     }
 }

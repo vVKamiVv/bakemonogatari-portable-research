@@ -91,13 +91,13 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 
 | Op | Uses | Name | Args | Notes | Conf |
 |---|---:|---|---|---|---|
-| 0F | 278 | `VOICE_START` | a1 = −1 disables lip-sync | *side0*; the voice was queued paused by the preload pass, this un-pauses it and starts lip-sync on the mouth slot. Voice, line and mouth row come from the talk script (player+0x54/0x58/0x5C), [model-format.md](model-format.md#lip-sync). In-game (TUB 52 @30): `B_TUB_004`, mouth matches the engine | H ✓ |
+| 0F | 278 | `VOICE_START` | a1 = −1 disables lip-sync | *side0*; the voice was queued paused by the preload pass, this un-pauses it and starts lip-sync on the mouth slot. Voice, line and mouth row come from the talk line that started the scene (player+0x54/0x58/0x5C, [talk-lines.md](talk-lines.md)), lip-sync: [model-format.md](model-format.md#lip-sync). In-game (TUB 52 @30): `B_TUB_004`, mouth matches the engine | H ✓ |
 | 44 | 12 | `VOICE_START_TABLE` | a0 voice index, a1 lip index (per-character table), a2 mouth variant, a4 = −1 no lip-sync | *side0*; side 1's voice channel | H |
 | 10 / 45 | 0 | `VOICE_STOP` | a0 fade | side 0 / side 1 | M |
 | 34 | 0 | `LIPSYNC_ENABLE` | a0 | | H |
 | 0D | 206 | `SE_PLAY` | a0 sound id, a1 use character's bank | | H |
 | 0E | 0 | `SE_STOP` | as 0D | | H |
-| 3A | 16 | `MOVIE_START` | – (args ignored) | *side0*; hides both actors and the stage and un-pauses a movie (CRI Sofdec, PSMF video). The movie is not named in the scene: it comes from the talk script (player+0x60, registry category 28 = 180 `.pmf` files) and is opened paused before the scene starts. In-game: TUB scene 52 plays `movie/TUB/w02_tub_mouth.pmf` (a lips close-up) at frame 120 | H ✓ |
+| 3A | 16 | `MOVIE_START` | – (args ignored) | *side0*; hides both actors and the stage and un-pauses a movie (CRI Sofdec, PSMF video). The movie is not named in the scene: it comes from the talk line (player+0x60, [talk-lines.md](talk-lines.md); registry category 28 = 180 `.pmf` files) and is opened paused before the scene starts. In-game: TUB scene 52 plays `movie/TUB/w02_tub_mouth.pmf` (a lips close-up) at frame 120 | H ✓ |
 | 43 | 0 | `MOVIE_STOP` | – | stops the movie | M |
 
 ### Effects, sprites, stage

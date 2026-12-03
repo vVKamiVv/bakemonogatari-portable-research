@@ -189,7 +189,8 @@ FUN_0005f86c) sets side 0's `_THIN` every frame from the voice's lip-sync line:
   registry category, one per character: 0x0C KYM, 0x0D HTG, 0x0E MYO, 0x0F KAN, 0x10 NAD, 0x11 TUB, 0x12 BLK,
   0x13 KRN, 0x14 TUK, 0x15 MEM. The id the game uses is the index in that list (`B_<CHR>_nnn` first, then
   `S_<CHR>_…`).
-- **Which line:** the talk script decides, not the scene: player+0x54 voice, +0x58 line id, +0x5C mouth row.
+- **Which line:** the talk line decides, not the scene ([talk-lines.md](talk-lines.md)): player+0x54 voice,
+  +0x58 line id, +0x5C mouth row.
   The game looks the id up in its table of loaded lines (static 0x177A28: per role `{…, records, count}`,
   0x14-byte records `{id, −1, entry count, entries, …}`). In the tutorial, scene 52 plays `B_TUB_004` with row 0.
 - **Mouth table:** `rom/database/model_clipper_<chr>.bin` (char+0x208). From +4: one word, three level
@@ -210,6 +211,5 @@ value, probably read before that frame's lip update). Both include the mouth clo
 ## Not yet known
 
 - Material bits 12–13 and 16–17 and the effect callbacks in detail; the flags of texture entries.
-- How the talk script picks a scene's voice and lip-sync line (player+0x54…0x5C); `VOICE_START_TABLE`'s
-  table (static 0x23D480) for side 1's voice.
+- `VOICE_START_TABLE`'s table (static 0x23D480) for side 1's voice.
 - Effects. Motions: [motion-format.md](motion-format.md); cameras: [camera-format.md](camera-format.md).

@@ -5,12 +5,13 @@ and the camera from the game's own files. It can also play the game's scenes (`S
 interpreter. It uses [wgpu](https://wgpu.rs) for the GPU (Direct3D 12, Vulkan or Metal) and has no other runtime
 dependencies.
 
-Play Hanekawa's scene 52 from the tutorial (Hanekawa is side 0 with role 1, as in the game) and write every frame:
+Play Hanekawa's tutorial line (talk line 49: scene 52 with its lip-sync; Hanekawa is side 0 with role 1, as in
+the game) and write every frame:
 
 ```
 cd engine
 cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS \
-    --char TUB --char KYM --scene TUB:52 --role 1 --lip 4 --out frames
+    --char TUB --char KYM --line TUB:49 --role 1 --out frames
 ```
 
 Or set a view up by hand:
@@ -29,7 +30,8 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--char CHR[:MOTION[:x,z,yaw]]` | a character, optionally with a motion from `rom/chara/<CHR>/MOTION` (default: its standing motion, motion number 0) and a place (default: the battle formation, x = −5 / +5 turned 45° towards each other, read from the running game) |
 | `--scene CHR:N` | play scene N of `SCENE_<CHR>.amb` as side 0; the first `--char` is side 0, the second side 1 |
 | `--role R` | side 0's role (0 or 1; side 1 gets the other). Role 1 uses the commands' alternate and mirror arguments |
-| `--lip ID[:ROW]` | the lip-sync line of the scene's voice, which the talk script picks (not the scene): index in side 0's `rom/clipper` list and mouth row (default 0). Scene 52 of the tutorial: `--lip 4` |
+| `--lip ID[:ROW]` | the lip-sync line of the scene's voice, which the talk line picks (not the scene): index in side 0's `rom/clipper` list and mouth row (default 0). Scene 52 of the tutorial: `--lip 4` |
+| `--line CHR:N` | play talk line N of a character ([talk-lines.md](talk-lines.md)) instead of `--scene`/`--lip`: its scene (own or common) and lip-sync line come from the line files. Prints the line's text, voice and movie. The character must be the first `--char`. The tutorial: `--line TUB:49` |
 | `--camera FILE:SHOT[:N]` | a shot from `rom/camera/FILE.amc`, optionally anchored to character N |
 | `--eye x,y,z --target x,y,z --fov RAD` | a fixed camera instead |
 | `--frames N --start F` | render N frames. With `--scene`: start at scene frame F, and by default run to the scene's END. Otherwise motions start at their frame F |
@@ -124,8 +126,9 @@ finds by name are the ones the game uses (char+0x38…0x48 in RAM).
   - culling (all faces are drawn);
   - camera-attached stage parts (skies);
   - part animations;
-  - side 1's lip-sync (`VOICE_START_TABLE` 44, 12 uses) and choosing a scene's voice line without `--lip` (the
-    talk script). The automatic blink is not needed: no scene switches it on;
+  - side 1's lip-sync (`VOICE_START_TABLE` 44, 12 uses), side 1's scene of a talk line (one common scene),
+    and the game's random swaps of a few common scenes (131 → 130 three times in ten). The automatic blink is
+    not needed: no scene switches it on;
   - the motions' type-7 events (sounds, node switches);
   - the skipped scene commands above.
 - **Interpreter details still assumed:**

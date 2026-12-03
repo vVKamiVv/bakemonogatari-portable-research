@@ -23,6 +23,7 @@ scripts here only read files extracted from your copy.
 | Character lighting | Decoded and in the engine: stage ambient colour (ID08140) + a shade-map pass (`<CHR>_SDM_<STAGE>.amt`) for rim light; Hanekawa's colours match the game within a few levels. Stage sunbeams are drawn additively, as in the game ([lighting.md](docs/lighting.md)) |
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
 | Faces and motion cross-fades | Swappable faces and hands (`FACE_SET` and the motions' face keys) and cross-fades in the engine; Hanekawa's mesh matched the game through a 30-frame fade to 6e-6 ([motion-format.md](docs/motion-format.md#cross-fades)). Lip-sync (`.bip` lines + mouth tables) matches the game frame by frame; which line a scene plays comes from the talk script (given by hand for now) |
+| Talk lines | Decoded: the 11 line files (4,255 lines) with their text, scene tables, voice, lip-sync and movie; the engine plays a line with `--line`. Checked live on the tutorial ([talk-lines.md](docs/talk-lines.md)). How a battle chooses lines: not yet |
 | Effects | Not yet |
 
 ## Docs
@@ -36,6 +37,7 @@ scripts here only read files extracted from your copy.
 - [docs/stage-format.md](docs/stage-format.md): stages (battle backgrounds): parts, layouts, scene presets.
 - [docs/engine.md](docs/engine.md): the scene viewer, the first piece of the native engine.
 - [docs/lighting.md](docs/lighting.md): how characters are lit (stage ambient colour + shade-map rim pass).
+- [docs/talk-lines.md](docs/talk-lines.md): talk lines: which scene, voice, lip-sync line and movie each battle line plays.
 - [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP (also fully headless), with a test log.
 
 ## Tools

@@ -3,7 +3,7 @@
 //!
 //!   bake_engine --data <BakeData dir> [--stage CLS] [--preset N]
 //!               [--char CHR[:MOTION[:x,z,yaw]]]... [--camera FILE:SHOT[:anchor char]]
-//!               [--scene CHR:N [--role R] [--lip ID[:ROW]]]
+//!               [--scene CHR:N [--role R] [--lip ID[:ROW]] | --line CHR:N [--role R]]
 //!               [--frames N] [--start F] [--out DIR] [--scale S] [--window]
 //!               [--layout N] [--eye x,y,z --target x,y,z --fov RAD]   (override the preset / camera)
 //!
@@ -13,7 +13,8 @@
 //! Without --camera the preset's stage camera is used. --scene plays scene N of SCENE_<CHR>.amb as side 0
 //! with role R (the first --char is side 0, the second side 1); --start is then the first frame written.
 //! --lip is the talk script's lip-sync line for the scene's voice (side 0's clipper file ID, mouth row 0 by
-//! default); the tutorial's scene 52 uses --lip 4.
+//! default); the tutorial's scene 52 uses --lip 4. --line plays talk line N of a character instead: its scene
+//! and lip-sync line come from the line files (the tutorial: --line TUB:49).
 //! Frames go to DIR/frame_NNNN.png, or to a window with --window.
 mod formats;
 mod render;
@@ -37,6 +38,14 @@ const CAMERA_ANIM_TABLE: u32 = 8072;
 const MOTION_TABLE: u32 = 8076;
 /// Light setups (unnamed database file): u32 count 32, records of 0x118 bytes, two per stage; +4 = ambient RGB.
 const LIGHT_TABLE: u32 = 8140;
+/// Talk line files and their text files by battle index. The game loads the line files by raw file ID
+/// (FUN_00049094; FUN_0004d050 maps battle index to slot); the text files are paired in BakeTranslation's game.py.
+const TALK_LINES: [u32; 12] = [
+    0x37D6, 0x37CD, 0x37DC, 0x37DF, 0x37E6, 0x37D0, 0x37C9, 0x37D9, 0x37E2, 0, 0x37D3, 0x37E9,
+];
+const TALK_TEXT: [u32; 12] = [
+    14272, 14269, 14274, 14275, 14277, 14270, 14268, 14273, 14276, 0, 14271, 14278,
+];
 const PSP_W: u32 = 480;
 const PSP_H: u32 = 272;
 
@@ -87,6 +96,59 @@ impl Data {
     }
     fn named(&self, name: &str) -> Vec<u8> {
         self.file(self.id(name))
+    }
+
+    /// --line CHR:N: what talk line N of the character plays (FUN_00031a94 -> FUN_000569d8): the scene from the
+    /// character's scene table, or the common one when +0x74 < 0, and the lip-sync line and mouth row. Prints it.
+    /// shortcut: FUN_000569d8's random swaps of a few common scenes (51/52, 119/128, 130/131) are not reproduced
+    fn talk_line(&self, arg: &str) -> (String, Option<String>) {
+        let (chr, n) = arg.split_once(':').expect("--line CHR:N");
+        let chr = chr.to_uppercase();
+        let b = BATTLE
+            .iter()
+            .position(|c| *c == chr && !c.is_empty())
+            .expect("--line: a battle character");
+        let n: usize = n.parse().expect("--line line number");
+        let line = talk_lines(&self.file(TALK_LINES[b])).swap_remove(n);
+        let (table, id) = if line.scene >= 0 {
+            (chr.as_str(), line.scene)
+        } else {
+            ("CMN", line.common)
+        };
+        let rows = scene_table(&self.named(&format!(
+            "rom/database/scene_table_{}.bin",
+            table.to_lowercase()
+        )));
+        let (s0, s1) = rows[usize::try_from(id).expect("line has no scene")];
+        let text = strings(&self.file(TALK_TEXT[b]));
+        let voice = usize::try_from(line.voice)
+            .ok()
+            .map(|v| self.registry.voice(v));
+        let name = |id: u32| {
+            self.names
+                .iter()
+                .find(|e| *e.1 == id)
+                .map_or("?", |e| e.0.as_str())
+                .to_string()
+        };
+        println!(
+            "{chr} line {n}: {}
+  scene {table}:{s0} (id {id}), voice {} ({}), lip-sync {} row {}, movie {}",
+            usize::try_from(line.text - 1)
+                .ok()
+                .and_then(|t| text.get(t))
+                .map_or("", |t| t.as_str()),
+            line.voice,
+            voice.map_or("-".into(), name),
+            line.lip,
+            line.row,
+            line.movie
+        );
+        if s1 >= 0 {
+            println!("  side 1 also plays scene {s1} (not played here)");
+        }
+        let lip = (line.lip >= 0).then(|| format!("{}:{}", line.lip, line.row));
+        (format!("{table}:{s0}"), lip)
     }
 
     /// Side 0's lip-sync line "ID[:ROW]": ID indexes the character's clipper list (registry categories 0x0C-0x15,
@@ -223,6 +285,7 @@ struct Args {
     scene: Option<String>,
     role: usize,
     lip: Option<String>,
+    line: Option<String>,
     frames: Option<u32>,
     start: f32,
     out: String,
@@ -242,6 +305,7 @@ fn args() -> Args {
         scene: None,
         role: 0,
         lip: None,
+        line: None,
         frames: None,
         start: 0.0,
         out: "frames".into(),
@@ -283,6 +347,7 @@ fn args() -> Args {
             "--scene" => a.scene = Some(v()),
             "--role" => a.role = v().parse().unwrap(),
             "--lip" => a.lip = Some(v()),
+            "--line" => a.line = Some(v()),
             "--frames" => a.frames = Some(v().parse().unwrap()),
             "--start" => a.start = v().parse().unwrap(),
             "--out" => a.out = v(),
@@ -658,8 +723,14 @@ fn gpu() -> (wgpu::Device, wgpu::Queue) {
 }
 
 fn main() {
-    let a = args();
+    let mut a = args();
     let data = Data::load(&a.data);
+    if let Some(l) = a.line.clone() {
+        (a.scene, a.lip) = {
+            let (scene, lip) = data.talk_line(&l);
+            (Some(scene), lip)
+        };
+    }
     if a.window {
         window::run(a, data);
         return;
