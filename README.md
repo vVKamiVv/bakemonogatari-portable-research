@@ -24,7 +24,7 @@ scripts here only read files extracted from your copy.
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
 | Faces and motion cross-fades | Swappable faces and hands (`FACE_SET` and the motions' face keys) and cross-fades in the engine; Hanekawa's mesh matched the game through a 30-frame fade to 6e-6 ([motion-format.md](docs/motion-format.md#cross-fades)). Lip-sync (`.bip` lines + mouth tables) matches the game frame by frame; which line a scene plays comes from the talk script (given by hand for now) |
 | Talk lines | Decoded: the 11 line files (4,255 lines) with their text, scene tables, voice, lip-sync and movie; the engine plays a line with `--line`. Checked live on the tutorial ([talk-lines.md](docs/talk-lines.md)). How a battle chooses lines: not yet |
-| Battle flow | Decoded: the 28 battle setups in the EBOOT, the deck tables, hands, the scene slots and the turn order (card → reply → gauge), and the rules: type matchup, the bar (its formula matched 20 of 20 exchanges in a whole traced battle), gauge, specials and winning ([battle-flow.md](docs/battle-flow.md)). The engine runs the rules with `--battle`. The special's button steps, shuffling and the CPU's choices: not yet |
+| Battle flow | Decoded: the 28 battle setups in the EBOOT, the deck tables, hands, the scene slots and the turn order (card → reply → gauge), and the rules: type matchup, the bar (its formula matched 20 of 20 exchanges in a whole traced battle), gauge, specials and winning ([battle-flow.md](docs/battle-flow.md)). Draws (random for the player, in order for a story CPU) and the CPU's card choice are decoded; the draw matched 14 of 14 live refills. The engine plays a story battle with `--battle`. The special's button steps and combos: not yet |
 | Effects | Not yet |
 
 ## Docs
@@ -58,7 +58,7 @@ scripts here only read files extracted from your copy.
 | `tools/scripts/ppsspp_dbg.py` | Minimal PPSSPP WebSocket-debugger client: screenshots, button presses, raw events |
 | `tools/scripts/scene_trace.py` | Logs scene commands as the running game executes them; can change arguments live (`--set`), swap in another scene (`--inject`) and take screenshots |
 | `tools/scripts/battle_dump.py` | Prints the battle setups and both decks of a battle (lines, power, cost, text) |
-| `tools/scripts/battle_trace.py` | Logs a running battle: scene-slot preloads and plays, card picks, hands and gauges |
+| `tools/scripts/battle_trace.py` | Logs a running battle: scene-slot preloads and plays, card picks, hands and gauges, and (`--draws`) each hand refill with the random state |
 | `tools/scripts/scene_state.py` | Prints the running scene player's frame/END state and the characters' motion state |
 | `tools/ghidra/scripts/DumpAll.java` | Ghidra headless script: decompiles every function to one C file |
 | `tools/ghidra/scripts/DecompHandlers.java` | Ghidra headless script: decompiles every entry of a function-pointer table (used for the scene opcodes) |

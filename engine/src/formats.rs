@@ -640,7 +640,9 @@ pub struct TalkLine {
 }
 
 /// line record offset of the strength percentage against each battle character
-const AGAINST: [usize; 12] = [0x28, 0x2E, 0x34, 0x40, 0x46, 0x3A, 0x4C, 0x5E, 0x64, 0, 0x52, 0x58];
+const AGAINST: [usize; 12] = [
+    0x28, 0x2E, 0x34, 0x40, 0x46, 0x3A, 0x4C, 0x5E, 0x64, 0, 0x52, 0x58,
+];
 
 pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
     let s = |r: usize, o: usize| u16_at(d, r + o) as i16;
@@ -869,11 +871,22 @@ mod lip_tests {
         // TUB line 49 (ID14310): text 5, voice 2427, lip-sync 4, row 0, scene id 1, no common scene, movie 3
         let mut d = vec![0u8; 4 + 0x7E];
         d[0] = 1;
-        for (o, v) in [(0x08, 5i16), (0x6E, 2427), (0x70, 4), (0x72, 0), (0x74, 1), (0x76, -1), (0x78, 3)] {
+        for (o, v) in [
+            (0x08, 5i16),
+            (0x6E, 2427),
+            (0x70, 4),
+            (0x72, 0),
+            (0x74, 1),
+            (0x76, -1),
+            (0x78, 3),
+        ] {
             d[4 + o..6 + o].copy_from_slice(&v.to_le_bytes());
         }
         let l = &talk_lines(&d)[0];
-        assert_eq!((l.text, l.voice, l.lip, l.row, l.scene, l.common, l.movie), (5, 2427, 4, 0, 1, -1, 3));
+        assert_eq!(
+            (l.text, l.voice, l.lip, l.row, l.scene, l.common, l.movie),
+            (5, 2427, 4, 0, 1, -1, 3)
+        );
         // text file: count, then {byte length, UTF-16LE with a trailing NUL}
         let mut t = vec![1, 0, 0, 0, 6, 0, 0, 0];
         t.extend("何で\0".encode_utf16().flat_map(u16::to_le_bytes));

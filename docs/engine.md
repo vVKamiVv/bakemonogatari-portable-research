@@ -37,7 +37,7 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--frames N --start F` | render N frames. With `--scene`: start at scene frame F, and by default run to the scene's END. Otherwise motions start at their frame F |
 | `--out DIR --scale S` | PNG frames `DIR/frame_NNNN.png` (NNNN = scene frame) at S × 480×272 (S even) |
 | `--window` | show it in a window and play in real time (30 frames per second) instead of writing PNGs |
-| `--battle CH:BT` | play a battle's two decks with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Draws nothing; render a card with `--line CHR:LINE`. Only chapter 0's battles have a known player deck (later ones use the save's). The tutorial: `--battle 0:0` |
+| `--battle CH:BT [--seed N]` | play a story battle with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Hands are dealt as in the game: the player draws at random (`--seed` is the random state), the CPU plays its deck in order. Draws nothing; render a card with `--line CHR:LINE`. Only chapter 0's battle has a known player deck (later ones use the save's). The tutorial as a normal battle: `--battle 0:0` |
 
 ## Structure
 
@@ -54,10 +54,10 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
   characters' shade-map pass. Output goes to an offscreen target or a window.
 - **Character lighting** ([lighting.md](lighting.md)): the stage's ambient colour on lit materials (CPU, in
   `main.rs`) and a second pass with the stage's shade map, like the game's two-pass character draw.
-- `src/battle.rs`: the battle rules (type factor, bar, gauge, winning) and the setup and deck tables. The CPU's
-  choices and the shuffle are not known yet, so `--battle` plays both decks in table order, side 1 first, as in
-  the traced battles; this is port-only. A unit test replays the 20 cards of the traced battle and matches every
-  bar and gauge value.
+- `src/battle.rs`: the battle rules (type factor, bar, gauge, winning), the game's random numbers, hands and
+  draws, a story CPU's choice, and the setup and deck tables. Port-only in `--battle`: side 0 plays the card that
+  does best in the type matchup, side 1 starts, and specials and combos are not played. Unit tests replay the 20
+  cards of the traced battle (every bar and gauge value) and TUB's traced hands.
 - `src/main.rs`: command line, loading (stage, characters, the motion and camera tables), building each layout's
   stage parts when a preset first uses it, and the frame loop.
 

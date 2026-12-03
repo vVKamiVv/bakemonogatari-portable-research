@@ -1,11 +1,13 @@
 """Log a running battle: which talk line goes into which scene slot, which slot plays, and the players' state.
 
-Usage: battle_trace.py [--port 51171] [--seconds 120] [--press circle | --auto] [--every 2.5] [--no-tutorial]
+Usage: battle_trace.py [--port 51171] [--seconds 120] [--press circle | --auto] [--every 2.5] [--no-tutorial] [--draws]
 
 Breakpoints (module base 0x08804000):
   FUN_00031a94  preload: slot a1 gets talk line t0 of character a3 for side a2 (t1 = 1: absolute line number)
   FUN_00031edc  play: slot a1 moves to slot 0 (the scene now playing)
   FUN_0003d1c4  a player picks hand card a1 (3 = none)
+  FUN_00040050  (--draws) a player's hand is refilled: logs the random state (0x17F3F0) and the undealt deck
+                positions; the next event's "pos" shows the positions drawn
 Each hit prints one JSON line with the battle state (*(*(0x1764B8) + 4): +8 state, +0x38 attacker,
 +0x3C defender) and both players (+0x10 gauge, +0x30 phase, +0x30C next deck card, +0x310 hand).
 With --press, presses that button every --every seconds over the same connection (one client only: see
@@ -15,7 +17,8 @@ import argparse, base64, json, struct, time
 from ppsspp_dbg import connect, call, next_event
 
 BASE = 0x08804000
-PRELOAD, PLAY, PICK = BASE + 0x31A94, BASE + 0x31EDC, BASE + 0x3D1C4
+PRELOAD, PLAY, PICK, DRAW = BASE + 0x31A94, BASE + 0x31EDC, BASE + 0x3D1C4, BASE + 0x40050
+RNG = BASE + 0x17F3F0  # FUN_000e9aec's shift register
 
 
 def main():
@@ -27,6 +30,7 @@ def main():
     ap.add_argument("--auto", action="store_true",
                     help="play the human side: the hand card whose type beats the opponent's last line, "
                          "triangle once the gauge is full, circle otherwise (messages)")
+    ap.add_argument("--draws", action="store_true", help="also break on every hand refill")
     ap.add_argument("--no-tutorial", action="store_true",
                     help="clear the battle setup's tutorial flag (*(0x176330) + 0x28) so the tutorial plays as a "
                          "normal battle (writes game memory)")
@@ -54,10 +58,11 @@ def main():
             p = i32(b + 0x10 + 4 * side)
             if p:
                 card = lambda pos: i32(p + 0x3C + pos * 0x18) if pos >= 0 else -1
-                hand = [card(i) for i in struct.unpack("<3i", rd(p + 0x310, 12))]
-                s[f"p{side}"] = {"chr": i32(p + 8), "gauge": i32(p + 0x10), "st24": i32(p + 0x24),
+                pos = list(struct.unpack("<3i", rd(p + 0x310, 12)))
+                hand = [card(i) for i in pos]
+                s[f"p{side}"] = {"ptr": hex(p), "chr": i32(p + 8), "gauge": i32(p + 0x10), "st24": i32(p + 0x24),
                                  "ctl": i32(p + 0x2C), "ph30": i32(p + 0x30), "next": i32(p + 0x30C),
-                                 "hand": hand, "last": card(i32(p + 0x324))}
+                                 "hand": hand, "pos": pos, "last": card(i32(p + 0x324))}
         return s
 
     def auto_button(s):
@@ -88,7 +93,8 @@ def main():
 
     for b in call(ws, "cpu.breakpoint.list")["breakpoints"]:  # left over by a killed run
         call(ws, "cpu.breakpoint.remove", {"address": b["address"]})
-    for adr in (PRELOAD, PLAY, PICK):
+    breaks = (PRELOAD, PLAY, PICK) + ((DRAW,) if a.draws else ())
+    for adr in breaks:
         call(ws, "cpu.breakpoint.add", {"address": adr, "enabled": True})
     call(ws, "cpu.resume")
     end, next_press = time.time() + a.seconds, time.time()
@@ -106,7 +112,7 @@ def main():
             except Exception:
                 continue
             pc = msg.get("pc")
-            if msg.get("event") != "cpu.stepping" or pc not in (PRELOAD, PLAY, PICK):
+            if msg.get("event") != "cpu.stepping" or pc not in breaks:
                 continue
             if pc == PRELOAD:
                 ev = {"ev": "preload", "slot": reg("a1"), "side": reg("a2"), "chr": reg("a3"),
@@ -115,6 +121,11 @@ def main():
                 slots, n = reg("a0"), reg("a1")
                 r = struct.unpack("<7i", rd(slots + n * 0x1C, 0x1C))
                 ev = {"ev": "play", "slot": n, "req": r[1], "line": r[5], "voice": r[6]}
+            elif pc == DRAW:
+                p = reg("a0")
+                flags = struct.unpack("<180i", rd(p + 0x3C, 30 * 0x18))
+                ev = {"ev": "draw", "player": hex(p), "rng": i32(RNG) & 0xFFFFFFFF, "random": i32(p + 0x5CC),
+                      "free": [k for k in range(30) if not any(flags[6 * k + 2:6 * k + 6])]}
             else:
                 ev = {"ev": "pick", "player": hex(reg("a0")), "card": sreg("a1")}
             ev["t"] = round(time.time() % 10000, 1)
@@ -122,7 +133,7 @@ def main():
             print(json.dumps(ev), flush=True)
             call(ws, "cpu.resume")
     finally:
-        for adr in (PRELOAD, PLAY, PICK):
+        for adr in breaks:
             call(ws, "cpu.breakpoint.remove", {"address": adr})
         call(ws, "cpu.resume")
 

@@ -3,7 +3,7 @@
 A battle is two characters trading talk lines ([talk-lines.md](talk-lines.md)). Each side has a **deck** of 30
 lines and holds a **hand** of 3. On each turn the attacker plays a card from the hand, which plays that line's
 scene. The defender answers with a fixed reply line. The attacker's **gauge** then fills, the hand is refilled
-from the deck in order, and the turn passes.
+from the deck, and the turn passes.
 
 Found from the EBOOT (addresses below are module addresses, base 0x08804000 at run time) and checked live on the
 tutorial with `tools/scripts/battle_trace.py` (PPSSPP, 2026-12-03). `tools/scripts/battle_dump.py` prints the
@@ -117,8 +117,36 @@ wins, minus side 1. Battle +0x4DC becomes the winner (it starts at 3 = none) and
 was won (8 by a finished special, 9 by choice 5, 7 otherwise). If both players have run out of cards, the bar is
 set to ±1000 by its sign (a tie goes to side 0). The ending plays the event line in slot 14 (TUB: line 18).
 
-**Shuffling:** outside the tutorial, the hand did not follow the deck table's order (KYM was dealt cards 7, 2, 9
-from a deck that starts 0, 96, 17), so decks are shuffled. Where this happens is not found yet.
+## Drawing and the CPU's choice
+
+Decks are never shuffled. They are copied in table order (`FUN_0003c048`); what varies is how cards are drawn.
+
+**Random numbers** (`FUN_000e9aec(32)`): a 32-bit shift register at `0x17F3F0`, stepped 32 times per call:
+x = (x << 1) | ((x >> 31) xor bit 4 of x). The call returns x − 1.
+
+**Drawing** (`FUN_00040050`, after every card): each empty hand slot, in order, gets a new deck position. The played
+card's slot is refilled in place; the other cards stay where they are.
+
+- Random draw (player +0x5CC = 1, set for every player by `FUN_0003c048`): the undealt positions are listed in
+  order and the slot gets list[random % count]. The position is marked dealt (deck entry +8).
+- In order (+0x5CC = 0): the next undealt position from +0x30C. `FUN_0003d184` sets this for the CPU in a story
+  battle (setup mode 2).
+- Tutorial (setup +0x28 set): both players get +0x34 = 1, and the player's hand is always deck positions 0–2.
+
+**The CPU's card** (`FUN_000407b4`) uses the AI record from `FUN_0004cdf4` (story battles: `FUN_0004d818`, by
+chapter and battle):
+
+1. Combos: with odds +0x14, a random hand card that can start a combo (line +0x1C set, +0x1D = 1, cost +0x1A ≤
+   gauge, `FUN_00040494`).
+2. Story battles (player +0x5A4, set with +0x5CC = 0): the hand card with the lowest deck position, so the deck
+   plays in table order.
+3. Other battles: with odds +0x1C, only cards that win the type matchup (`FUN_0004b5dc`) count, unless none
+   does. Then with odds +0x1E the strongest (+0x14), or with odds +0x1E + +0x20 the one with the most power
+   (+0x16), or else any of them. Ties are broken at random.
+
+`FUN_0003e3a4` runs first. The special: a CPU playing against KYM (player +0x5AC) starts it with odds +6 when
+`FUN_0003d564` allows (not read yet). Otherwise, with odds +0x10 (or +0x12), it picks a card that passes
+`FUN_0004b3b0` (line +0x1F set, cost ≤ gauge). What that choice does is not known yet.
 
 ## The player object
 
@@ -133,15 +161,17 @@ Two per battle, at battle +0x10 (side 0) and +0x14 (side 1).
 | +0x24 | step of a running special (0–4; 5 = none) |
 | +0x30 | what the player chose: 1 normal card, 2, 3, 4 = special started with a full gauge (`FUN_0003c970`) |
 | +0x3C | the deck: 30 × 0x18 bytes, `{line, …, played flags at +8, +0xC, +0x10}` |
-| +0x30C | next deck position to draw from |
+| +0x30C | next deck position to draw from (in-order draw) |
 | +0x310 | the hand: 3 deck positions (−1 = empty) |
 | +0x31C | chosen hand card (3 = none), +0x320 its deck position |
 | +0x324 | deck position of the last line played (the one the opponent's next card is matched against) |
 | +0x344 | the combo queue (up to 30 lines) |
+| +0x34 | 1 = tutorial: fixed hand |
+| +0x5A4 | CPU plays its oldest card (story battles) |
+| +0x5CC | 1 = random draw, 0 = in order |
 
-The CPU chooses in `FUN_0003e3a4`. Its odds (in percent) come from an AI record in ID14282 (talk db slot 33: 136
-records of 0x28 bytes). The record is chosen per character, or per story battle (`FUN_0004cdf4`, `FUN_0004d818`).
-The fields used are +6, +0x10 and +0x12.
+The CPU's odds (in percent) come from an AI record in ID14282 (talk db slot 33: 136 records of 0x28 bytes); see
+[the CPU's card](#drawing-and-the-cpus-choice).
 
 ## Scene slots
 
@@ -180,7 +210,7 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 | 0x14 | start: the first attacker's slot 17/18 plays |
 | 0, 1 | the attacker chooses (human: buttons; CPU: `FUN_0003e3a4`) |
 | 2 | `FUN_0003829c` plays the chosen card's slot (2–7) and sets the next state from the player's +0x30 (3, 4, 5) |
-| 3 | the hand is refilled: the played card leaves, the rest move up, the next deck card is drawn; slots 2–7 are preloaded again and slot 9 gets the defender's reply |
+| 3 | the hand is refilled: the played card's slot gets a new card ([drawing](#drawing-and-the-cpus-choice)); slots 2–7 are preloaded again and slot 9 gets the defender's reply |
 | 6 | the reply (slot 9) plays; the attacker's gauge rises |
 | 7 | the reply is preloaded again; then the sides swap (state 0xF) and the next turn starts at 0 |
 
@@ -213,6 +243,12 @@ played by `battle_trace.py --auto --no-tutorial`. It took 14 rounds and TUB won:
 - **The end:** TUB's next normal card took the bar to −1000. +0x4DC became 1 (side 1 won) and slot 14 played
   TUB's line 18.
 
+Draws, live (PPSSPP, 2026-12-03, the same match again with `battle_trace.py --auto --no-tutorial --draws`):
+
+- All 14 of KYM's refills (random draw) gave exactly the positions the engine's random draw computes from the
+  logged random state and undealt list.
+- TUB (in-order draw) played 0, 416, 4, 6, 8, 10, 5, 3, 7, 8, 9, 10, 11, 12: its deck table in order.
+
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
 `bake_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
 
@@ -220,6 +256,7 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 
 - The special's button steps (which buttons, how the game judges them), choices 2 and 5, and the bonus rules in
   practice.
-- Where decks are shuffled.
-- The CPU's AI record fields beyond the three odds, and the system lines' meanings (only their slots are known).
+- How the AI record is picked outside story battles (`FUN_0004cdb0`, `FUN_0004ced0`, `FUN_0004cf7c`), the combo
+  rules, and the system lines' meanings (only their slots are known).
+- Who attacks first: side 1 did in every traced battle (`FUN_000353a4`).
 - Setup words 4–6 beyond the tutorial, and the save's deck layout.
