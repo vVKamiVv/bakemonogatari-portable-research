@@ -68,9 +68,15 @@ Shots run 2–400 frames. FOVs are mostly 20–45° (30° is the most common). 4
   | | | | 11 TUK | 210–224 |
   | | | | 7 MEM | 225–250 |
 
-- **Stage presets** (`SCENE_PRESET`) pick one of the stage's four camera files and a shot through the stage's
-  camera ranges. `FUN_0000c0d8` treats files 0–1 (`M_CHR`, `M_STG`) as a still shot sampled at one frame, and
-  files 2–3 (`P_CHR`, `P_STG`) as a playing shot.
+- **Stage presets** (`SCENE_PRESET`, `FUN_0004fc64`) turn the preset's camera number c into range k and
+  n = c − lo_k − 1 with the stage's camera ranges ([stage-format.md](stage-format.md)). Range k's file is entry k
+  of the stage's camera list (registry category 0x18), in the order `P_STG`, `P_CHR`, `M_STG`, `M_CHR` (CLS: files
+  21, 20, 19, 18). `FUN_0000c0d8` then:
+  - ranges 0–1 (`P` files, one shot each): holds shot 0 at **frame n**. Each frame of that shot is a still
+    camera position (CLS `P_STG`: 13 frames for cameras 1–13);
+  - ranges 2–3 (`M` files): plays **shot n** from frame 0 (CLS `M_STG`: 8 shots for cameras 30–37).
+
+  Presets use only ranges 0 and 2 (CLS: 22 and 19 presets; the rest keep or reset the camera).
 
 ## Checked in the running game
 
@@ -86,7 +92,6 @@ bytes as ID08072.
 
 ## Not yet known
 
-- What `M` and `P` stand for in the stage camera names. 94 of the 158 files have no name: the three stages
-  missing from the name list, and others.
+- 94 of the 158 files have no name: the three stages missing from the name list, and others.
 - The second camera object at `*(0x175270) + 0x9A0`, and how `CAMERA_ANIM`'s mode and duration end a shot.
 - The exact view matrix (roll direction, the orbit form at +0x70–0x80) beyond "look-at with roll".

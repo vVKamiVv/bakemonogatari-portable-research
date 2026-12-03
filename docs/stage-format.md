@@ -72,8 +72,10 @@ s32 lo0, hi0, lo1, hi1, lo2, hi2, lo3, hi3
 s32 40             (HAV 11; use unknown)
 ```
 
-A preset's camera number c with lo_k < c < hi_k means camera file k (from `stage_cam`, registry category 0x18),
-shot c − lo_k − 1. For CLS: 1–13 → file 0, 16–27 → file 1, 30–37 → file 2, 40–45 → file 3.
+A preset's camera number c with lo_k < c < hi_k means camera file k (from `stage_cam`, registry category 0x18)
+and n = c − lo_k − 1: a still camera at frame n of the file's one shot for k = 0–1, shot n played for k = 2–3
+(see [camera-format.md](camera-format.md#which-shot-plays)). For CLS: 1–13 → file 0, 16–27 → file 1, 30–37 →
+file 2, 40–45 → file 3.
 
 ## Scene presets (`stage_<stage>_scene.bin`), 44 bytes each
 

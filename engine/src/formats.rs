@@ -1,0 +1,601 @@
+//! Readers for the game's files. Formats: docs/model-format.md, motion-format.md, camera-format.md,
+//! stage-format.md. Python reference decoders: tools/scripts/amo_export.py, amc_dump.py, stage_dump.py.
+use glam::{Mat3, Mat4, Quat, Vec3};
+use std::collections::HashMap;
+
+pub fn u16_at(d: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([d[o], d[o + 1]])
+}
+pub fn u32_at(d: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes(d[o..o + 4].try_into().unwrap())
+}
+pub fn i32_at(d: &[u8], o: usize) -> i32 {
+    u32_at(d, o) as i32
+}
+pub fn f32_at(d: &[u8], o: usize) -> f32 {
+    f32::from_bits(u32_at(d, o))
+}
+fn vec3_at(d: &[u8], o: usize) -> Vec3 {
+    Vec3::new(f32_at(d, o), f32_at(d, o + 4), f32_at(d, o + 8))
+}
+
+/// `#AMB` container -> its entries.
+pub fn amb_entries(d: &[u8]) -> Vec<&[u8]> {
+    assert_eq!(&d[..4], b"#AMB", "not an #AMB");
+    let (count, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
+    (0..count)
+        .map(|i| {
+            let (off, size) = (
+                u32_at(d, table + 16 * i) as usize,
+                u32_at(d, table + 16 * i + 4) as usize,
+            );
+            &d[off..off + size]
+        })
+        .collect()
+}
+
+/// The EBOOT's file registry: category -> list of file IDs (FUN_00005fec). Static address 0x174E14, file
+/// offset = static + 0xC0 in the decrypted ELF.
+pub struct Registry(Vec<u8>);
+impl Registry {
+    pub fn new(eboot: Vec<u8>) -> Self {
+        Registry(eboot)
+    }
+    pub fn get(&self, cat: usize, idx: usize) -> u32 {
+        let list = u32_at(&self.0, 0x174E14 + 4 * cat + 0xC0) as usize;
+        u32_at(&self.0, list + 4 * idx + 0xC0)
+    }
+}
+
+// ---------------------------------------------------------------- models
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub nrm: [f32; 3],
+    pub uv: [f32; 2],
+    pub col: [f32; 4],
+}
+
+pub struct Draw {
+    pub node: usize,
+    pub texture: i32,
+    pub flags: u32,
+    pub verts: Vec<Vertex>,
+    /// AMG-relative offset of each vertex's normal field (what skin entries point at), if it has one.
+    pub src: Vec<Option<u32>>,
+}
+
+pub struct SkinEntry {
+    pub pos: Vec3,
+    pub nrm: Vec3,
+    pub dests: Vec<u32>,
+}
+
+pub struct Node {
+    pub parent: Option<usize>,
+    pub rot: Quat,
+    pub pos: Vec3,
+    pub scale: Vec3,
+    /// (weight, entries) groups: each skinned vertex is in exactly one group of one bone.
+    pub skin: Vec<(f32, Vec<SkinEntry>)>,
+}
+
+pub struct Model {
+    pub nodes: Vec<Node>,
+    pub draws: Vec<Draw>,
+}
+
+/// One node's motion values at a frame (absent = bind value).
+#[derive(Default, Clone, Copy)]
+pub struct NodePose {
+    pub rot: Option<Quat>,
+    pub trans: Option<Vec3>,
+    pub scale: Option<Vec3>,
+}
+
+impl Model {
+    /// `#AMO` -> node tree (AMG 0) and the default meshes.
+    pub fn parse(d: &[u8]) -> Model {
+        assert_eq!(&d[..4], b"#AMO", "not an #AMO");
+        let a = u32_at(d, u32_at(d, 0x1C) as usize) as usize; // AMG 0
+        assert_eq!(&d[a..a + 4], b"#AMG");
+        let (count, rec0) = (u32_at(d, a + 0x10) as usize, u32_at(d, a + 0x14) as usize);
+        let (mut nodes, mut draws) = (Vec::new(), Vec::new());
+        for r in 0..count {
+            let rec = a + rec0 + 0x50 * r;
+            let rot = Quat::from_xyzw(
+                f32_at(d, rec),
+                f32_at(d, rec + 4),
+                f32_at(d, rec + 8),
+                f32_at(d, rec + 12),
+            );
+            let (block, parent) = (
+                u32_at(d, rec + 0x34) as usize,
+                u32_at(d, rec + 0x40) as usize,
+            );
+            let (mats, skin) = (
+                u32_at(d, a + block + 4) as usize,
+                u32_at(d, a + block + 12) as usize,
+            );
+            let mut groups = Vec::new();
+            if skin != 0 {
+                for gi in 0..u32_at(d, a + skin) as usize {
+                    let g = a + u32_at(d, a + skin + 4 + 4 * gi) as usize;
+                    let (w, n) = (f32_at(d, g), u32_at(d, g + 4) as usize);
+                    let entries = (0..n)
+                        .map(|ei| {
+                            let e = a + u32_at(d, g + 12 + 4 * ei) as usize;
+                            let k = u32_at(d, e + 0x1C) as usize;
+                            SkinEntry {
+                                pos: vec3_at(d, e),
+                                nrm: vec3_at(d, e + 16),
+                                dests: (0..k).map(|i| u32_at(d, e + 0x20 + 4 * i)).collect(),
+                            }
+                        })
+                        .collect();
+                    groups.push((w, entries));
+                }
+            }
+            nodes.push(Node {
+                parent: (parent != 0).then(|| (parent - rec0) / 0x50),
+                rot,
+                pos: vec3_at(d, rec + 0x10),
+                scale: vec3_at(d, rec + 0x20),
+                skin: groups,
+            });
+            if mats != 0 {
+                draws.extend(mesh(d, a, a + mats, r));
+            }
+        }
+        Model { nodes, draws }
+    }
+
+    /// World matrices of all nodes and the skinned (position, normal) of every skinned vertex, keyed by the
+    /// AMG offset of its normal field. `pose[i]` = motion values of node i (docs/motion-format.md).
+    pub fn pose(&self, pose: &[NodePose]) -> (Vec<Mat4>, HashMap<u32, (Vec3, Vec3)>) {
+        let mut world: Vec<Mat4> = Vec::with_capacity(self.nodes.len());
+        let mut skinned = HashMap::new();
+        for (i, n) in self.nodes.iter().enumerate() {
+            let p = pose.get(i).copied().unwrap_or_default();
+            let local = |w: f32| {
+                let rot = p.rot.map_or(n.rot, |q| nlerp(n.rot, q, w));
+                Mat4::from_scale_rotation_translation(
+                    p.scale.unwrap_or(n.scale),
+                    rot,
+                    n.pos + w * p.trans.unwrap_or(Vec3::ZERO),
+                )
+            };
+            let parent = n.parent.map_or(Mat4::IDENTITY, |j| world[j]);
+            world.push(parent * local(1.0));
+            for (w, entries) in &n.skin {
+                let m = parent * local(*w);
+                let m3 = Mat3::from_mat4(m);
+                for e in entries {
+                    let (pos, nrm) = (m.transform_point3(e.pos), m3 * e.nrm);
+                    for &dst in &e.dests {
+                        skinned.insert(dst, (pos, nrm));
+                    }
+                }
+            }
+        }
+        (world, skinned)
+    }
+}
+
+fn nlerp(a: Quat, b: Quat, t: f32) -> Quat {
+    let b = if a.dot(b) < 0.0 { -b } else { b };
+    (a * (1.0 - t) + b * t).normalize()
+}
+
+/// Material list at `l` (absolute) -> draws with vertices expanded to triangle lists.
+fn mesh(d: &[u8], amg: usize, l: usize, node: usize) -> Vec<Draw> {
+    let (count, table) = (u32_at(d, l) as usize, u32_at(d, l + 4) as usize);
+    let mut out = Vec::new();
+    for m in 0..count {
+        let mat = l + u32_at(d, l + table + 4 * m) as usize;
+        let mut draw = Draw {
+            node,
+            texture: i32_at(d, mat + 0x2C),
+            flags: u32_at(d, mat + 0x28),
+            verts: Vec::new(),
+            src: Vec::new(),
+        };
+        let mut c = mat + 0x40;
+        loop {
+            let (next, vaddr, vtype, prim) = (
+                u32_at(d, c),
+                u32_at(d, c + 4) as usize,
+                u32_at(d, c + 8) & 0xFF_FFFF,
+                u32_at(d, c + 12),
+            );
+            let (n, kind) = ((prim & 0xFFFF) as usize, (prim >> 16) & 7);
+            // (stride, uv, colour, normal, position) byte offsets; PSP order texcoord, colour, normal, position
+            let (stride, uv, col, nrm, pos) = match vtype {
+                0x1E3 => (32, Some(0), None, Some(8), 20),
+                0x19F => (24, Some(0), Some(8), None, 12),
+                0x19C => (16, None, Some(0), None, 4),
+                0x1E0 => (24, None, None, Some(0), 12),
+                _ => panic!("vertex type {vtype:#x}"),
+            };
+            let base = l + vaddr;
+            let read = |i: usize| {
+                let v = base + i * stride;
+                let rgba = col.map_or([1.0; 4], |o| {
+                    std::array::from_fn(|k| d[v + o + k] as f32 / 255.0)
+                });
+                (
+                    Vertex {
+                        pos: vec3_at(d, v + pos).into(),
+                        nrm: nrm.map_or([0.0, 1.0, 0.0], |o| vec3_at(d, v + o).into()),
+                        uv: uv.map_or([0.0; 2], |o| [f32_at(d, v + o), f32_at(d, v + o + 4)]),
+                        col: rgba,
+                    },
+                    nrm.map(|o| (v + o - amg) as u32),
+                )
+            };
+            let tris: Vec<[usize; 3]> = match kind {
+                3 => (0..n / 3).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect(),
+                4 => (0..n.saturating_sub(2))
+                    .map(|i| {
+                        if i % 2 == 0 {
+                            [i, i + 1, i + 2]
+                        } else {
+                            [i + 1, i, i + 2]
+                        }
+                    })
+                    .collect(),
+                _ => panic!("prim type {kind}"),
+            };
+            for t in tris {
+                for i in t {
+                    let (v, s) = read(i);
+                    draw.verts.push(v);
+                    draw.src.push(s);
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            c = l + next as usize;
+        }
+        out.push(draw);
+    }
+    out
+}
+
+/// `#AMT` -> texture id -> (width, height, RGBA8).
+pub fn textures(d: &[u8]) -> HashMap<i32, (u32, u32, Vec<u8>)> {
+    assert_eq!(&d[..4], b"#AMT", "not an #AMT");
+    let (count, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
+    let mut out = HashMap::new();
+    for i in 0..count {
+        let o = u32_at(d, table + 4 * i) as usize;
+        let (id, psm) = (i32_at(d, o), u32_at(d, o + 8));
+        let (w, h) = (u16_at(d, o + 0x10) as usize, u16_at(d, o + 0x12) as usize);
+        let (pix, swizzled, clut) = (
+            u32_at(d, o + 0x14) as usize,
+            u32_at(d, o + 0x1C),
+            u32_at(d, o + 0x24) as usize,
+        );
+        let bpp = match psm {
+            3 => 32,
+            4 => 4,
+            5 => 8,
+            _ => panic!("pixel format {psm}"),
+        };
+        let row = w * bpp / 8;
+        let raw = &d[pix..pix + row * h];
+        // swizzled: 16-byte x 8-row blocks
+        let byte = |x: usize, y: usize| {
+            if swizzled != 0 {
+                let (bx, by) = (x / 16, y / 8);
+                raw[((by * (row / 16) + bx) * 8 + y % 8) * 16 + x % 16]
+            } else {
+                raw[y * row + x]
+            }
+        };
+        let mut rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let px = &mut rgba[(y * w + x) * 4..][..4];
+                match psm {
+                    3 => {
+                        px.copy_from_slice(&std::array::from_fn::<u8, 4, _>(|k| byte(x * 4 + k, y)))
+                    }
+                    _ => {
+                        let idx = if psm == 4 {
+                            (byte(x / 2, y) >> (4 * (x % 2))) & 15
+                        } else {
+                            byte(x, y)
+                        } as usize;
+                        px.copy_from_slice(&d[clut + 4 * idx..clut + 4 * idx + 4]);
+                    }
+                }
+            }
+        }
+        out.insert(id, (w as u32, h as u32, rgba));
+    }
+    out
+}
+
+// ---------------------------------------------------------------- motions and cameras
+
+/// A track: (kind, key times, key values as up to 3 floats). Shared by `#AMM` and `#AMC`.
+type Track = (u16, Vec<u32>, Vec<[f32; 3]>);
+
+fn track(d: &[u8], t: usize) -> Track {
+    let (kind, width, keys) = (u16_at(d, t), u16_at(d, t + 2), u16_at(d, t + 4) as usize);
+    let (times, values) = (u32_at(d, t + 8) as usize, u32_at(d, t + 12) as usize);
+    let tt = (0..keys)
+        .map(|k| match width {
+            0 => d[times + k] as u32,
+            1 => u16_at(d, times + 2 * k) as u32,
+            _ => u32_at(d, times + 4 * k),
+        })
+        .collect();
+    let vv = (0..keys)
+        .map(|k| match kind {
+            0 => std::array::from_fn(|i| {
+                u16_at(d, values + 6 * k + 2 * i) as i16 as f32 * std::f32::consts::PI / 32768.0
+            }),
+            1..=4 => vec3_at(d, values + 12 * k).into(),
+            _ => [f32_at(d, values + 4 * k), 0.0, 0.0],
+        })
+        .collect();
+    (kind, tt, vv)
+}
+
+/// Key k at or before `frame` and the fraction towards key k+1.
+fn find(tt: &[u32], frame: f32) -> (usize, usize, f32) {
+    let k = tt
+        .iter()
+        .rposition(|&t| t as f32 <= frame.floor())
+        .unwrap_or(0);
+    if k + 1 >= tt.len() || frame <= tt[k] as f32 {
+        return (k, k, 0.0);
+    }
+    (
+        k,
+        k + 1,
+        ((frame - tt[k] as f32) / (tt[k + 1] - tt[k]) as f32).min(1.0),
+    )
+}
+
+/// Motion rotation (radians) -> quaternion, R = Rz Ry Rx (FUN_000e5fd4).
+pub fn euler_quat(a: [f32; 3]) -> Quat {
+    let (sx, cx) = (a[0] / 2.0).sin_cos();
+    let (sy, cy) = (a[1] / 2.0).sin_cos();
+    let (sz, cz) = (a[2] / 2.0).sin_cos();
+    Quat::from_xyzw(
+        sx * cy * cz - cx * sy * sz,
+        cx * sy * cz + sx * cy * sz,
+        cx * cy * sz - sx * sy * cz,
+        cx * cy * cz + sx * sy * sz,
+    )
+}
+
+pub struct Motion {
+    pub frames: u32,
+    nodes: Vec<Vec<Track>>,
+}
+
+impl Motion {
+    pub fn parse(d: &[u8]) -> Motion {
+        assert_eq!(&d[..4], b"#AMM", "not an #AMM");
+        let (n, frames, table) = (
+            u32_at(d, 0x18) as usize,
+            u32_at(d, 0x20),
+            u32_at(d, 0x24) as usize,
+        );
+        let nodes = (0..n)
+            .map(|i| {
+                let (count, list) = (
+                    u32_at(d, table + 8 * i) as usize,
+                    u32_at(d, table + 8 * i + 4) as usize,
+                );
+                (0..count).map(|t| track(d, list + 16 * t)).collect()
+            })
+            .collect();
+        Motion { frames, nodes }
+    }
+
+    /// Per-node values at a frame (FUN_000e6260): rotations nlerp, translation and scale lerp.
+    pub fn sample(&self, frame: f32) -> Vec<NodePose> {
+        self.nodes
+            .iter()
+            .map(|tracks| {
+                let mut p = NodePose::default();
+                for (kind, tt, vv) in tracks {
+                    let (a, b, f) = find(tt, frame);
+                    let lerp = Vec3::from(vv[a]).lerp(Vec3::from(vv[b]), f);
+                    match kind {
+                        0 => p.rot = Some(nlerp(euler_quat(vv[a]), euler_quat(vv[b]), f)),
+                        1 => p.trans = Some(lerp),
+                        _ => p.scale = Some(lerp),
+                    }
+                }
+                p
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CameraState {
+    pub eye: Vec3,
+    pub target: Vec3,
+    pub roll: f32,
+    /// radians
+    pub fov: f32,
+}
+
+pub struct CameraFile {
+    shots: Vec<(u32, Vec<Track>)>,
+}
+
+impl CameraFile {
+    pub fn parse(d: &[u8]) -> CameraFile {
+        assert_eq!(&d[..4], b"#AMC", "not an #AMC");
+        let (n, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
+        let shots = (0..n)
+            .map(|s| {
+                let (frames, tracks, off) = (
+                    u16_at(d, table + 8 * s) as u32,
+                    u16_at(d, table + 8 * s + 2) as usize,
+                    u32_at(d, table + 8 * s + 4) as usize,
+                );
+                (
+                    frames,
+                    (0..tracks).map(|t| track(d, off + 16 * t)).collect(),
+                )
+            })
+            .collect();
+        CameraFile { shots }
+    }
+
+    /// A shot's camera at a frame (FUN_000d5e2c): linear keys; past the end the last key holds, FOV clamped.
+    pub fn sample(&self, shot: usize, frame: f32) -> CameraState {
+        let (frames, tracks) = &self.shots[shot];
+        let mut c = CameraState {
+            eye: Vec3::ZERO,
+            target: Vec3::ZERO,
+            roll: 0.0,
+            fov: 0.6109,
+        };
+        for (kind, tt, vv) in tracks {
+            let end = frame >= *frames as f32 - 1.0;
+            let v = if end {
+                Vec3::from(*vv.last().unwrap())
+            } else {
+                let (a, b, f) = find(tt, frame);
+                Vec3::from(vv[a]).lerp(Vec3::from(vv[b]), f)
+            };
+            match kind {
+                3 => c.eye = v,
+                4 => c.target = v,
+                5 => c.roll = v.x,
+                6 => {
+                    c.fov = if end {
+                        v.x.clamp(0.08726647, 3.0543263)
+                    } else {
+                        v.x
+                    }
+                }
+                _ => {}
+            }
+        }
+        c
+    }
+}
+
+// ---------------------------------------------------------------- stages
+
+/// One part placement of a layout (STAGE_<STAGE>.amb entry), 68 bytes.
+pub struct Placement {
+    pub part: usize,
+    pub shown: bool,
+    pub cam_attached: bool,
+    pub scale: Vec3,
+    pub pos: Vec3,
+    pub rot_deg: Vec3,
+}
+
+pub struct Preset {
+    pub camera: i32,
+    pub layout: usize,
+    pub clear: [u8; 3],
+    pub fog: (f32, f32),
+    pub fog_color: [u8; 3],
+}
+
+pub struct Stage {
+    /// part -> entry in the stage's model bundle
+    pub part_models: Vec<usize>,
+    pub layouts: Vec<Vec<Placement>>,
+    pub presets: Vec<Preset>,
+    /// camera ranges lo/hi for the 4 camera files
+    pub ranges: [i32; 8],
+    /// registry category 0x18 indices of the 4 camera files
+    pub cams: Vec<u32>,
+}
+
+fn records(d: &[u8], size: usize) -> impl Iterator<Item = usize> + '_ {
+    let n = u32_at(d, 0) as usize;
+    assert_eq!(d.len(), 4 + n * size, "record size");
+    (0..n).map(move |i| 4 + i * size)
+}
+
+impl Stage {
+    /// Files: registry category 4, stage s + 0x20 parts, + 0x30 data, + 0x40 cameras, + 0x50 presets,
+    /// + 0x60 layouts.
+    pub fn parse(parts: &[u8], data: &[u8], cams: &[u8], presets: &[u8], layouts: &[u8]) -> Stage {
+        Stage {
+            part_models: records(parts, 32)
+                .map(|o| i32_at(parts, o + 4) as usize)
+                .collect(),
+            layouts: amb_entries(layouts)
+                .into_iter()
+                .map(|l| {
+                    records(l, 68)
+                        .map(|o| Placement {
+                            part: i32_at(l, o) as usize,
+                            shown: i32_at(l, o + 4) != 0,
+                            cam_attached: i32_at(l, o + 12) != 0,
+                            scale: vec3_at(l, o + 20),
+                            pos: vec3_at(l, o + 32),
+                            rot_deg: vec3_at(l, o + 44),
+                        })
+                        .collect()
+                })
+                .collect(),
+            presets: records(presets, 44)
+                .map(|o| Preset {
+                    camera: i32_at(presets, o),
+                    layout: i32_at(presets, o + 4) as usize,
+                    clear: std::array::from_fn(|k| i32_at(presets, o + 8 + 4 * k) as u8),
+                    fog: (f32_at(presets, o + 20), f32_at(presets, o + 24)),
+                    fog_color: std::array::from_fn(|k| i32_at(presets, o + 28 + 4 * k) as u8),
+                })
+                .collect(),
+            ranges: std::array::from_fn(|k| i32_at(data, 8 + 4 * k)),
+            cams: records(cams, 4).map(|o| u32_at(cams, o)).collect(),
+        }
+    }
+
+    /// Preset camera number -> (camera file 0-3, number within its range), as FUN_000685d4.
+    pub fn camera_shot(&self, c: i32) -> Option<(usize, usize)> {
+        (0..4).find_map(|k| {
+            let (lo, hi) = (self.ranges[2 * k], self.ranges[2 * k + 1]);
+            (lo < c && c < hi).then(|| (k, (c - lo - 1) as usize))
+        })
+    }
+}
+
+/// A layout placement's transform: T(pos) * R(Y X Z, degrees) * S(scale).
+pub fn placement_matrix(p: &Placement) -> Mat4 {
+    let r = p.rot_deg * (std::f32::consts::PI / 180.0);
+    let rot = Mat4::from_rotation_y(r.y) * Mat4::from_rotation_x(r.x) * Mat4::from_rotation_z(r.z);
+    Mat4::from_translation(p.pos) * rot * Mat4::from_scale(p.scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn euler_quarter_turns() {
+        let q = euler_quat([0.0, std::f32::consts::FRAC_PI_2, 0.0]);
+        assert!((q * Vec3::X - Vec3::NEG_Z).length() < 1e-5);
+        let q = euler_quat([std::f32::consts::FRAC_PI_2, 0.0, 0.0]);
+        assert!((q * Vec3::Y - Vec3::Z).length() < 1e-5);
+    }
+
+    #[test]
+    fn find_keys() {
+        assert_eq!(find(&[0, 10, 20], 15.0), (1, 2, 0.5));
+        assert_eq!(find(&[0, 10, 20], 25.0), (2, 2, 0.0));
+        assert_eq!(find(&[0, 10], 0.0), (0, 0, 0.0));
+    }
+}

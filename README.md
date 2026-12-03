@@ -18,6 +18,7 @@ scripts here only read files extracted from your copy.
 | Stages (`STAGE_*.amb` + `stage_*.bin`) | Decoded: parts, 40 layouts per stage, scene presets (camera, layout, clear colour, fog); checked against the running game |
 | Models (`#AMO`) and textures (`#AMT`) | Decoded: node tree, meshes, materials, GE vertex data, swappable face/hand parts, swizzled indexed textures; exported characters and the classroom match the game |
 | Motions and CPU skinning | Decoded; matched the running game's skinned mesh exactly ([motion-format.md](docs/motion-format.md)) |
+| Scene viewer (`engine/`) | First native piece (Rust + wgpu): stage + skinned, animated characters + camera shots, matched against a game frame ([engine.md](docs/engine.md)) |
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
 | Effects / motion cross-fades | Not yet |
 
@@ -30,6 +31,7 @@ scripts here only read files extracted from your copy.
 - [docs/motion-format.md](docs/motion-format.md): motions (`#AMM`) and CPU skinning.
 - [docs/camera-format.md](docs/camera-format.md): camera shots (`#AMC`) and how they are chosen.
 - [docs/stage-format.md](docs/stage-format.md): stages (battle backgrounds): parts, layouts, scene presets.
+- [docs/engine.md](docs/engine.md): the scene viewer, the first piece of the native engine.
 - [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP (also fully headless), with a test log.
 
 ## Tools

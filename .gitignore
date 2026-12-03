@@ -14,4 +14,9 @@
 !/tools/ghidra/scripts/
 /tools/ghidra/scripts/*
 !/tools/ghidra/scripts/*.java
+!/engine/
+/engine/*
+!/engine/Cargo.toml
+!/engine/Cargo.lock
+!/engine/src/
 __pycache__/
