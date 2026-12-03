@@ -28,8 +28,8 @@ def main():
     ap.add_argument("--press")
     ap.add_argument("--every", type=float, default=2.5)
     ap.add_argument("--auto", action="store_true",
-                    help="play the human side: the hand card whose type beats the opponent's last line, "
-                         "triangle once the gauge is full, circle otherwise (messages)")
+                    help="play the human side: triangle (a special) once the gauge is full, else circle (the card under "
+                         "the cursor, which stays on hand slot 0)")
     ap.add_argument("--draws", action="store_true", help="also break on every hand refill")
     ap.add_argument("--no-tutorial", action="store_true",
                     help="clear the battle setup's tutorial flag (*(0x176330) + 0x28) so the tutorial plays as a "
@@ -40,13 +40,6 @@ def main():
     i32 = lambda adr: struct.unpack("<i", rd(adr, 4))[0]
     reg = lambda r: call(ws, "cpu.getReg", {"name": r})["uintValue"]
     sreg = lambda r: struct.unpack("<i", struct.pack("<I", reg(r)))[0]
-    SLOT = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 9, 8: 10, 10: 7, 11: 8}  # FUN_0004d050
-    FIRST = {0: 54, 5: 47}  # FUN_0004d0cc, default 45
-
-    def line_type(chr_, card):  # line +0x12, read from the talk database in RAM
-        recs = i32(i32(BASE + 0x176DE8) + 0xC + SLOT[chr_] * 0x18 + 8)
-        return struct.unpack("<h", rd(recs + (card + FIRST.get(chr_, 45)) * 0x7E + 0x12, 2))[0]
-
     def snapshot():
         g = i32(BASE + 0x1764B8)
         b = i32(g + 4) if g else 0
@@ -65,27 +58,9 @@ def main():
                                  "hand": hand, "pos": pos, "last": card(i32(p + 0x324))}
         return s
 
-    def auto_button(s):
-        h = s.get("human", -1)
-        me, op = s.get(f"p{h}"), s.get(f"p{h ^ 1}")
-        if not me or not op:
-            return "circle"
-        if me["gauge"] >= 1000:
-            return "triangle"
-        if s["att"] != h or s["state"] not in (0, 1):
-            return "circle"
-        theirs = None if op["last"] < 0 else line_type(op["chr"], op["last"])
-
-        def score(i):  # FUN_0004d718: type 0 beats 1, 1 beats 2, 2 beats 0; 0 = win, 1 = draw, 2 = loss
-            if me["hand"][i] < 0:
-                return 3
-            mine = line_type(me["chr"], me["hand"][i])
-            if theirs is None:
-                return 0
-            if theirs == 3 or mine == theirs:
-                return 1
-            return 0 if (mine, theirs) in ((0, 1), (1, 2), (2, 0)) else 2
-        return ["circle", "triangle", "square"][min(range(3), key=score)]  # hand card 0, 1, 2 (FUN_0003e068)
+    def auto_button(s):  # FUN_0003f0b8: circle plays the card under the cursor, triangle starts a special
+        me = s.get(f"p{s.get('human', -1)}")
+        return "triangle" if me and me["gauge"] >= 1000 else "circle"
 
     if a.no_tutorial:
         setup = i32(BASE + 0x176330)
