@@ -1,0 +1,107 @@
+# Stages (battle backgrounds)
+
+A stage is the 3D set behind a battle: the classroom, the park and so on. There are 16. Each one is built from
+**parts** (models). A **layout** says which parts to show and where. A **scene preset** picks a layout, a camera,
+a clear colour and fog. Scenes switch presets with `SCENE_PRESET` (0x2E).
+
+Everything here was decoded from the EBOOT and checked against the running game (see *Checked in the running
+game* below). `tools/scripts/stage_dump.py ROM_DIR [STAGE]` prints all of it.
+
+## Stage numbers and files
+
+The stage number s comes from the battle setup (the battle loader's struct +0x1C; the tutorial uses 1). Each
+stage's files are entries s + 0x00 … s + 0x60 of EBOOT registry category 4:
+
+| Index | File | What |
+|---|---|---|
+| s + 0x00 | `rom/stage/<stage>.amb` | `#AMB` of `#AMO` models (the parts' meshes) |
+| s + 0x10 | `rom/stage/<stage>.amt` | the textures |
+| s + 0x20 | `rom/database/stage_<stage>.bin` | part list |
+| s + 0x30 | `rom/database/stage_data_<stage>.bin` | preset count and camera ranges |
+| s + 0x40 | `rom/database/stage_cam_<stage>.bin` | the 4 camera files |
+| s + 0x50 | `rom/database/stage_<stage>_scene.bin` | scene presets |
+| s + 0x60 | `rom/database/STAGE_<STAGE>.amb` | 40 layouts |
+
+Category 4 entries from 112 on are the part animations. Stages 0–15: NSP, CLS, ROU, HAI, SGT, TKS, BRD, HOS,
+SRE, KRM, SRM, CTY, NSM, NSN, SRN, HAV. HAV uses HAI's camera list and has only 11 presets; the others have 81.
+
+All `.bin` files are `u32 count` + count records. The game loads them into the stage database at static
+`0x23D358` and keeps a pointer to the first record (just past the count).
+
+## Part list (`stage_<stage>.bin`), 32 bytes per part
+
+```
+0x00  s32  textures   registry category 4 index of the .amt (always 0x10 + stage)
+0x04  s32  model      entry in rom/stage/<stage>.amb
+0x08  s32  anim       registry category 4 index of an animation, −1 = none (only a few parts have one)
+0x0C  s32  0
+0x10  f32  anim start frame, −1 = random (from a global frame counter)
+0x14  f32  loop       ≠ 0: loop the range below
+0x18  f32  loop start
+0x1C  f32  loop end
+```
+
+Several parts can use the same model (CLS parts 6–10 are all model 6, placed side by side).
+
+## Layouts (`STAGE_<STAGE>.amb`), 40 entries
+
+Each entry is `u32 count` + count placements of 68 bytes (17 words). 23 of the 640 layouts are empty.
+
+| Word | Type | Meaning |
+|---|---|---|
+| 0 | s32 | part (index in the part list) |
+| 1 | s32 | shown (0 = hidden; another function shows or hides all parts that have this set) |
+| 2 | s32 | mode: 0 normal; 1 and 2 orient camera-attached parts differently (2 keeps word 9's height). Details unclear |
+| 3 | s32 | 0 = placed in the world; ≠ 0 = attached to the camera, words 8–10 are offsets along the camera's axes (skies, far backdrops) |
+| 4 | s32 | always 0 |
+| 5–7 | f32 | scale x, y, z |
+| 8–10 | f32 | position x, y, z |
+| 11–13 | f32 | rotation x, y, z in degrees |
+| 14 | s32 | ≠ 0: scroll the texture |
+| 15–16 | f32 | texture scroll per frame in u and v (wraps at 1; e.g. 0.001 for a sky) |
+
+Scale and rotation are read from this data every frame. Position, shown and mode are copied into the part when
+the layout is applied. The current layout number is at stage+0x5998, the stage number at stage+0x5994
+(stage = player+0x48).
+
+## Camera ranges (`stage_data_<stage>.bin`), 1 record of 40 bytes
+
+```
+s32 preset count   (81; HAV 11)
+s32 lo0, hi0, lo1, hi1, lo2, hi2, lo3, hi3
+s32 40             (HAV 11; use unknown)
+```
+
+A preset's camera number c with lo_k < c < hi_k means camera file k (from `stage_cam`, registry category 0x18),
+shot c − lo_k − 1. For CLS: 1–13 → file 0, 16–27 → file 1, 30–37 → file 2, 40–45 → file 3.
+
+## Scene presets (`stage_<stage>_scene.bin`), 44 bytes each
+
+| Word | Meaning |
+|---|---|
+| 0 | camera: −2 = reset the camera, −1 = keep it, ≥ 0 = camera shot (see the ranges above) |
+| 1 | layout (0–39) |
+| 2–4 | clear colour R, G, B (what shows where there is no geometry) |
+| 5–6 | fog start, fog end (f32) |
+| 7–9 | fog colour R, G, B |
+| 10 | 255 (ignored: the colour is masked to 24 bits) |
+
+`SCENE_PRESET` takes its preset number modulo the preset count. −1 = random among the first 40, except the
+first random pick of a battle, which is preset 0.
+
+## Checked in the running game
+
+In the tutorial (stage 1, CLS, PPSSPP, 2026-12-02):
+
+- The stage database in RAM (`0x23D358`) matched the files byte for byte: part list at +0x2C (count at +0x30),
+  presets at +0x4C, layout table at +0x3C (40 × {records, count, ?}), preset count 81 through +0x14.
+- stage+0x59B8 held the clear colour (90, 35, 0) and the GE fog colour was 0x00235A, as in the CLS presets.
+- Writing scale y = 0.4 into the five placements of the live layout (1) squashed the whole classroom to the
+  bottom of the screen, with the dark orange-brown clear colour above it; writing the file values back restored
+  it. In test 8 ([testing.md](testing.md)), changing `SCENE_PRESET` 51 → 49 changed the background: those two
+  presets differ only in their layout (21 vs 19).
+
+## Not yet known
+
+- Modes 1 and 2 (word 2) in detail, and the last word of `stage_data`.
+- The model (`#AMO`), texture (`.amt`) and camera (`.amc`) formats themselves.

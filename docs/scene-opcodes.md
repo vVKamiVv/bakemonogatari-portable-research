@@ -117,7 +117,7 @@ class B plays it**, or with a6 = 1 shows a meter driven by a counter at player+0
 presses). In KYM scene 71 (the "變態" combo cut-in), 0x36 holds the sprite for 45 frames and 0x37 then plays
 it. In-game, changing that 0x36 into 0x37 made the sprite appear and move, where 0x36 showed a blank first
 frame. (Static analysis: high confidence; in-game: consistent, but not a clean A/B.)
-| 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; per-stage camera path or reset, stage variant, clear colour, fog/light. In-game: preset 49 instead of 51 switched the background lighting | M ✓ |
+| 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; picks a stage preset: camera shot or reset, layout, clear colour, fog (see [stage-format.md](stage-format.md)). Preset number modulo the stage's preset count; −1 = random among the first 40. In-game: preset 49 instead of 51 switched the background (the presets differ only in layout) | H ✓ |
 | 1B | 39 | `STAGE_PARTS_VISIBLE` | a0 visible | | M |
 | 3B | 1 | `STAGE_ROT_Y` | a0 degrees per frame, a1 frames (≤ 0: a0 is the angle, set at once) | *side0*; turns the stage, actors included, about the vertical axis (stage+0x5A08, added to the stage's Y rotation); back to 0 when done. In-game (MYO 58, overhead shot): 0.25 (31° over 125 frames) vs 1.57 gave clearly different turns | H ✓ |
 | 33 | 0 | `SET_CLEAR_COLOR` | a0–a3 RGBA | | M |

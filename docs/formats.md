@@ -35,7 +35,8 @@ Uses seen so far:
 
 - model bundles: entries are `#AMO`;
 - `rom/database/SCENE_<chr>.amb`: 150 scenes each (12 files: one per character plus `CMN`);
-- `rom/stage/<stage>.amb`: 40 entries, a different layout, not decoded yet.
+- `rom/stage/<stage>.amb`: the stage's `#AMO` models;
+- `rom/database/STAGE_<STAGE>.amb`: 40 stage layouts, see [stage-format.md](stage-format.md).
 
 ## Scene command lists (`SCENE_<chr>.amb` entries)
 
