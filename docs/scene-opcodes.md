@@ -19,7 +19,7 @@ Scenes are lists of 0x30-byte commands (layout in [formats.md](formats.md#scene-
   and moves on; the player does not loop or wait for input. *Checked in-game.*
 - **Frame rate:** one scene frame per game frame, 30 per second (a 90-frame scene lasted 3 s in-game).
 - **Playing scenes natively:** the PC engine's scene interpreter (`engine/src/scene.rs`, [engine.md](engine.md))
-  runs the motion, placement, visibility, camera, preset and random-motion commands, and matches the game frame
+  runs the motion, placement, visibility, camera, preset, random-motion and `SPRITE_SHOW` commands, and matches the game frame
   for frame in Hanekawa's scene 52. It also collects the sounds `VOICE_START` and `SE_PLAY` start, for
   `audio.wav` ([audio-format.md](audio-format.md#in-the-engine)).
 - **Durations:** a "dur" argument is a frame count. A value ≤ 0 applies the change at once. A value > 0
@@ -110,21 +110,28 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | 2D | 13 | `PARTICLE_ATTACH` | a0 resource, a1–a3 offset, a4 other side, a5 attach point, a6 mirror, a7 follow bone, a8 dur, a9 variant flag | | H |
 | 14 / 15 | 0 | `SPRITE_PLAY` / `_B` | a0 resource, a1 anim, a2 start, a3 dur, a4 layer | *side0*; class A / class B, see below | M |
 | 35 | 0 | `SPRITE_PLAY_RANDOM` | a0 resource, a1 chance %, a2/a3 delay range, a4/a5 duration range | | H |
-| 36 / 3E / 40 | 99 / 0 / 28 | `SPRITE_SHOW` | 36: a0 sub-anim+1, a1 resource, a2 anim, a3 start, a4 dur, a5 layer. 3E: a0 side, rest shifted by one, character table. 40: stage table | In-game (40, CMN 117): anims 0–3 at frames 0/15/30/45, dur 15, show full-screen still pictures of the stage (the school building, then desks) | M ✓ (40) |
-| 37 / 3F / 41 | 241 / 5 / 0 | `SPRITE_SHOW_B` | as 36, plus a6 flag | | M |
-
-**Sprite classes.** Each pair is a class A (even: 14, 36, 3E, 40) and a class B (odd: 15, 37, 3F, 41)
-command. 36/3E/40 share one handler (0x52E94) and 37/3F/41 another (0x530D4); within a class they only differ
-in where the resource comes from. Both classes draw the same kind of sprite on the same layers (layer arg
-−2→2, −1→3, 0→10, 1→11, 2→12, 3→14). The difference: **class A shows the sprite frozen on its start frame;
-class B plays it**, or with a6 = 1 shows a meter driven by a counter at player+0x7E8 (probably button
-presses). In KYM scene 71 (the "變態" combo cut-in), 0x36 holds the sprite for 45 frames and 0x37 then plays
-it. In-game, changing that 0x36 into 0x37 made the sprite appear and move, where 0x36 showed a blank first
-frame. (Static analysis: high confidence; in-game: consistent, but not a clean A/B.)
+| 36 / 3E / 40 | 99 / 0 / 28 | `SPRITE_SHOW` | *side0*; 36: a0 background animation + 1 (resource 8, `CMN/bg`; 0 = none), a1 resource (a row of ID08246), a2 anim, a3 frame held (class A only), a4 dur (−1 = no end; class B also 0), a5 layer. 3E: a0 side, rest shifted by one, a1 a row of the character table ID08077. 40: a1 a row of the stage table ID08080 | In-game (40, CMN 117): anims 0–3 at frames 0/15/30/45, dur 15, show full-screen still pictures of the stage (the school building, then desks) | M ✓ (40) |
+| 37 / 3F / 41 | 241 / 5 / 0 | `SPRITE_SHOW_B` | *side0*; as 36, plus a6 meter flag | | M |
 | 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; picks a stage preset: camera shot or reset, layout, clear colour, fog (see [stage-format.md](stage-format.md)). Preset number modulo the stage's preset count; −1 = random among the first 40. In-game: preset 49 instead of 51 switched the background (the presets differ only in layout) | H ✓ |
 | 1B | 39 | `STAGE_PARTS_VISIBLE` | a0 visible | | M |
 | 3B | 1 | `STAGE_ROT_Y` | a0 degrees per frame, a1 frames (≤ 0: a0 is the angle, set at once) | *side0*; turns the stage, actors included, about the vertical axis (stage+0x5A08, added to the stage's Y rotation); back to 0 when done. In-game (MYO 58, overhead shot): 0.25 (31° over 125 frames) vs 1.57 gave clearly different turns | H ✓ |
 | 33 | 0 | `SET_CLEAR_COLOR` | a0–a3 RGBA | | M |
+
+**Sprite classes.** Each pair is a class A (even: 14, 36, 3E, 40) and a class B (odd: 15, 37, 3F, 41)
+command. 36/3E/40 share one handler (`FUN_00052e94`) and 37/3F/41 another (`FUN_000530d4`); within a class
+they only differ in where the resource comes from. Both classes draw the same kind of sprite on the same layers
+(layer arg −2→2, −1→3, 0→10, 1→11, 2→12, 3→14, others 10; `FUN_00060d70`). Layers −2 and −1 draw under the stage
+(priority 4) and the characters (5), layers 0–3 over them. With a0 ≥ 1 the handler also shows a background:
+resource 8 (`CMN/bg`), animation a0 − 1, frame 0. a4 is the duration (`FUN_0005ca78`). The difference: **class A shows the sprite frozen on frame a3;
+class B plays it from frame 0** (the background stays frozen in both), or with a6 = 1 shows a meter driven by a counter at player+0x7E8 (probably button
+presses). In KYM scene 71 (the "變態" combo cut-in), 0x36 holds the sprite for 45 frames and 0x37 then plays
+it. In-game, changing that 0x36 into 0x37 made the sprite appear and move, where 0x36 showed a blank first
+frame. (Static analysis: high confidence; in-game: consistent, but not a clean A/B.)
+
+**Sprite resources.** a1 is a row of ID08246 (151 rows: the `.ama` and `.amt` of `rom/sprite/scene/<CHR>/`); 3E
+takes it from ID08077 (row × battle character; row 0 = `CMN/player_<chr>`), 40 from ID08080 (row × stage; row 0
+= `CMN/stage_<stage>`). The tables, the file format and the draw priorities: [sprite-format.md](sprite-format.md).
+The engine draws these sprites ([engine.md](engine.md#scene-commands)).
 
 ## RANDOM_MOTION (0x39)
 

@@ -1,8 +1,8 @@
 # Scene viewer (`engine/`)
 
-The first native piece of the PC engine is a Rust program. It draws a battle stage, characters playing motions
-and the camera from the game's own files. It can also play the game's scenes (`SCENE_<CHR>.amb`) with a scene
-interpreter. It uses [wgpu](https://wgpu.rs) for the GPU (Direct3D 12, Vulkan or Metal) and has no other runtime
+The first native piece of the PC engine is a Rust program. It draws a battle stage, characters playing motions,
+the camera and the scene sprites from the game's own files. It can also play the game's scenes
+(`SCENE_<CHR>.amb`) with a scene interpreter. It uses [wgpu](https://wgpu.rs) for the GPU (Direct3D 12, Vulkan or Metal) and has no other runtime
 dependencies.
 
 Play Hanekawa's tutorial line (talk line 49: scene 52 with its lip-sync; Hanekawa is side 0 with role 1, as in
@@ -51,10 +51,16 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
   matrix, visibility and motion, the camera (a shot of a camera file, or the orbit camera), the stage preset, and
   the random-motion task (a `random_motion_<chr>.bin` row's motions and `CHR_RND.amc` shots, and the target lock
   that eases the camera target to the `_EYE` node by 1/16 a frame). See below for which commands it runs.
+- `src/sprite.rs`: scene sprites (`#AMA`, [sprite-format.md](sprite-format.md)): samples an animation at a time
+  and turns its node tree into screen quads, like the game's `FUN_000f5c28`. `tools/scripts/ama_dump.py` is its
+  Python reference. `Scene::sprites` in `main.rs` loads a sprite's `.ama` and `.amt` (through ID08246) the first
+  time it shows.
 - `src/render.rs` and `src/shader.wgsl`: draw world-space triangles with texture, vertex colour, alpha test,
   blending (alpha, or additive for blend function `0xA2`: the stages' sunbeams, see
   [lighting.md](lighting.md#stage-sunlight-additive-parts)) and linear fog, using the material flags, plus the
-  characters' shade-map pass. Output goes to an offscreen target or a window.
+  characters' shade-map pass. Sprites are drawn in screen space with clamped textures and their flash (the
+  GE fog colour): priorities below 4 (layers −2, −1) before the stage and characters, the others after them,
+  in order of priority. Output goes to an offscreen target or a window.
 - **Character lighting** ([lighting.md](lighting.md)): the stage's ambient colour on lit materials (CPU, in
   `main.rs`) and a second pass with the stage's shade map, like the game's two-pass character draw.
 - `src/battle.rs`: the battle rules (type factor, bar, gauge, winning), the game's random numbers, hands and
@@ -80,6 +86,7 @@ Implemented, with the semantics in [scene-opcodes.md](scene-opcodes.md):
 | faces | `FACE_SET` 16, the motions' face keys, and lip-sync from `VOICE_START` 0F ([model-format.md](model-format.md#swappable-parts-faces-and-hands)) |
 | camera | `CAMERA_EYE_REL` 21, `CAMERA_TARGET_REL` 24, `CAMERA_FOV2` 27, `CAMERA_ANIM` 28 |
 | stage | `SCENE_PRESET` 2E (layout, clear colour, fog, preset camera) |
+| sprites | `SPRITE_SHOW` 36, `SPRITE_SHOW_B` 37, `SPRITE_SHOW_CHAR` 3E, `SPRITE_SHOW_B_CHAR` 3F, `SPRITE_SHOW_STAGE` 40, `SPRITE_SHOW_B_STAGE` 41: the sprite and the `CMN/bg` background, class A held, class B played, at the layer's draw priority ([sprite-format.md](sprite-format.md#the-command)) |
 | flow | `END` 01 (scene length) |
 
 Target selectors, own/other-character frames, role-1 alternates and the role-1 mirror (FUN_0002f650: x negated
@@ -89,7 +96,7 @@ Motions cross-fade over the blend argument like the game ([motion-format.md](mot
 
 Sound: `VOICE_START` 0F and `SE_PLAY` 0D (see [Sound](#sound)).
 
-Skipped: `VOICE_START_TABLE` 44, `VOICE_STOP`, `SE_STOP`, `FACE_SET_TABLE`, sprites, particles, movies, look-at, bone cameras (22/25),
+Skipped: `VOICE_START_TABLE` 44, `VOICE_STOP`, `SE_STOP`, `FACE_SET_TABLE`, the sprite meter (class B's a6), particles, movies, look-at, bone cameras (22/25),
 `STAGE_ROT_Y`, `CHAR_TINT`.
 
 ## Sound
@@ -157,6 +164,11 @@ finds by name are the ones the game uses (char+0x38…0x48 in RAM).
 the decoding in 14 of 14 calls. The engine's face point for KYM (the `_EYE` node), (−4.87, 15.06, −0.30), lies
 among the game's eased camera targets (x −4.39 to −5.28, y 14.07 to 15.0, z −0.35 to 0.85).
 
+**Sprites** (2026-12-03, [testing.md](testing.md) test 29): `--scene KYM:71` holds `KYM/w12_hentai` on its start
+frame for frames 0–44 (0x36, 45 frames) and plays it from frame 45 (0x37), up to the pink 變 card. Its
+Python reference, `ama_dump.py`, draws animation 0 like a game frame of that scene. Not yet compared frame by
+frame ([sprite-format.md](sprite-format.md#checked)).
+
 ## Not done yet
 
 - **Stage brightness:** at scene frames 71–120 the classroom wall is still about 7 % brighter in the game (see
@@ -172,7 +184,10 @@ among the game's eased camera targets (x −4.39 to −5.28, y 14.07 to 15.0, z 
     not needed: no scene switches it on;
   - the motions' type-7 events (sounds, node switches);
   - sound volume and pan, stage ambience, side 1's voices (`VOICE_START_TABLE`), and sound in `--window`;
-  - the skipped scene commands above.
+  - the skipped scene commands above;
+  - sprites: they are cleared when their scene ends, also those with no duration (not yet known whether the
+    game keeps them); class B's meter (a6) is ignored; only the unsorted draw order of `FUN_000f2e3c` (no
+    z-sorted mode); the event track is not run.
 - **Interpreter details still assumed:**
   - the Euler order of `CHAR_SET_ROT_EX` (Y·X·Z; only 5 of 334 commands turn about more than one axis);
   - `CHAR_ROTATE_EX` turning in the character's own space;
@@ -181,5 +196,7 @@ among the game's eased camera targets (x −4.39 to −5.28, y 14.07 to 15.0, z 
   - `RANDOM_MOTION`: the category swap for character model 0x1D is skipped (the engine draws base models only);
     the last shot's flag (camera +0x104) is not decoded, so shots hold their last frame; the row's preset is
     taken modulo the preset count (HAV has 11 presets);
-  - the order of a frame's interpolations relative to its commands.
+  - the order of a frame's interpolations relative to its commands;
+  - a sprite's first frame: the engine shows the animation's first time (class A: a3; class B: 0) on the command's frame (not yet known whether
+    the game advances the animation before its first draw).
 - **Window mode:** `--window` builds but is not yet tested; the checks above run without a window.

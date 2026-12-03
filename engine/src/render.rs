@@ -16,6 +16,11 @@ pub struct Item<'a> {
     /// the characters' second pass (FUN_00026f3c): the texture is a shade map looked up at
     /// u = v = (1 + normal . light) / 2 (GE texture-map mode 2) and blended as dst * (1 + texture)
     pub shade_map: bool,
+    /// a sprite: vertices in clip space, drawn at this priority (FUN_00006d2c) before the 3D items (below 4,
+    /// the stage models' priority) or after them
+    pub layer: Option<i32>,
+    /// GE fog colour and factor (sprites' "flash"): the colour becomes lerp(colour, rgb, a)
+    pub flash: [f32; 4],
 }
 
 pub struct Frame<'a> {
@@ -49,6 +54,8 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
     sampler: wgpu::Sampler,
+    /// sprites' textures (GE wrap 0x101: clamp)
+    clamp: wgpu::Sampler,
     textures: HashMap<(usize, i32), wgpu::BindGroup>,
     white: wgpu::BindGroup,
 }
@@ -195,6 +202,11 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let clamp = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let white = texture(&device, &queue, &tex_layout, &sampler, 1, 1, &[255; 4]);
         Renderer {
             device,
@@ -206,6 +218,7 @@ impl Renderer {
             globals,
             globals_bg,
             sampler,
+            clamp,
             textures: HashMap::new(),
             white,
         }
@@ -213,12 +226,21 @@ impl Renderer {
 
     /// Upload one `.amt`'s textures under `set` (one set per model / stage).
     pub fn add_textures(&mut self, set: usize, texs: &HashMap<i32, (u32, u32, Vec<u8>)>) {
+        self.upload(set, texs, false);
+    }
+
+    /// Upload a sprite file's textures (clamped at the edges).
+    pub fn add_sprite_textures(&mut self, set: usize, texs: &HashMap<i32, (u32, u32, Vec<u8>)>) {
+        self.upload(set, texs, true);
+    }
+
+    fn upload(&mut self, set: usize, texs: &HashMap<i32, (u32, u32, Vec<u8>)>, clamp: bool) {
         for (&id, (w, h, rgba)) in texs {
             let bg = texture(
                 &self.device,
                 &self.queue,
                 &self.tex_layout,
-                &self.sampler,
+                if clamp { &self.clamp } else { &self.sampler },
                 *w,
                 *h,
                 rgba,
@@ -247,17 +269,20 @@ impl Renderer {
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
 
-        // one vertex buffer and one draw-parameter slot per item; opaque first, then the shade-map pass over
-        // them, then the transparent pass (a stable sort keeps the given order within each)
+        // one vertex buffer and one draw-parameter slot per item: sprites under the 3D by priority; opaque, then the
+        // shade-map pass over them, then the transparent pass; then the sprites over the 3D (a stable sort keeps
+        // the given order within each)
         let mut order: Vec<usize> = (0..frame.items.len())
             .filter(|&i| !frame.items[i].verts.is_empty())
             .collect();
-        let pass = |it: &Item| match (it.flags >> 31, it.shade_map) {
-            (0, false) => 0,
-            (0, true) => 1,
-            _ => 2,
+        let key = |it: &Item| match (it.layer, it.flags >> 31, it.shade_map) {
+            (Some(p), ..) if p < 4 => (0, p),
+            (None, 0, false) => (1, 0),
+            (None, 0, true) => (1, 1),
+            (None, ..) => (1, 2),
+            (Some(p), ..) => (2, p),
         };
-        order.sort_by_key(|&i| pass(&frame.items[i]));
+        order.sort_by_key(|&i| key(&frame.items[i]));
         let mut verts: Vec<Vertex> = Vec::new();
         let mut params: Vec<u8> = Vec::new();
         let mut ranges = Vec::new();
@@ -272,6 +297,10 @@ impl Renderer {
             p[2] = (it.flags >> 4) & 1; // fog
             p[3] = (it.flags >> 5) & 1; // blended
             p[4] = it.shade_map as u32;
+            p[5] = it.layer.is_some() as u32;
+            for (k, v) in it.flash.iter().enumerate() {
+                p[8 + k] = v.to_bits();
+            }
             params.extend_from_slice(bytemuck::cast_slice(&p));
         }
         if verts.is_empty() {
@@ -419,8 +448,7 @@ impl Renderer {
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        let out = buf.slice(..).get_mapped_range().expect("map").to_vec();
-        out
+        buf.slice(..).get_mapped_range().expect("map").to_vec()
     }
 }
 

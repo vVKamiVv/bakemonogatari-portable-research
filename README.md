@@ -26,7 +26,7 @@ scripts here only read files extracted from your copy.
 | Talk lines | Decoded: the 11 line files (4,255 lines) with their text, scene tables, voice, lip-sync and movie; the engine plays a line with `--line`. Checked live on the tutorial ([talk-lines.md](docs/talk-lines.md)). How a battle chooses lines: [battle-flow.md](docs/battle-flow.md) |
 | Battle flow | Decoded: the 28 battle setups in the EBOOT, the deck tables, hands, the scene slots and the turn order (card → reply → gauge), and the rules: type matchup, the bar (its formula matched 20 of 20 exchanges in a whole traced battle), gauge, specials and winning ([battle-flow.md](docs/battle-flow.md)). Draws (random for the player, in order for the CPU) and the CPU's card choice are decoded; the draw matched 14 of 14 live refills. The save's decks are decoded (checked in RAM). The engine plays all 21 story battles and the 4 other battles with `--battle`, as best-of-three matches; with `--out` it also renders the match's round-start, card, reply and combo scenes as one frame sequence ([engine.md](docs/engine.md)). Specials are decoded (timed presses from ID14307, counters, the CPU's odds) and played by `--battle`. Combos are decoded (starting, the next line, the button sequence, the push) and played by `--battle`; a live combo matched the push formula on all 3 lines (their combo percents were 100, so that factor is not yet tested). Bonus rules: decoded, not yet tested |
 | Sound | Decoded ([audio-format.md](docs/audio-format.md)): ADX voices, BGM and stage ambience, the sound-effect banks (`.phd` + PS-ADPCM `.pbd`), the registry's sound categories, `SE_PLAY`'s bank rule and each battle's BGM. With `--out` the engine writes `audio.wav`: the line's voice, the scene's sound effects and, with `--battle`, the BGM. Volume and pan are not applied; ambience and side 1's voices are not played. Checked live: the tutorial's BGM and its `SE_PLAY` ids |
-| Effects | Not yet |
+| Sprites and effects | Scene sprites (`.ama` + `.amt`, 151 pairs) decoded: the resource tables, the animation tree, timing, transforms and drawing ([sprite-format.md](docs/sprite-format.md)). The engine draws `SPRITE_SHOW` sprites (0x36/0x37/0x3E–0x41) under or over the 3D scene by their layer; KYM's "變態" cut-in matches a game frame (not yet compared frame by frame). Particles (`.ame`, 12 files, the `PARTICLE_*` opcodes): not yet |
 
 ## Docs
 
@@ -38,6 +38,7 @@ scripts here only read files extracted from your copy.
 - [docs/camera-format.md](docs/camera-format.md): camera shots (`#AMC`) and how they are chosen.
 - [docs/stage-format.md](docs/stage-format.md): stages (battle backgrounds): parts, layouts, scene presets.
 - [docs/engine.md](docs/engine.md): the scene viewer, the first piece of the native engine.
+- [docs/sprite-format.md](docs/sprite-format.md): scene sprites (`#AMA` + `#AMT`): which file a scene shows, the animation format, draw priorities.
 - [docs/lighting.md](docs/lighting.md): how characters are lit (stage ambient colour + shade-map rim pass).
 - [docs/audio-format.md](docs/audio-format.md): sound: ADX streams, sound-effect banks, which sound plays when.
 - [docs/talk-lines.md](docs/talk-lines.md): talk lines: which scene, voice, lip-sync line and movie each battle line plays.
@@ -54,6 +55,7 @@ scripts here only read files extracted from your copy.
 | `tools/scripts/amb_list.py` | Lists the entries of `#AMB` containers |
 | `tools/scripts/scene_dump.py` | Prints `SCENE_*.amb` scenes as named command lists |
 | `tools/scripts/amo_export.py` | Exports a model and its textures to OBJ + MTL + PNG, in bind pose or posed by a motion (`--motion`, `--frame`); needs `numpy` and `Pillow` |
+| `tools/scripts/ama_dump.py` | Lists a sprite file's animations (node tree, segments, textures) or renders one animation frame to a 480×272 PNG; needs `numpy` and `Pillow` |
 | `tools/scripts/amc_dump.py` | Lists a camera file's shots or prints a shot's eye/target/roll/FOV at a frame |
 | `tools/scripts/stage_dump.py` | Prints a stage's parts, camera ranges, scene presets and 40 layouts |
 | `tools/scripts/scene_patch.py` | Changes one argument of matching scene commands (same file size), for testing |

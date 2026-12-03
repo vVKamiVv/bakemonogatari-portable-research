@@ -247,6 +247,38 @@ pub struct Player {
     pub random_cats: [Vec<Vec<i32>>; 2],
     pub random_rows: [i32; 2],
     pub random: Option<Random>,
+    /// sprites on screen, in the order they were started
+    pub sprites: Vec<Sprite>,
+    /// SPRITE_SHOW_CHAR's and SPRITE_SHOW_STAGE's resources: ID08077 (row x battle character) and ID08080
+    /// (row x stage)
+    pub sprite_tables: [Vec<Vec<i32>>; 2],
+    pub stage: usize,
+}
+
+/// A sprite task (class A FUN_00052e94, class B FUN_000530d4). `res` is a row of ID08246, which names the
+/// `.ama` and `.amt` (registry categories 9 and 10).
+pub struct Sprite {
+    pub res: usize,
+    pub anim: usize,
+    pub start: f32,
+    pub t0: i32,
+    /// class B plays the animation from `start`; class A and the background hold frame `start`
+    pub play: bool,
+    /// draw priority (FUN_00060d70): under the stage (4) and characters (5) below 4, over them from 10
+    pub layer: i32,
+    /// the first frame it is gone, if it has a duration
+    pub until: Option<i32>,
+}
+
+impl Sprite {
+    /// The animation's time at scene frame f.
+    pub fn time(&self, f: i32) -> f32 {
+        if self.play {
+            self.start + (f - self.t0) as f32
+        } else {
+            self.start
+        }
+    }
 }
 
 impl Player {
@@ -314,6 +346,8 @@ impl Player {
             t.t0 -= by;
         }
         (self.voice_t0, self.random) = (None, None);
+        // shortcut: sprites end with their scene (not yet known whether the game keeps one shown "until the end")
+        self.sprites.clear();
     }
 
     pub fn start_camera(
@@ -386,6 +420,7 @@ impl Player {
         for c in due {
             self.run(c, f, load);
         }
+        self.sprites.retain(|s| s.until.is_none_or(|u| f < u));
         // the random-motion task (FUN_0005fc68): the next motion once the character's has ended
         // (FUN_000269a0), the next shot once the camera's is done (camera+0x118)
         if let Some(s) = self.random.as_ref().map(|r| r.side) {
@@ -602,6 +637,52 @@ impl Player {
                     chr,
                     id: a[0] as i32,
                 }));
+            }
+            // SPRITE_SHOW (0x36 class A, 0x37 class B): a0 background animation + 1 (resource 8, CMN/bg; 0 = none),
+            // a1 resource, a2 animation, a3 start frame, a4 frames (-1 = no end), a5 layer. The character variant
+            // (0x3E/0x3F) has a0 = side and the rest one later, with a row of ID08077 for a1; the stage variant
+            // (0x40/0x41) has a row of ID08080. shortcut: class B's a6 (a meter driven by player+0x7E8) is ignored
+            0x36 | 0x37 | 0x3E | 0x3F | 0x40 | 0x41 if side == 0 => {
+                let b = &a[matches!(c.op, 0x3E | 0x3F) as usize..];
+                let res = match c.op {
+                    0x3E | 0x3F => self.casts.get(a[0] as usize).and_then(|cast| {
+                        let chr = cast.as_ref()?.chr;
+                        self.sprite_tables[0].get(b[1] as usize)?.get(chr).copied()
+                    }),
+                    0x40 | 0x41 => self.sprite_tables[1]
+                        .get(b[1] as usize)
+                        .and_then(|row| row.get(self.stage).copied()),
+                    _ => Some(b[1] as i32),
+                };
+                let t0 = f.max(0);
+                let play = c.op & 1 == 1;
+                // class B sets its timer only for a4 > 0 (FUN_00060de0), class A for a4 >= 0 (FUN_0006084c)
+                let until = (if play { b[4] > 0.0 } else { b[4] >= 0.0 }).then(|| t0 + b[4] as i32);
+                let layer = match b[5] as i32 {
+                    -2 => 2,
+                    -1 => 3,
+                    1 => 11,
+                    2 => 12,
+                    3 => 14,
+                    _ => 10,
+                };
+                // the background never plays; class B restarts its sprite at frame 0 (FUN_0002b568)
+                let start = if play { 0.0 } else { b[3].trunc() };
+                let shown = [
+                    (b[0] >= 1.0).then_some((8, b[0] - 1.0, 0.0, false)),
+                    res.filter(|&r| r >= 0).map(|r| (r, b[2], start, play)),
+                ];
+                for (res, anim, start, play) in shown.into_iter().flatten() {
+                    self.sprites.push(Sprite {
+                        res: res as usize,
+                        anim: anim as usize,
+                        start,
+                        t0,
+                        play,
+                        layer,
+                        until,
+                    });
+                }
             }
             // FACE_SET: a0 part (1 upper face + eyes, 2 mouth, 3 left hand, 4 right hand), a1 pattern, a2 let the
             // motion's face keys change it again. FUN_0005133c writes parts 1 and 2's flag to the same field

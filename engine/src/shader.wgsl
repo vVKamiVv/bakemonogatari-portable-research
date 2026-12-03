@@ -8,7 +8,8 @@ struct Globals {
 };
 struct Draw {
     flags: vec4<u32>,      // alpha test, textured, fog, blended
-    mode: vec4<u32>,       // shade map
+    mode: vec4<u32>,       // shade map, sprite (position already in clip space)
+    flash: vec4<f32>,      // sprites: GE fog colour and factor
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(1) @binding(0) var tex: texture_2d<f32>;
@@ -26,7 +27,7 @@ struct VOut {
 @vertex
 fn vs(@location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) col: vec4<f32>) -> VOut {
     var o: VOut;
-    o.clip = g.view_proj * vec4<f32>(pos, 1.0);
+    o.clip = select(g.view_proj * vec4<f32>(pos, 1.0), vec4<f32>(pos, 1.0), d.mode.y != 0u);
     o.uv = uv;
     o.col = col;
     o.depth = o.clip.w;
@@ -54,6 +55,7 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         let f = clamp((g.fog.y - i.depth) / (g.fog.y - g.fog.x), 0.0, 1.0);
         c = vec4<f32>(mix(g.fog_color.rgb, c.rgb, f), c.a);
     }
+    c = vec4<f32>(mix(c.rgb, d.flash.rgb, d.flash.a), c.a);
     // faces and bodies carry junk alpha: keep it only where the material blends
     return vec4<f32>(c.rgb, select(1.0, c.a, d.flags.w != 0u));
 }

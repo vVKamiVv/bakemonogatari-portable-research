@@ -26,6 +26,7 @@ mod battle;
 mod formats;
 mod render;
 mod scene;
+mod sprite;
 
 use formats::*;
 use glam::{Mat4, Vec3};
@@ -637,6 +638,19 @@ const ADDITIVE: u32 = 0xA2;
 /// A character draw in world space: vertices, texture id, material flags, blend function, texture set, shade map.
 type Posed = (Vec<Vertex>, i32, u32, u32, usize, Option<(usize, i32)>);
 
+/// A sprite quad in clip space: vertices, texture key, additive, draw priority, flash.
+type SpriteDraw = (Vec<Vertex>, Option<(usize, i32)>, bool, i32, [f32; 4]);
+/// A loaded sprite resource: its animations and each texture's size.
+type SpriteFile = (sprite::Ama, HashMap<i32, (u32, u32)>);
+
+/// Scene sprite resources: ID08246 rows {`.ama` index (registry category 9), `.amt` index (category 10), 0}.
+const SPRITE_FILES: u32 = 8246;
+/// SPRITE_SHOW_CHAR's table (row x battle character) and SPRITE_SHOW_STAGE's (row x stage)
+const SPRITE_CHAR_TABLE: u32 = 8077;
+const SPRITE_STAGE_TABLE: u32 = 8080;
+/// texture sets of sprite files: this + the resource number
+const SPRITE_SET: usize = 1000;
+
 /// The stage, the models, the loaded motions, and the scene player that moves them.
 struct Scene {
     actors: Vec<Actor>,
@@ -660,6 +674,9 @@ struct Scene {
     now: i32,
     /// first frame shown
     first: i32,
+    sprite_rows: Vec<Vec<i32>>,
+    /// per sprite resource: the animations and each texture's size (for the texel UVs)
+    sprite_files: HashMap<usize, SpriteFile>,
 }
 
 impl Scene {
@@ -802,6 +819,12 @@ impl Scene {
             random_cats: RANDOM_CATS.map(|id| int_table(&data.file(id), 12)),
             random_rows: a.random_rows,
             random: None,
+            sprites: vec![],
+            sprite_tables: [
+                int_table(&data.file(SPRITE_CHAR_TABLE), 12),
+                int_table(&data.file(SPRITE_STAGE_TABLE), 16),
+            ],
+            stage: s,
         };
 
         // camera: --camera FILE:SHOT[:anchor], else the preset's stage camera
@@ -843,7 +866,50 @@ impl Scene {
             target: None,
             now: -1,
             first,
+            sprite_rows: int_table(&data.file(SPRITE_FILES), 3),
+            sprite_files: HashMap::new(),
         }
+    }
+
+    /// The sprites on screen at frame f, one item per quad, in clip space. A sprite file and its textures load
+    /// the first time it shows.
+    fn sprites(&mut self, data: &Data, r: &mut render::Renderer, f: i32) -> Vec<SpriteDraw> {
+        let mut out = vec![];
+        for s in &self.player.sprites {
+            let Some(row) = self.sprite_rows.get(s.res) else {
+                continue;
+            };
+            let (ama, sizes) = self.sprite_files.entry(s.res).or_insert_with(|| {
+                let texs = textures(&data.file(data.registry.get(10, row[1] as usize)));
+                r.add_sprite_textures(SPRITE_SET + s.res, &texs);
+                let ama = sprite::Ama(data.file(data.registry.get(9, row[0] as usize)));
+                (ama, texs.iter().map(|(&k, v)| (k, (v.0, v.1))).collect())
+            });
+            for q in ama.quads(s.anim, s.time(f)) {
+                let size = sizes.get(&q.tex).map(|&(w, h)| (w as f32, h as f32));
+                let [u0, v0, u1, v1] = q.uv;
+                let uvs = [[u0, v0], [u0, v1], [u1, v0], [u1, v1]];
+                // the PSP screen (480 x 272, y down) -> clip space
+                let vert = |k: usize| Vertex {
+                    pos: [
+                        q.corners[k][0] / 240.0 - 1.0,
+                        1.0 - q.corners[k][1] / 136.0,
+                        0.0,
+                    ],
+                    nrm: [0.0; 3],
+                    uv: size.map_or([0.0; 2], |(w, h)| [uvs[k][0] / w, uvs[k][1] / h]),
+                    col: q.col,
+                };
+                out.push((
+                    [0, 1, 2, 2, 1, 3].map(vert).to_vec(),
+                    size.map(|_| (SPRITE_SET + s.res, q.tex)),
+                    q.additive,
+                    s.layer,
+                    q.flash,
+                ));
+            }
+        }
+        out
     }
 
     fn current_layout(&self) -> usize {
@@ -931,7 +997,12 @@ impl Scene {
         ) * glam::camera::rh::view::look_at_mat4(cam.eye, cam.target, up)
     }
 
-    fn frame<'a>(&'a self, f: i32, posed: &'a [Posed]) -> render::Frame<'a> {
+    fn frame<'a>(
+        &'a self,
+        f: i32,
+        posed: &'a [Posed],
+        sprites: &'a [SpriteDraw],
+    ) -> render::Frame<'a> {
         let p = &self.stage.presets[self.player.preset];
         let mut items: Vec<render::Item> = self.layouts[&self.current_layout()]
             .iter()
@@ -941,6 +1012,8 @@ impl Scene {
                 flags: *fl,
                 additive: *bl == ADDITIVE,
                 shade_map: false,
+                layer: None,
+                flash: [0.0; 4],
             })
             .collect();
         for (v, t, fl, bl, set, shade) in posed {
@@ -950,6 +1023,8 @@ impl Scene {
                 flags: *fl,
                 additive: *bl == ADDITIVE,
                 shade_map: false,
+                layer: None,
+                flash: [0.0; 4],
             });
             if let Some(key) = shade {
                 items.push(render::Item {
@@ -958,8 +1033,21 @@ impl Scene {
                     flags: *fl,
                     additive: false,
                     shade_map: true,
+                    layer: None,
+                    flash: [0.0; 4],
                 });
             }
+        }
+        for (v, tex, additive, layer, flash) in sprites {
+            items.push(render::Item {
+                verts: v,
+                texture: *tex,
+                flags: 1 << 31 | 1 << 5, // blended, without depth writes
+                additive: *additive,
+                shade_map: false,
+                layer: Some(*layer),
+                flash: *flash,
+            });
         }
         // light 0 = minus the camera's forward vector (FUN_0000e440, FUN_000e3528)
         let cam = self.camera(f);
@@ -1083,7 +1171,8 @@ fn write_frames(
         scene.advance_to(data, f);
         heard.extend(scene.player.sounds.drain(..).map(|s| (i as u32, s)));
         let posed = scene.posed(f);
-        let rgba = r.draw_to_image(&scene.frame(f, &posed), w, h);
+        let sprites = scene.sprites(data, r, f);
+        let rgba = r.draw_to_image(&scene.frame(f, &posed, &sprites), w, h);
         let path = format!("{}/{}.png", a.out, name(f));
         image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
     }
@@ -1255,8 +1344,9 @@ mod window {
                     scene.advance_to(&self.data, f);
                     let px = win.inner_size();
                     let posed = scene.posed(f);
+                    let sprites = scene.sprites(&self.data, r, f);
                     r.draw(
-                        &scene.frame(f, &posed),
+                        &scene.frame(f, &posed, &sprites),
                         &frame.texture.create_view(&Default::default()),
                         px.width,
                         px.height,
