@@ -24,6 +24,7 @@ scripts here only read files extracted from your copy.
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
 | Faces and motion cross-fades | Swappable faces and hands (`FACE_SET` and the motions' face keys) and cross-fades in the engine; Hanekawa's mesh matched the game through a 30-frame fade to 6e-6 ([motion-format.md](docs/motion-format.md#cross-fades)). Lip-sync (`.bip` lines + mouth tables) matches the game frame by frame; which line a scene plays comes from the talk script (given by hand for now) |
 | Talk lines | Decoded: the 11 line files (4,255 lines) with their text, scene tables, voice, lip-sync and movie; the engine plays a line with `--line`. Checked live on the tutorial ([talk-lines.md](docs/talk-lines.md)). How a battle chooses lines: not yet |
+| Battle flow | Decoded: the 28 battle setups in the EBOOT, the deck tables, hands, the scene slots and the turn order (card → reply → gauge); checked live on the tutorial ([battle-flow.md](docs/battle-flow.md)). Gauge factors, winning and the CPU's choices: not yet |
 | Effects | Not yet |
 
 ## Docs
@@ -38,6 +39,7 @@ scripts here only read files extracted from your copy.
 - [docs/engine.md](docs/engine.md): the scene viewer, the first piece of the native engine.
 - [docs/lighting.md](docs/lighting.md): how characters are lit (stage ambient colour + shade-map rim pass).
 - [docs/talk-lines.md](docs/talk-lines.md): talk lines: which scene, voice, lip-sync line and movie each battle line plays.
+- [docs/battle-flow.md](docs/battle-flow.md): battles: setups, decks and hands, scene slots, and the order of a turn.
 - [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP (also fully headless), with a test log.
 
 ## Tools
@@ -55,6 +57,8 @@ scripts here only read files extracted from your copy.
 | `tools/scripts/scene_patch.py` | Changes one argument of matching scene commands (same file size), for testing |
 | `tools/scripts/ppsspp_dbg.py` | Minimal PPSSPP WebSocket-debugger client: screenshots, button presses, raw events |
 | `tools/scripts/scene_trace.py` | Logs scene commands as the running game executes them; can change arguments live (`--set`), swap in another scene (`--inject`) and take screenshots |
+| `tools/scripts/battle_dump.py` | Prints the battle setups and both decks of a battle (lines, power, cost, text) |
+| `tools/scripts/battle_trace.py` | Logs a running battle: scene-slot preloads and plays, card picks, hands and gauges |
 | `tools/scripts/scene_state.py` | Prints the running scene player's frame/END state and the characters' motion state |
 | `tools/ghidra/scripts/DumpAll.java` | Ghidra headless script: decompiles every function to one C file |
 | `tools/ghidra/scripts/DecompHandlers.java` | Ghidra headless script: decompiles every entry of a function-pointer table (used for the scene opcodes) |

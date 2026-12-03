@@ -44,7 +44,8 @@ A line file is a u32 count, then 0x7E-byte records (`FUN_0004adb0`):
 | 0x76 | s16 | common scene id, used when +0x74 < 0 |
 | 0x78 | s16 | movie: registry category 28, −1 none |
 
-The other fields are not decoded. Records are read either from the file's start, or from a per-character
+The fields used in battle (power, gauge cost, combo group and step) are in
+[battle-flow.md](battle-flow.md#line-fields-used-in-battle); the others are not decoded. Records are read either from the file's start, or from a per-character
 offset (`FUN_0004d0cc`: 45, 47 for KAN, 54 for KYM) when the caller passes a relative number.
 
 **Text files**: u32 count, then `{u32 byte length, UTF-16LE text}`. Lines are paired with these as in the
@@ -84,6 +85,5 @@ CMN 117 on side 0 and 118 on side 1.
 
 ## Not yet known
 
-- How a battle picks the lines (the line list, the paper/rock/scissors rules, the opponent's reply): the game
-  flow.
+- How a battle picks the lines (decks, hands, the reply line): see [battle-flow.md](battle-flow.md).
 - `scene_reaction_table_<chr>.bin`, the rest of the 72-byte scene table rows, and the other line fields.
