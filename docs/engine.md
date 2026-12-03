@@ -45,7 +45,10 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
   matrix, visibility and motion, the camera (a shot of a camera file, or the orbit camera), and the stage preset.
   See below for which commands it runs.
 - `src/render.rs` and `src/shader.wgsl`: draw world-space triangles with texture, vertex colour, alpha test,
-  blending and linear fog, using the material flags. Output goes to an offscreen target or a window.
+  blending and linear fog, using the material flags, plus the characters' shade-map pass. Output goes to an
+  offscreen target or a window.
+- **Character lighting** ([lighting.md](lighting.md)): the stage's ambient colour on lit materials (CPU, in
+  `main.rs`) and a second pass with the stage's shade map, like the game's two-pass character draw.
 - `src/main.rs`: command line, loading (stage, characters, the motion and camera tables), building each layout's
   stage parts when a preset first uses it, and the frame loop.
 
@@ -100,8 +103,8 @@ scene frames 15, 35, 60, 71, 75, 120 and 185:
 
 ## Not done yet
 
-- **Lighting:** characters are drawn unlit (texture only). The game lights them with the GE's lights and the
-  material colours, so they look flatter and paler than in the game.
+- **Stage blend modes:** part of the classroom's sunlight is brighter in the game (probably an additive stage
+  part; see [lighting.md](lighting.md#not-yet-known)).
 - **Not handled yet:**
   - culling (all faces are drawn);
   - camera-attached stage parts (skies);

@@ -33,6 +33,8 @@ const BATTLE: [&str; 12] = [
 /// Database files without a name in names_rom.csv: CAMERA_ANIM ids and MOTION_PLAY_TABLE rows.
 const CAMERA_ANIM_TABLE: u32 = 8072;
 const MOTION_TABLE: u32 = 8076;
+/// Light setups (unnamed database file): u32 count 32, records of 0x118 bytes, two per stage; +4 = ambient RGB.
+const LIGHT_TABLE: u32 = 8140;
 const PSP_W: u32 = 480;
 const PSP_H: u32 = 272;
 
@@ -108,24 +110,43 @@ struct Actor {
     tex_set: usize,
 }
 
-/// World-space vertices of every draw of a model in a pose.
-fn vertices(model: &Model, world: Mat4, pose: &[NodePose]) -> Vec<(Vec<Vertex>, i32, u32)> {
+/// World-space vertices and normals of every draw of a model in a pose. With `ambient`, materials with
+/// lighting on (flag bit 0) get the GE's colour for lighting with only the ambient term: ambient light x
+/// material ambient (flag bit 2) or x vertex colour. The characters' lights are black (docs/lighting.md).
+fn vertices(
+    model: &Model,
+    world: Mat4,
+    pose: &[NodePose],
+    ambient: Option<Vec3>,
+) -> Vec<(Vec<Vertex>, i32, u32)> {
     let (nodes, skinned) = model.pose(pose);
     model
         .draws
         .iter()
         .map(|d| {
             let m = world * nodes[d.node];
+            let m3 = glam::Mat3::from_mat4(m);
+            let lit = ambient.filter(|_| d.flags & 1 != 0).map(|a| {
+                let mat = if d.flags & 4 != 0 { Some(Vec3::from_slice(&d.ambient)) } else { None };
+                (a, mat)
+            });
             let verts = d
                 .verts
                 .iter()
                 .zip(&d.src)
                 .map(|(v, s)| {
-                    let p = s
+                    let (p, n) = s
                         .and_then(|s| skinned.get(&s))
-                        .map_or(Vec3::from(v.pos), |(p, _)| *p);
+                        .map_or((Vec3::from(v.pos), Vec3::from(v.nrm)), |&(p, n)| (p, n));
+                    let mut col = v.col;
+                    if let Some((a, mat)) = lit {
+                        let c = a * mat.unwrap_or(Vec3::from_slice(&v.col));
+                        col[..3].copy_from_slice(&c.min(Vec3::ONE).to_array());
+                    }
                     Vertex {
                         pos: m.transform_point3(p).into(),
+                        nrm: (m3 * n).normalize_or_zero().into(),
+                        col,
                         ..*v
                     }
                 })
@@ -146,6 +167,7 @@ fn layout_parts(stage: &Stage, models: &[Model], layout: usize) -> Vec<(Vec<Vert
             &models[stage.part_models[p.part]],
             placement_matrix(p),
             &[],
+            None,
         ));
     }
     parts
@@ -235,6 +257,9 @@ fn args() -> Args {
     a
 }
 
+/// A character draw in world space: vertices, texture id, material flags, texture set, shade map.
+type Posed = (Vec<Vertex>, i32, u32, usize, Option<(usize, i32)>);
+
 /// The stage, the models, the loaded motions, and the scene player that moves them.
 struct Scene {
     actors: Vec<Actor>,
@@ -245,6 +270,10 @@ struct Scene {
     layout: Option<usize>,
     player: scene::Player,
     motions: HashMap<u32, Motion>,
+    /// the stage's ambient light for characters (ID08140)
+    ambient: Vec3,
+    /// each character's shade map texture (`<CHR>_SDM_<STAGE>.amt`, else `HTG_SDM_<STAGE>.amt`)
+    sdm: Vec<Option<(usize, i32)>>,
     /// --camera's anchor character (free view only; scene cameras are never anchored)
     anchor: Mat4,
     raw_cam: Option<CameraState>,
@@ -271,7 +300,7 @@ impl Scene {
         let scene_mode = a.scene.is_some();
 
         // characters: CHR[:MOTION[:x,z,yaw]]
-        let (mut actors, mut states) = (Vec::new(), Vec::new());
+        let (mut actors, mut states, mut sdm) = (Vec::new(), Vec::new(), Vec::new());
         let mut casts = [None, None];
         for (i, c) in a.chars.iter().enumerate() {
             let mut f = c.split(':');
@@ -282,6 +311,17 @@ impl Scene {
                 &textures(&data.named(&format!("rom/chara/{chr}/{chr}.amt"))),
             );
             let cast = data.cast(&chr);
+            // shade map: the character's own for this stage, else the default (HTG_) one
+            let shade = [chr.as_str(), "HTG"].iter().find_map(|c| {
+                let id = data
+                    .names
+                    .get(&format!("rom/chara/{c}_SDM_{}.amt", STAGES[s]))?;
+                let texs = textures(&data.file(*id));
+                let first = *texs.keys().min()?;
+                r.add_textures(100 + i, &texs);
+                Some((100 + i, first))
+            });
+            sdm.push(shade); // shortcut: stages without an SDM file (KRM, HAV) get no second pass
             let play = match f.next().filter(|m| !m.is_empty()) {
                 Some(m) => Some(data.id(&format!("rom/chara/{chr}/MOTION/{m}.amm"))),
                 None => cast.as_ref().and_then(|c| c.by_number(0)), // motion number 0: standing
@@ -397,6 +437,12 @@ impl Scene {
             layout: a.layout,
             player,
             motions: HashMap::new(),
+            ambient: {
+                let t = data.file(LIGHT_TABLE);
+                let o = 4 + 0x118 * 2 * s; // shortcut: the first record of the stage's pair (both are equal)
+                Vec3::new(t[o + 4] as f32, t[o + 5] as f32, t[o + 6] as f32) / 255.0
+            },
+            sdm,
             anchor,
             raw_cam: a.raw_cam,
             now: -1,
@@ -429,15 +475,19 @@ impl Scene {
         }
     }
 
-    fn view_proj(&self, f: i32) -> Mat4 {
-        let cam = self.raw_cam.unwrap_or_else(|| {
+    fn camera(&self, f: i32) -> CameraState {
+        self.raw_cam.unwrap_or_else(|| {
             let c = self.player.camera(f);
             CameraState {
                 eye: self.anchor.transform_point3(c.eye),
                 target: self.anchor.transform_point3(c.target),
                 ..c
             }
-        });
+        })
+    }
+
+    fn view_proj(&self, f: i32) -> Mat4 {
+        let cam = self.camera(f);
         let fwd = (cam.target - cam.eye).normalize();
         let up = glam::Quat::from_axis_angle(fwd, cam.roll) * Vec3::Y;
         // the FOV is vertical (checked against a game frame, docs/engine.md)
@@ -452,7 +502,7 @@ impl Scene {
     fn frame<'a>(
         &'a self,
         f: i32,
-        posed: &'a [(Vec<Vertex>, i32, u32, usize)],
+        posed: &'a [Posed],
     ) -> render::Frame<'a> {
         let p = &self.stage.presets[self.player.preset];
         let mut items: Vec<render::Item> = self.layouts[&self.current_layout()]
@@ -461,27 +511,43 @@ impl Scene {
                 verts: v,
                 texture: (*t >= 0).then_some((0, *t)),
                 flags: *fl,
+                shade_map: false,
             })
             .collect();
-        items.extend(posed.iter().map(|(v, t, fl, set)| render::Item {
-            verts: v,
-            texture: (*t >= 0).then_some((*set, *t)),
-            flags: *fl,
-        }));
+        for (v, t, fl, set, shade) in posed {
+            items.push(render::Item {
+                verts: v,
+                texture: (*t >= 0).then_some((*set, *t)),
+                flags: *fl,
+                shade_map: false,
+            });
+            if let Some(key) = shade {
+                items.push(render::Item {
+                    verts: v,
+                    texture: Some(*key),
+                    flags: *fl,
+                    shade_map: true,
+                });
+            }
+        }
+        // light 0 = minus the camera's forward vector (FUN_0000e440, FUN_000e3528)
+        let cam = self.camera(f);
         render::Frame {
             view_proj: self.view_proj(f),
             clear: p.clear,
             fog: Some((p.fog.0, p.fog.1, p.fog_color)),
+            light: (cam.eye - cam.target).normalize(),
             items,
         }
     }
 
-    fn posed(&self, f: i32) -> Vec<(Vec<Vertex>, i32, u32, usize)> {
+    fn posed(&self, f: i32) -> Vec<Posed> {
         self.actors
             .iter()
             .zip(&self.player.actors)
-            .filter(|(_, s)| s.visible)
-            .flat_map(|(a, s)| {
+            .zip(&self.sdm)
+            .filter(|((_, s), _)| s.visible)
+            .flat_map(|((a, s), shade)| {
                 let pose = s
                     .play
                     .map(|p| {
@@ -489,9 +555,9 @@ impl Scene {
                         m.sample(p.frame(f, m.frames))
                     })
                     .unwrap_or_default();
-                vertices(&a.model, s.world, &pose)
+                vertices(&a.model, s.world, &pose, Some(self.ambient))
                     .into_iter()
-                    .map(move |(v, t, fl)| (v, t, fl, a.tex_set))
+                    .map(move |(v, t, fl)| (v, t, fl, a.tex_set, *shade))
             })
             .collect()
     }

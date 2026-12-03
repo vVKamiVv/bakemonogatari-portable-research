@@ -11,7 +11,7 @@ of that type; "known" means the meaning is understood too.
 | `.pmf` | `PSMF` | PSP movie (H.264 + ATRAC3plus) | standard: ffmpeg |
 | `.phd` | `PPHD` | sound bank header | not decoded |
 | `.amo` | `#AMO` | 3D model (contains bone names such as `BLK_HEAD`) | partly: see coreynguyen/mxs_bakemonogatari_psp |
-| `.amt` | `#AMT` | texture(s) | partly: read by BakeTranslation |
+| `.amt` | `#AMT` | texture(s); `rom/chara/*_SDM_<STAGE>.amt` are the characters' shade maps ([lighting.md](lighting.md)) | partly: read by BakeTranslation |
 | `.ama` | `#AMA` | sprite layout | partly: read by BakeTranslation |
 | `.amm` | `#AMM` | motion (skeletal animation) | decoded, see [motion-format.md](motion-format.md) |
 | `.bsk` | `#BSK` | motion table: motion number → the character's motion file | partly, see [motion-format.md](motion-format.md#which-motion-a-scene-plays) |

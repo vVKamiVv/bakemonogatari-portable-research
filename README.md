@@ -20,6 +20,7 @@ scripts here only read files extracted from your copy.
 | Motions and CPU skinning | Decoded; matched the running game's skinned mesh exactly ([motion-format.md](docs/motion-format.md)) |
 | Scene viewer (`engine/`) | First native piece (Rust + wgpu): stage + skinned, animated characters + camera shots, matched against a game frame ([engine.md](docs/engine.md)) |
 | Scene interpreter (`engine/src/scene.rs`) | Plays the game's scene scripts: motions, placement, visibility, camera shots and orbit camera, stage presets. Hanekawa's tutorial scene 52 matches the game at 7 checked frames ([engine.md](docs/engine.md#checked-against-the-game)) |
+| Character lighting | Decoded and in the engine: stage ambient colour (ID08140) + a shade-map pass (`<CHR>_SDM_<STAGE>.amt`) for rim light; Hanekawa's colours match the game within a few levels ([lighting.md](docs/lighting.md)) |
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
 | Effects / motion cross-fades | Not yet |
 
@@ -33,6 +34,7 @@ scripts here only read files extracted from your copy.
 - [docs/camera-format.md](docs/camera-format.md): camera shots (`#AMC`) and how they are chosen.
 - [docs/stage-format.md](docs/stage-format.md): stages (battle backgrounds): parts, layouts, scene presets.
 - [docs/engine.md](docs/engine.md): the scene viewer, the first piece of the native engine.
+- [docs/lighting.md](docs/lighting.md): how characters are lit (stage ambient colour + shade-map rim pass).
 - [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP (also fully headless), with a test log.
 
 ## Tools

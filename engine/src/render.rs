@@ -11,6 +11,9 @@ pub struct Item<'a> {
     /// key into the textures given to `add_textures`; None = untextured
     pub texture: Option<(usize, i32)>,
     pub flags: u32,
+    /// the characters' second pass (FUN_00026f3c): the texture is a shade map looked up at
+    /// u = v = (1 + normal . light) / 2 (GE texture-map mode 2) and blended as dst * (1 + texture)
+    pub shade_map: bool,
 }
 
 pub struct Frame<'a> {
@@ -18,6 +21,8 @@ pub struct Frame<'a> {
     pub clear: [u8; 3],
     /// fog start/end in view depth; None = off
     pub fog: Option<(f32, f32, [u8; 3])>,
+    /// GE light 0's vector for the shade map: towards the viewer (minus the camera's forward direction)
+    pub light: glam::Vec3,
     pub items: Vec<Item<'a>>,
 }
 
@@ -27,6 +32,7 @@ struct Globals {
     view_proj: [[f32; 4]; 4],
     fog: [f32; 4],
     fog_color: [f32; 4],
+    light: [f32; 4],
 }
 
 const DRAW_STRIDE: u64 = 256; // uniform offset alignment
@@ -35,7 +41,7 @@ pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub format: wgpu::TextureFormat,
-    pipelines: [wgpu::RenderPipeline; 3], // opaque, blended, blended without depth write
+    pipelines: [wgpu::RenderPipeline; 4], // opaque, blended, blended without depth write, shade map
     tex_layout: wgpu::BindGroupLayout,
     draw_layout: wgpu::BindGroupLayout,
     globals: wgpu::Buffer,
@@ -95,7 +101,7 @@ impl Renderer {
             bind_group_layouts: &[Some(&globals_layout), Some(&tex_layout), Some(&draw_layout)],
             ..Default::default()
         });
-        let pipeline = |blend: bool, depth_write: bool| {
+        let pipeline = |blend: Option<wgpu::BlendState>, depth_write: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: Some(&layout),
@@ -115,7 +121,7 @@ impl Renderer {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -132,10 +138,25 @@ impl Renderer {
                 cache: None,
             })
         };
+        let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
+        // GE blend 0xA0 with FIX B = white: src * dst + dst * 1; destination alpha kept
+        let shade = Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Dst,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        });
         let pipelines = [
-            pipeline(false, true),
-            pipeline(true, true),
-            pipeline(true, false),
+            pipeline(None, true),
+            pipeline(alpha, true),
+            pipeline(alpha, false),
+            pipeline(shade, false),
         ];
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -205,15 +226,22 @@ impl Renderer {
                 fog_color[2] as f32 / 255.0,
                 0.0,
             ],
+            light: frame.light.extend(0.0).into(),
         };
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
 
-        // one vertex buffer and one draw-parameter slot per item; opaque first, then the transparent pass
+        // one vertex buffer and one draw-parameter slot per item; opaque first, then the shade-map pass over
+        // them, then the transparent pass (a stable sort keeps the given order within each)
         let mut order: Vec<usize> = (0..frame.items.len())
             .filter(|&i| !frame.items[i].verts.is_empty())
             .collect();
-        order.sort_by_key(|&i| frame.items[i].flags >> 31);
+        let pass = |it: &Item| match (it.flags >> 31, it.shade_map) {
+            (0, false) => 0,
+            (0, true) => 1,
+            _ => 2,
+        };
+        order.sort_by_key(|&i| pass(&frame.items[i]));
         let mut verts: Vec<Vertex> = Vec::new();
         let mut params: Vec<u8> = Vec::new();
         let mut ranges = Vec::new();
@@ -227,6 +255,7 @@ impl Renderer {
             p[1] = it.texture.is_some() as u32;
             p[2] = (it.flags >> 4) & 1; // fog
             p[3] = (it.flags >> 5) & 1; // blended
+            p[4] = it.shade_map as u32;
             params.extend_from_slice(bytemuck::cast_slice(&p));
         }
         if verts.is_empty() {
@@ -307,10 +336,11 @@ impl Renderer {
             pass.set_bind_group(0, &self.globals_bg, &[]);
             for (slot, (i, range)) in ranges.into_iter().enumerate() {
                 let it = &frame.items[i];
-                let p = match (it.flags >> 5 & 1 != 0, it.flags >> 31 != 0) {
-                    (false, _) => 0,
-                    (true, false) => 1,
-                    (true, true) => 2,
+                let p = match (it.shade_map, it.flags >> 5 & 1 != 0, it.flags >> 31 != 0) {
+                    (true, _, _) => 3,
+                    (false, false, _) => 0,
+                    (false, true, false) => 1,
+                    (false, true, true) => 2,
                 };
                 pass.set_pipeline(&self.pipelines[p]);
                 let tex = it
