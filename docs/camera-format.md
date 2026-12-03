@@ -85,7 +85,7 @@ Shots run 2–400 frames. FOVs are mostly 20–45° (30° is the most common). 4
 
 ## Checked in the running game
 
-PPSSPP, tutorial, 2026-12-02. With the CPU paused, I read the camera object and found which file it played by
+PPSSPP, tutorial, 2026-12-02. With the CPU paused, the camera object was read and the file it played found by
 comparing shot tables:
 
 - **`CHR_RND.amc`:** shots 1 and 2, with the character anchor and target lock.

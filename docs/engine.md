@@ -81,7 +81,7 @@ Skipped: sound and voices, `FACE_SET_TABLE`, sprites, particles, movies, look-at
 
 PPSSPP, tutorial, 2026-12-02, headless test copy (no window; see [testing.md](testing.md)).
 
-**Still frame.** With the CPU paused, I saved:
+**Still frame.** Saved with the CPU paused:
 
 - the camera object: `TUB_EX.amc` shot 3, eye (0, 7.5, 12.63), target (0, 6, 3), FOV 35°;
 - both characters' world matrices;
@@ -93,7 +93,7 @@ shows the same view as the game: the same desks, floor, sunlight patches and the
 Fitting the FOV against the screenshot gives the file's value exactly, so the FOV is vertical.
 
 **Scene 52 played by the interpreter.** That frame turned out to be frame 71 of Hanekawa's scene 52 (Hanekawa
-side 0 with role 1, Araragi side 1 with role 0). I compared the engine's playback of the scene with the game at
+side 0 with role 1, Araragi side 1 with role 0). The engine's playback of the scene was compared with the game at
 scene frames 15, 35, 60, 71, 75, 120 and 185:
 
 - **Motions:** at frame 15, Hanekawa's skinned mesh in RAM matched the file and frame the interpreter chose
@@ -106,7 +106,7 @@ scene frames 15, 35, 60, 71, 75, 120 and 185:
 - **Orbit camera** (frames 60 and 185, eye and target set relative to a character, moved over 20 frames): fitting
   the FOV against the screenshots with the interpreter's eye and target gives correlation 0.96 and 0.91 at the
   best FOV. That FOV was 10°, because the test ISO still had test 1's patch (every `CAMERA_FOV2` set to 10). The
-  game's RAM showed `FOV2` = 10 in both commands. I then restored the test ISO.
+  game's RAM showed `FOV2` = 10 in both commands. The test ISO was restored afterwards.
 
 **Cross-fade** (2026-12-03): with the blend of the frame-70 `MOTION_PLAY_EX` set to 30 in RAM, Hanekawa's
 skinned mesh in the game matched the engine to 6e-6 at every checked frame of the fade (71–99). Without the fade
@@ -137,4 +137,4 @@ finds by name are the ones the game uses (char+0x38…0x48 in RAM).
   - `CAMERA_ANIM`'s mode and duration arguments (ignored);
   - random presets after the first;
   - the order of a frame's interpolations relative to its commands.
-- **Window mode:** `--window` builds, but I haven't opened it here, so that the test runs stay off your desktop.
+- **Window mode:** `--window` builds but is not yet tested; the checks above run without a window.

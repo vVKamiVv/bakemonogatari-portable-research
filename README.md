@@ -75,6 +75,6 @@ and for the EBOOT work Ghidra 12.2 with [ghidra-allegrex](https://github.com/kot
 4. `python tools/scripts/name_map.py BakeData/extract_CPK/rom EBOOT_dec.BIN names_rom.csv gtoc_rom.json`
 5. `python tools/scripts/sort_files.py BakeData/extract_CPK/rom gtoc_rom.json sorted names_rom.csv`
 
-Running Ghidra headless from a packaged Windows app (for example the Claude desktop app):
+Running Ghidra headless from a packaged Windows app:
 set `APPDATA` and `LOCALAPPDATA` to a normal folder first, or its OSGi framework fails
 with "The data file must be inside the data dir".
