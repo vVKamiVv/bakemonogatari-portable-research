@@ -223,18 +223,28 @@ pub struct Ai {
     pub sequence: [i16; 3],
 }
 
-/// FUN_0004cdf4 -> FUN_0004d818, a story battle: of the five records from 0x10 + (chapter − 1) × 0x14 +
-/// battle × 5 (chapter 0: from 0xB), the one whose +0 is 6. shortcut: that id comes from setup words +0x134 and
-/// +0x138 (`FUN_0004cdb0`), taken as 0 as after a reset; what sets them is not found yet.
-pub fn story_ai(table: &[u8], chapter: i32, battle: i32) -> Option<Ai> {
-    let base = match chapter {
-        0 => 0xB,
-        1..=5 if (0..4).contains(&battle) => 0x10 + (chapter - 1) * 0x14 + battle * 5,
-        _ => return None,
+/// FUN_0004cdf4 -> FUN_0004d818. Every used setup has mode 2, so the other battles also come here (their own groups,
+/// read by FUN_0004cf7c, are never used). Five records from 0x10 + (chapter − 1) × 0x14 + battle × 5, from 0xB in
+/// chapter 0, from 0 otherwise (the other battles, chapter −1). FUN_0004cdb0 turns the rounds won (setup +0x134 +
+/// side × 4) into the ids looked for: 5 when both sides have won a round, 4 when only the CPU has, 3 when only its
+/// opponent has; then 6. `won` is [the CPU's, its opponent's].
+pub fn ai_record(table: &[u8], chapter: i32, battle: i32, won: [i32; 2]) -> Option<Ai> {
+    let base = match (chapter, battle) {
+        (0, _) => 0xB,
+        (1..=5, 0..=3) => 0x10 + (chapter - 1) * 0x14 + battle * 5,
+        _ => 0,
     } as usize;
+    let first = match (won[0] > 0, won[1] > 0) {
+        (true, true) => 5,
+        (true, false) => 4,
+        (false, true) => 3,
+        (false, false) => 6,
+    };
     let s =
         |r: usize, o: usize| i16::from_le_bytes([table[4 + r * 0x28 + o], table[5 + r * 0x28 + o]]);
-    let r = (base..base + 5).find(|&r| s(r, 0) == 6)?;
+    let r = [first, 6]
+        .into_iter()
+        .find_map(|id| (base..base + 5).find(|&r| s(r, 0) == id))?;
     Some(Ai {
         counter: s(r, 2),
         special: s(r, 6),
@@ -445,10 +455,18 @@ mod tests {
             (l.combo_pct[4], l.combo, l.step, l.cost) = (100, 3, step, cost);
             l
         };
-        let lines = [combo(0, 220, 1, 500), combo(1, 220, 2, 0), combo(2, 190, 3, 0)];
+        let lines = [
+            combo(0, 220, 1, 500),
+            combo(1, 220, 2, 0),
+            combo(2, 190, 3, 0),
+        ];
         let mut b = Battle::new([0, 4]);
         (b.bar, b.gauge, b.last[1]) = (-970, [600, 1000], Some(1));
-        assert!(starts_combo(&lines[0], 600) && !starts_combo(&lines[0], 499) && !starts_combo(&lines[1], 600));
+        assert!(
+            starts_combo(&lines[0], 600)
+                && !starts_combo(&lines[0], 499)
+                && !starts_combo(&lines[1], 600)
+        );
         let mut h = Hand::new(vec![96, 0, 97, 98], true);
         let line_of = |c: i32| &lines[(c - 96).clamp(0, 2) as usize];
         let mut bars = vec![];
@@ -457,7 +475,9 @@ mod tests {
         loop {
             b.combo_line(0, line_of(card));
             bars.push(b.bar);
-            let Some(p) = h.next_line(line_of(card), b.gauge[0], &done, line_of) else { break };
+            let Some(p) = h.next_line(line_of(card), b.gauge[0], &done, line_of) else {
+                break;
+            };
             card = h.use_line(p);
             done.push(card);
             b.gauge[0] -= 100;
@@ -469,7 +489,32 @@ mod tests {
         let mut dealt: Vec<i32> = h.slots.iter().flatten().map(|&p| h.deck[p]).collect();
         dealt.sort();
         assert_eq!(dealt, [0, 96]);
-        assert_eq!(Hand::new(vec![97], true).next_line(&lines[0], 99, &[], line_of), None);
+        assert_eq!(
+            Hand::new(vec![97], true).next_line(&lines[0], 99, &[], line_of),
+            None
+        );
+    }
+
+    /// FUN_0004d818's record pick on a made-up table: the group base by chapter and battle (0 for the other
+    /// battles), the id from the rounds won, and 6 when that id is missing.
+    #[test]
+    fn ai_record_pick() {
+        let mut t = vec![0u8; 4 + 136 * 0x28];
+        let mut set = |r: usize, id: i16, special: i16| {
+            t[4 + r * 0x28..][..2].copy_from_slice(&id.to_le_bytes());
+            t[4 + r * 0x28 + 6..][..2].copy_from_slice(&special.to_le_bytes());
+        };
+        set(0, 6, 10); // other battles: record 0
+        set(0xC, 6, 20); // chapter 0
+        set(0x10 + 2 * 0x14 + 5 + 1, 6, 30); // chapter 3, battle 1
+        set(0x10 + 2 * 0x14 + 5 + 3, 4, 40); // its id 4: the CPU has won a round
+        let special = |ch, bt, won| ai_record(&t, ch, bt, won).map(|a| a.special);
+        assert_eq!(special(-1, 0, [0, 0]), Some(10));
+        assert_eq!(special(0, 2, [0, 0]), Some(20));
+        assert_eq!(special(3, 1, [0, 0]), Some(30));
+        assert_eq!(special(3, 1, [1, 0]), Some(40));
+        assert_eq!(special(3, 1, [1, 1]), Some(30)); // no id 5: falls back to 6
+        assert_eq!(special(3, 2, [0, 0]), None);
     }
 
     /// A random draw deals every deck position once.

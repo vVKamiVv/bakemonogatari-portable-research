@@ -22,7 +22,7 @@ A setup is 0x128 bytes of s32:
 
 | Word | Meaning |
 |---|---|
-| 0 | mode (2 in every table entry) |
+| 0 | mode (2 in every used entry; chapter 0's battles 1–3 are all 0) |
 | 1 | the player's side (always 0) |
 | 2, 3 | battle characters of side 0 and 1 (0 KYM, 1 HTG, 2 MYO, 3 NAD, 4 TUB, 5 KAN, 6 BLK, 7 MEM, 8 SNB, 10 KRN, 11 TUK) |
 | 4, 5, 6 | given to the battle loader. The tutorial's (0, 4, 1) are its two models and its stage (1 = CLS). Later battles use other model numbers (12–34), probably costume variants. Not checked |
@@ -32,7 +32,8 @@ A setup is 0x128 bytes of s32:
 | 10 | tutorial (shows the lesson messages; `FUN_00036bbc`) |
 | 14–43 (+0x38) | side 0's deck: 30 line numbers, filled when the battle is set up |
 | 44–73 (+0xB0) | side 1's deck |
-| 0x4D, 0x4E | used to pick the CPU's AI record (`FUN_0004cdf4`) |
+| 0x4A–0x4C (+0x128) | each round's winner (2 = not played; `FUN_0002f174`, reset by `FUN_0002f0f4`) |
+| 0x4D, 0x4E (+0x134, +0x138) | rounds won by side 0 and side 1; they pick the CPU's AI record (`FUN_0004cdb0`) |
 
 ## Decks
 
@@ -156,14 +157,26 @@ AI record, rolled at the window's frame. It counters with odds +2 and makes each
 frame. In the tutorial the CPU always lands its presses. A CPU only starts specials and counters against KYM
 (player +0x5AC, `FUN_0003c048`), and never when setup word 5 is 29 (player +0x5A8, `FUN_0003d1ac`; battle 3:3).
 
-A story battle's AI record (`FUN_0004cdf4`, `FUN_0004d818`) is one of five records from 0x10 + (chapter − 1) ×
-0x14 + battle × 5 (chapter 0: from 0xB): the one whose +0 matches the lowest bit set in `FUN_0004cdb0`'s mask.
-That mask is 0x40 (record id 6) while setup words +0x134 and +0x138 are 0. They are 0 after a reset; what sets
-them is not found yet. The id-6 records have counter 50, special 50 and presses 80 / 80 / 80. The race odds grow
+The CPU's AI record (`FUN_0004cdf4` → `FUN_0004d818`):
+
+- Every used setup has mode 2 (chapter 0's battles 1–3 are empty), so story and other battles both come here.
+  `FUN_0004cdf4` tests mode 2 twice, so the other battles' own groups (records 0x74–0x87, read by `FUN_0004cf7c`)
+  are never used. Records 0–10, one per battle character (`FUN_0004ced0`), are for a mode other than 2, which no
+  used setup has.
+- Five records from 0x10 + (chapter − 1) × 0x14 + battle × 5, from 0xB in chapter 0, and from 0 otherwise (the
+  other battles, chapter −1).
+- `FUN_0004cdb0` turns the rounds won (setup +0x134 + side × 4) into the ids looked for: 5 when both sides have won
+  a round, 4 when only the CPU has, 3 when only its opponent has; then 6. The first of the five records with the
+  first of those ids is used.
+- The story groups hold only ids 1, 2 and 6, so a story CPU always gets its id-6 record. The other battles get
+  record 0 (KYM's character record: counter 50, race 10, special 50, presses 80 / 80 / 80, combo 40, sequences
+  80 / 70 / 60).
+
+The story id-6 records have counter 50, special 50 and presses 80 / 80 / 80. The race odds grow
 from 1 (chapter 0) and 12 (chapter 1) to 20 (chapter 5).
 
-**Winning** (`FUN_0003b210`, at the end of every turn): the battle ends when the bar is at ±1000. Plus means side 0
-wins, minus side 1. Battle +0x4DC becomes the winner (it starts at 3 = none) and +0x4E0 records how the battle
+**Winning** (`FUN_0003b210`, at the end of every turn): the round ends when the bar is at ±1000 (a battle is
+[best of three rounds](#the-round)). Plus means side 0 wins, minus side 1. Battle +0x4DC becomes the winner (it starts at 3 = none) and +0x4E0 records how the battle
 was won (8 by a finished special, 9 by choice 5, 7 otherwise). If both players have run out of cards, the bar is
 set to ±1000 by its sign (a tie goes to side 0). The ending plays the event line in slot 14 (TUB: line 18).
 
@@ -227,19 +240,19 @@ card's slot is refilled in place; the other cards stay where they are.
 
 - Random draw (player +0x5CC = 1, set for every player by `FUN_0003c048`): the undealt positions are listed in
   order and the slot gets list[random % count]. The position is marked dealt (deck entry +8).
-- In order (+0x5CC = 0): the next undealt position from +0x30C. `FUN_0003d184` sets this for the CPU in a story
-  battle (setup mode 2).
+- In order (+0x5CC = 0): the next undealt position from +0x30C. `FUN_0003d184` sets this for the CPU in a setup
+  with mode 2: every used one, story and other battles.
 - Tutorial (setup +0x28 set): both players get +0x34 = 1, and the player's hand is always deck positions 0–2.
 
-**The CPU's card** (`FUN_000407b4`) uses the AI record from `FUN_0004cdf4` (story battles: `FUN_0004d818`, by
-chapter and battle):
+**The CPU's card** (`FUN_000407b4`) uses the AI record from `FUN_0004cdf4` (`FUN_0004d818`; see
+[Specials](#specials)):
 
 1. Combos: one random number against odds +0x14 at every choice, then a random hand card that can start a combo
    (see [Combos](#combos)).
-2. Story battles (player +0x5A4, set with +0x5CC = 0): the hand card with the lowest deck position, so the deck
-   plays in table order.
-3. Other battles: with odds +0x1C, only cards that win the type matchup (`FUN_0004b5dc`) count, unless none
-   does. Then with odds +0x1E the strongest (+0x14), or with odds +0x1E + +0x20 the one with the most power
+2. With player +0x5A4 (set with +0x5CC = 0, so in story and other battles): the hand card with the lowest deck
+   position, so the deck plays in table order.
+3. Otherwise (no used setup): with odds +0x1C, only cards that win the type matchup (`FUN_0004b5dc`) count,
+   unless none does. Then with odds +0x1E the strongest (+0x14), or with odds +0x1E + +0x20 the one with the most power
    (+0x16), or else any of them. Ties are broken at random.
 
 `FUN_0003e3a4` runs first. The special: a CPU playing against KYM (player +0x5AC) starts it with odds +6 when its
@@ -268,7 +281,7 @@ Two per battle, at battle +0x10 (side 0) and +0x14 (side 1).
 | +0x344 | the combo queue (up to 30 lines) |
 | +0x434 | lines queued in this combo, +0x438 those lines |
 | +0x34 | 1 = tutorial: fixed hand |
-| +0x5A4 | CPU plays its oldest card (story battles) |
+| +0x5A4 | CPU plays its oldest card (mode 2) |
 | +0x5CC | 1 = random draw, 0 = in order |
 
 The CPU's odds (in percent) come from an AI record in ID14282 (talk db slot 33: 136 records of 0x28 bytes); see
@@ -315,6 +328,20 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 | 6 | the reply (slot 9) plays; the attacker's gauge rises |
 | 7 | the reply is preloaded again; then the sides swap (state 0xF) and the next turn starts at 0 |
 
+**Rounds:** a battle is best of three rounds.
+
+- At a round's end `FUN_0002f174` writes the winner to setup +0x128 + round × 4 (2 = not played) and adds 1 to the
+  winner's rounds won (setup +0x134 + side × 4). `FUN_0002f0f4` clears both at the start of a battle. The battle's
+  +0x2C counts the rounds (`FUN_000354d8`).
+- The next round starts with the bar and both gauges at 0. The decks are not dealt again from the start.
+- The loser's line (slot 14, `FUN_00037eac` with 5) comes from `FUN_0004c4dc` while the winner has fewer than 2
+  rounds, and from `FUN_0004c364` at 2.
+- Between rounds the game offers to save a replay (the PSP save dialog).
+
+**Who attacks first** (`FUN_000353a4`): side 1, in every round of a story or other battle. Only a setup with both
+the chapter and the other number at −1 (none in the tables) takes the first attacker from a choice on screen
+(`FUN_000696fc`).
+
 States 8–0xB run a special (slots 23–30 and 10; seen in the whole-battle trace), 0xC–0xE the end of the battle,
 and 0x10–0x13 the tutorial's lesson steps.
 
@@ -335,7 +362,7 @@ Tutorial, live (PPSSPP, 2026-12-03, `battle_trace.py --press circle`, about 6 mi
   the type factor.
 
 A whole battle (PPSSPP, 2026-12-03): the tutorial match with its tutorial flag cleared in RAM, the human side
-played by `battle_trace.py --auto --no-tutorial`. It took 14 rounds and TUB won:
+played by `battle_trace.py --auto --no-tutorial`. Battle +0x28 (`FUN_00039b7c` counts the turns of side +0x34, here side 0) reached 14 and TUB won:
 
 - **Bar:** all 20 normal exchanges moved the bar exactly as the formula predicts (for example TUB's first card:
   230 × 120 % × 1.2 = −331, then KYM's card 7: 170 × 100 % × 1.2 = +204).
@@ -371,6 +398,16 @@ sequence button as it was shown):
 - KYM's gauge went 600 → 500 → 400 (−100 per landed sequence, nothing gained). TUB's stayed at 1000.
 - Line 98 found no next line, so no sequence followed. The hand slot refilled when the combo ended.
 
+Rounds, live (PPSSPP, 2026-12-03, the same match; round 1 forced to KYM with the bar set to +990 before KYM's card,
+round 2 forced to TUB with −990 before TUB's card):
+
+- After round 1: setup +0x128 = [0, 2, 2], +0x134 / +0x138 = 1 / 0. The result screen showed 壹試合目 (01) 勝利.
+- After round 2: [0, 1, 2], 1 / 1. Battle +0x2C went 0 → 1 → 2.
+- Each new round started with the bar and both gauges at 0, and TUB attacking.
+- TUB's first card of round 3 pushed −302 and gave 108 gauge, not deck card 0's −331 and 132, so its deck was not
+  dealt again from the start.
+- Round 3 was not played to its end.
+
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
 `bake_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
 
@@ -378,7 +415,7 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 
 - The timed press's exact window edges and the wide window, the counter and the 12-press race in play, choice 5,
   the bonus rules in practice, a missed combo sequence, a combo percent other than 100 and a CPU's combo in play.
-- How the AI record is picked outside story battles (`FUN_0004cdb0`, `FUN_0004ced0`, `FUN_0004cf7c`), and the
-  system lines' meanings (only their slots are known).
-- Who attacks first: side 1 did in every traced battle (`FUN_000353a4`).
+- The system lines' meanings (only their slots are known).
+- A whole round 3 and a match's end, live. Whether a new round keeps each side's last line for the type matchup
+  (the engine clears it).
 - Setup words 4–6 beyond the tutorial, and how `SDGAME.BIN` is encrypted and laid out.

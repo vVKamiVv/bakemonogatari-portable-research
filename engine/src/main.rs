@@ -163,13 +163,14 @@ impl Data {
     /// oldest card. The CPU starts specials and combos, lands their presses and sequences and counters with its AI
     /// record's odds. port-only: side 0 starts a combo whenever it can, else plays the hand card that does best in the
     /// type matchup, starts a special whenever its gauge is full, lands every press and sequence and wins every
-    /// 12-press race; side 1 starts (as in the traced battles); the tutorial's lessons are not played.
+    /// 12-press race; the tutorial's lessons are not played. Side 1 starts, as in every story and other battle
+    /// (FUN_000353a4).
     fn battle(&self, arg: &str, seed: u32) {
         let eb = &self.registry.0;
         let s = battle::setup(eb, arg);
         assert_eq!(
             s.mode, 2,
-            "--battle: only story battles' CPU choices are known"
+            "--battle: an empty setup (chapter 0 has only battle 0)"
         );
         let deck = |side: usize| {
             let (file, col) = match (side, s.other) {
@@ -204,132 +205,152 @@ impl Data {
         let line_of = |side: usize, card: i32| {
             &lines[side][card as usize + battle::first_card_line(s.chr[side])]
         };
-        let ai = battle::story_ai(&self.file(14282), s.chapter, s.battle).expect("AI record");
         // FUN_0003e3a4, FUN_0003d58c: a CPU uses specials and counters only against KYM (player +0x5AC)
         let cpu_specials = s.chr[0] == 0 && s.chr[1] != 0 && s.models[1] != 29;
         // a signed compare as in the game: negative odds never land
         let roll = |rng: &mut battle::Rng, odds: i16| ((rng.next() % 100) as i32) < odds as i32;
-        let mut b = battle::Battle::new(s.chr);
-        let mut side = 1;
-        while b.winner().is_none() {
-            if hands.iter().all(|h| h.is_empty()) {
-                b.out_of_cards();
-                println!("both out of cards");
-                break;
-            }
-            if b.gauge[side] >= battle::FULL
-                && (side == 0 || (cpu_specials && roll(&mut rng, ai.special)))
-            {
-                // shortcut: the counter is rolled once, before press 1; the game rolls before every press while the
-                // defender's gauge is full. A counter starts a 12-press race, which empties both gauges.
-                if side == 0
-                    && cpu_specials
-                    && b.gauge[1] >= battle::FULL
-                    && roll(&mut rng, ai.counter)
+        // FUN_0002f174: a match is best of three rounds (setup +0x134 / +0x138 count the rounds won). Each round
+        // starts with the bar and both gauges at 0 and side 1 attacking (FUN_000353a4); the hands carry over.
+        // shortcut: the last lines played are cleared between rounds too; not checked
+        let mut won = [0; 2];
+        while won.iter().all(|&w| w < 2) {
+            // the CPU's AI record follows the score: [its rounds, its opponent's]
+            let ai = battle::ai_record(&self.file(14282), s.chapter, s.battle, [won[1], won[0]])
+                .expect("AI record");
+            let mut b = battle::Battle::new(s.chr);
+            let mut side = 1;
+            println!("round {}", won[0] + won[1] + 1);
+            while b.winner().is_none() {
+                // shortcut: a later round with both hands still empty ends at once (bar 0, so side 0 wins it); what
+                // the game does then is not checked
+                if hands.iter().all(|h| h.is_empty()) {
+                    b.out_of_cards();
+                    println!("both out of cards");
+                    break;
+                }
+                if b.gauge[side] >= battle::FULL
+                    && (side == 0 || (cpu_specials && roll(&mut rng, ai.special)))
                 {
-                    b.gauge[1] = 0;
-                    println!("{} counters; {} wins the race", name[1], name[0]);
-                }
-                let landed = b.special(side, |press| {
-                    side == 0 || roll(&mut rng, ai.press[press - 1])
-                });
-                println!(
-                    "{} special: {landed} of 3 presses  bar {:>5}  gauge {:>4} {:>4}",
-                    name[side], b.bar, b.gauge[0], b.gauge[1]
-                );
-                side ^= 1;
-                continue;
-            }
-            let h = &hands[side];
-            let gauge = b.gauge[side];
-            // FUN_000407b4: a hand card that starts a combo and has a next line; the CPU rolls for it first
-            let starters: Vec<usize> = (0..3)
-                .filter(|&i| {
-                    h.slots[i].is_some_and(|p| {
-                        let l = line_of(side, h.deck[p]);
-                        battle::starts_combo(l, gauge)
-                            && h.next_line(l, gauge, &[], |c| line_of(side, c)).is_some()
-                    })
-                })
-                .collect();
-            let combo = match side {
-                // the CPU's roll is drawn every turn; a second number picks among the starters
-                1 if roll(&mut rng, ai.combo) && !starters.is_empty() => {
-                    Some(starters[rng.next() as usize % starters.len()])
-                }
-                // side 0 starts a combo whenever it can
-                0 => starters.first().copied(),
-                _ => None,
-            };
-            let say = |side: usize, card: i32, kind: &str, f: f32, b: &battle::Battle| {
-                let l = line_of(side, card);
-                let n = card as usize + battle::first_card_line(s.chr[side]);
-                let t = usize::try_from(l.text - 1)
-                    .ok()
-                    .and_then(|t| text[side].get(t))
-                    .map_or(String::new(), |t| t.replace('\n', " "));
-                println!(
-                    "{}:{n:<3} {kind}type {} x{f:.1}  bar {:>5}  gauge {:>4} {:>4}  {t}",
-                    name[side], l.kind, b.bar, b.gauge[0], b.gauge[1]
-                );
-            };
-            if let Some(slot) = combo {
-                // choice 2: each line pushes; a landed button sequence (gauge −100) plays the next one
-                let mut card = hands[side].play(slot).unwrap();
-                let mut done = vec![];
-                loop {
-                    let l = line_of(side, card);
-                    let f = b.combo_line(side, l);
-                    say(side, card, "combo ", f, &b);
-                    // shortcut: the combo stops at a win; the game's check there is not read yet
-                    if b.winner().is_some() {
-                        break;
+                    // shortcut: the counter is rolled once, before press 1; the game rolls before every press while the
+                    // defender's gauge is full. A counter starts a 12-press race, which empties both gauges.
+                    if side == 0
+                        && cpu_specials
+                        && b.gauge[1] >= battle::FULL
+                        && roll(&mut rng, ai.counter)
+                    {
+                        b.gauge[1] = 0;
+                        println!("{} counters; {} wins the race", name[1], name[0]);
                     }
-                    let h = &mut hands[side];
-                    let Some(p) = h.next_line(l, b.gauge[side], &done, |c| line_of(side, c)) else {
-                        break;
-                    };
-                    let next = h.use_line(p);
-                    done.push(next);
-                    let buttons = battle::sequence(l.class, &mut rng);
-                    // FUN_00030c88: side 0 presses every button; the CPU rolls once with AI +0x16/+0x18/+0x1A
-                    let landed = side == 0 || roll(&mut rng, ai.sequence[done.len().min(2)]);
-                    let names = buttons.iter().map(|&k| ["△", "○", "✕", "□"][k as usize]);
+                    let landed = b.special(side, |press| {
+                        side == 0 || roll(&mut rng, ai.press[press - 1])
+                    });
                     println!(
-                        "  sequence {} {}",
-                        names.collect::<String>(),
-                        if landed { "landed" } else { "missed" }
+                        "{} special: {landed} of 3 presses  bar {:>5}  gauge {:>4} {:>4}",
+                        name[side], b.bar, b.gauge[0], b.gauge[1]
                     );
-                    if !landed {
-                        break;
-                    }
-                    b.gauge[side] -= 100;
-                    card = next;
+                    side ^= 1;
+                    continue;
                 }
-                hands[side].refill(&mut rng);
-                side ^= 1;
-                continue;
-            }
-            let slot = if side == 1 {
-                h.oldest()
-            } else {
-                let f = |i: usize| {
-                    h.slots[i].map(|p| battle::factor(line_of(0, h.deck[p]).kind, b.last[1]))
+                let h = &hands[side];
+                let gauge = b.gauge[side];
+                // FUN_000407b4: a hand card that starts a combo and has a next line; the CPU rolls for it first
+                let starters: Vec<usize> = (0..3)
+                    .filter(|&i| {
+                        h.slots[i].is_some_and(|p| {
+                            let l = line_of(side, h.deck[p]);
+                            battle::starts_combo(l, gauge)
+                                && h.next_line(l, gauge, &[], |c| line_of(side, c)).is_some()
+                        })
+                    })
+                    .collect();
+                let combo = match side {
+                    // the CPU's roll is drawn every turn; a second number picks among the starters
+                    1 if roll(&mut rng, ai.combo) && !starters.is_empty() => {
+                        Some(starters[rng.next() as usize % starters.len()])
+                    }
+                    // side 0 starts a combo whenever it can
+                    0 => starters.first().copied(),
+                    _ => None,
                 };
-                (0..3)
-                    .filter(|&i| f(i).is_some())
-                    .max_by(|&i, &j| f(i).partial_cmp(&f(j)).unwrap().then(j.cmp(&i)))
-            };
-            if let Some(slot) = slot {
-                let card = hands[side].play(slot).unwrap();
-                hands[side].refill(&mut rng);
-                let f = b.play(side, line_of(side, card));
-                say(side, card, "", f, &b);
+                let say = |side: usize, card: i32, kind: &str, f: f32, b: &battle::Battle| {
+                    let l = line_of(side, card);
+                    let n = card as usize + battle::first_card_line(s.chr[side]);
+                    let t = usize::try_from(l.text - 1)
+                        .ok()
+                        .and_then(|t| text[side].get(t))
+                        .map_or(String::new(), |t| t.replace('\n', " "));
+                    println!(
+                        "{}:{n:<3} {kind}type {} x{f:.1}  bar {:>5}  gauge {:>4} {:>4}  {t}",
+                        name[side], l.kind, b.bar, b.gauge[0], b.gauge[1]
+                    );
+                };
+                if let Some(slot) = combo {
+                    // choice 2: each line pushes; a landed button sequence (gauge −100) plays the next one
+                    let mut card = hands[side].play(slot).unwrap();
+                    let mut done = vec![];
+                    loop {
+                        let l = line_of(side, card);
+                        let f = b.combo_line(side, l);
+                        say(side, card, "combo ", f, &b);
+                        // shortcut: the combo stops at a win; the game's check there is not read yet
+                        if b.winner().is_some() {
+                            break;
+                        }
+                        let h = &mut hands[side];
+                        let Some(p) = h.next_line(l, b.gauge[side], &done, |c| line_of(side, c))
+                        else {
+                            break;
+                        };
+                        let next = h.use_line(p);
+                        done.push(next);
+                        let buttons = battle::sequence(l.class, &mut rng);
+                        // FUN_00030c88: side 0 presses every button; the CPU rolls once with AI +0x16/+0x18/+0x1A
+                        let landed = side == 0 || roll(&mut rng, ai.sequence[done.len().min(2)]);
+                        let names = buttons.iter().map(|&k| ["△", "○", "✕", "□"][k as usize]);
+                        println!(
+                            "  sequence {} {}",
+                            names.collect::<String>(),
+                            if landed { "landed" } else { "missed" }
+                        );
+                        if !landed {
+                            break;
+                        }
+                        b.gauge[side] -= 100;
+                        card = next;
+                    }
+                    hands[side].refill(&mut rng);
+                    side ^= 1;
+                    continue;
+                }
+                let slot = if side == 1 {
+                    h.oldest()
+                } else {
+                    let f = |i: usize| {
+                        h.slots[i].map(|p| battle::factor(line_of(0, h.deck[p]).kind, b.last[1]))
+                    };
+                    (0..3)
+                        .filter(|&i| f(i).is_some())
+                        .max_by(|&i, &j| f(i).partial_cmp(&f(j)).unwrap().then(j.cmp(&i)))
+                };
+                if let Some(slot) = slot {
+                    let card = hands[side].play(slot).unwrap();
+                    hands[side].refill(&mut rng);
+                    let f = b.play(side, line_of(side, card));
+                    say(side, card, "", f, &b);
+                }
+                side ^= 1;
             }
-            side ^= 1;
+            let w = b.winner().unwrap();
+            won[w] += 1;
+            println!("side {w} ({}) wins the round", name[w]);
         }
-        let w = b.winner().unwrap();
-        println!("side {w} ({}) wins", name[w]);
+        let w = usize::from(won[1] == 2);
+        println!(
+            "side {w} ({}) wins the match {}-{}",
+            name[w],
+            won[w],
+            won[w ^ 1]
+        );
     }
 
     /// Side 0's lip-sync line "ID[:ROW]": ID indexes the character's clipper list (registry categories 0x0C-0x15,

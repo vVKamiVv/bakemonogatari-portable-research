@@ -37,7 +37,7 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--frames N --start F` | render N frames. With `--scene`: start at scene frame F, and by default run to the scene's END. Otherwise motions start at their frame F |
 | `--out DIR --scale S` | PNG frames `DIR/frame_NNNN.png` (NNNN = scene frame) at S × 480×272 (S even) |
 | `--window` | show it in a window and play in real time (30 frames per second) instead of writing PNGs |
-| `--battle CH:BT [--seed N]` | play a story battle with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Combo lines are marked `combo`, each followed by its button sequence and whether it landed. Hands are dealt as in the game: the player draws at random (`--seed` is the random state), the CPU plays its deck in order. Draws nothing; render a card with `--line CHR:LINE`. Story battles after chapter 0 deal the player a new game's deck (the save's deck 0). The tutorial as a normal battle: `--battle 0:0` |
+| `--battle CH:BT [--seed N]` | play a story or other battle with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Combo lines are marked `combo`, each followed by its button sequence and whether it landed. Hands are dealt as in the game: the player draws at random (`--seed` is the random state), the CPU plays its deck in order. Draws nothing; render a card with `--line CHR:LINE`. Battles after chapter 0 and the other battles deal the player a new game's deck (the save's deck 0). A battle is played as a best-of-three match: each round restarts the bar and gauges, side 1 attacks first, and the hands carry over (the last lines played are cleared too; not yet tested). The tutorial as a normal battle: `--battle 0:0`; the other battles: `--battle other:N` |
 
 ## Structure
 
@@ -55,12 +55,12 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 - **Character lighting** ([lighting.md](lighting.md)): the stage's ambient colour on lit materials (CPU, in
   `main.rs`) and a second pass with the stage's shade map, like the game's two-pass character draw.
 - `src/battle.rs`: the battle rules (type factor, bar, gauge, winning), the game's random numbers, hands and
-  draws, a story CPU's choice, specials, combos, and the setup, deck and AI tables. The CPU starts specials and
+  draws, the CPU's choice, specials, combos, and the setup, deck and AI tables. The CPU starts specials and
   combos, lands presses, sequences and counters with its AI record's odds. Port-only in `--battle`: side 0 starts a
   combo whenever it can, else plays the card that does best in the type matchup, starts a special whenever its
-  gauge is full, lands every press and sequence and wins every race; side 1 starts. A combo stops at a win. Bonus rules are not applied.
+  gauge is full, lands every press and sequence and wins every race. A combo stops at a win. Bonus rules are not applied.
   Unit tests replay the 20 cards of the traced battle (every bar and gauge value), its two specials, the live
-  combo and TUB's traced hands.
+  combo, TUB's traced hands and the AI record pick.
 - `src/main.rs`: command line, loading (stage, characters, the motion and camera tables), building each layout's
   stage parts when a preset first uses it, and the frame loop.
 
