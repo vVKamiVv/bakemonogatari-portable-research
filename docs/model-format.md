@@ -27,8 +27,7 @@ to the start of structure X. The game turns them into pointers when it loads the
 other node entries, 0 = none). The slot list has `slots` × 16 bytes: `AMG index, record id, record offset, 0`,
 one per variant of the node. Most nodes point all slots at their record in AMG 0. Swappable parts point at the
 other AMGs: in Hitagi, `XHTG_C00_EYE` has 8 eye variants (AMG 1–7), `XHTG_L00_FACE` 7 (AMG 8–14), the two hands
-6 each (AMG 15–26) and `XHTG_L00_THIN` 14 (AMG 27–40). These are most likely what `FACE_SET` (scene opcode
-0x16) switches (part 1 = eyes, 2 = mouth…; a pattern = a slot); not checked in-game yet.
+6 each (AMG 15–26) and `XHTG_L00_THIN` 14 (AMG 27–40). See [Swappable parts](#swappable-parts-faces-and-hands).
 
 ## `#AMG` (geometry)
 
@@ -144,9 +143,40 @@ All 1,239 indexed textures are swizzled; the 3 direct-colour ones are not. 4-bit
   colour × texture.
 - The walk over all 339 models finds only the four vertex types and two primitive types above.
 
+## Swappable parts: faces and hands
+
+A slot list entry is `{u32 AMG index, u32 record id, u32 record offset (from the file start), 0}`. Slot 0 is the
+node's own record in AMG 0. The other slots point at one-record AMGs that hold only a mesh, with no skin data. The
+skin data only moves the body mesh (Hanekawa: all 4,049 skinned vertices are in `XTUB_BODY`), so faces and hands
+are rigid. A variant is drawn with the node's matrix from the node tree, in place of the node's own mesh.
+Hanekawa has 17 slots per node; slots past a part's last variant repeat it.
+
+The game keeps one slot number per node in the model instance (`*(mc + 8)`: model, node count, then 8 bytes
+per node with the slot as s16; −1 hides the node). The character finds its swappable nodes by name suffix
+(FUN_000292fc with the table at 0x1761C8): `_EYE`, `_FACE`, `_THIN`, `_LHAND`, `_RHAND` → char+0x38…0x48.
+In RAM: Hanekawa 24, 25, 26, 31, 36; Araragi 24, 23, 25, 35, 30.
+
+| Switch | Nodes | `FACE_SET` part | face-key part |
+|---|---|---|---|
+| upper face and eyes (same pattern) | `_FACE` + `_EYE` | 1 | 2 |
+| mouth (lower face) | `_THIN` | 2 | 3 |
+| left hand | `_LHAND` | 3 | 0 |
+| right hand | `_RHAND` | 4 | 1 |
+
+FUN_00028198 (`_FACE`, then `_EYE` through FUN_00028110), FUN_0002822c (`_THIN`), FUN_000282b4 and
+FUN_0002833c (hands) set the slot if it is below the model's slot count. Four things drive them: `FACE_SET`,
+the motions' face keys ([motion-format.md](motion-format.md#face-keys-and-other-motion-events)), an eye
+animation (char+0x204, run by the character update FUN_0002950c: a loaded file of 0x10-byte `{…, pattern}`
+records stepped through with random waits, blinking) and lip-sync (char+0x208: a per-character mouth table;
+FUN_000283c4 sets `_THIN` from a level and a vowel through FUN_00063d40, fed per frame by the voice task
+FUN_0005f86c, probably from the voice line's `.bip`). The last two are not decoded yet.
+
+**Checked:** in the tutorial (TUB scene 52) `FACE_SET(1, 13)` at frame 170 gives the closed smiling eyes in
+the game and in the engine. In RAM at frames 35 and 71, Hanekawa's `_THIN` slot was 10 and 12 while she spoke,
+from lip-sync, since her motions there have no face keys.
+
 ## Not yet known
 
 - Material bits 12–13 and 16–17 and the effect callbacks in detail; the flags of texture entries.
-- Which slot `FACE_SET` part numbers 3 and 4 select, and what `L00_THIN` is: a second face mesh on the same
-  texture (FACE draws the upper face, THIN the lower face).
+- The eye animation and lip-sync data (see above).
 - Effects. Motions: [motion-format.md](motion-format.md); cameras: [camera-format.md](camera-format.md).

@@ -91,7 +91,12 @@ impl Data {
     fn cast(&self, chr: &str) -> Option<scene::Cast> {
         let b = BATTLE.iter().position(|n| !n.is_empty() && *n == chr)?;
         let bsk = bsk_motions(&self.file(self.registry.get(8, b)));
-        let n = bsk.iter().flatten().max().map_or(0, |&m| m as usize + 1);
+        let n = bsk
+            .iter()
+            .flatten()
+            .map(|b| b.0)
+            .max()
+            .map_or(0, |m| m as usize + 1);
         Some(scene::Cast {
             chr: b,
             numbers: motion_numbers(&self.named(&format!(
@@ -113,21 +118,36 @@ struct Actor {
 /// World-space vertices and normals of every draw of a model in a pose. With `ambient`, materials with
 /// lighting on (flag bit 0) get the GE's colour for lighting with only the ambient term: ambient light x
 /// material ambient (flag bit 2) or x vertex colour. The characters' lights are black (docs/lighting.md).
+/// `slots` = (node, slot) of swapped parts: a variant's meshes replace the node's, slot < 0 hides it.
 fn vertices(
     model: &Model,
     world: Mat4,
     pose: &[NodePose],
     ambient: Option<Vec3>,
+    slots: &[(usize, i32)],
 ) -> Vec<Part> {
     let (nodes, skinned) = model.pose(pose);
+    // slots outside AMG 0 have variant meshes; the others draw the node's own
+    let swapped = |n: usize| {
+        slots
+            .iter()
+            .any(|&(m, s)| m == n && (s < 0 || model.variants.contains_key(&(n, s))))
+    };
+    let variants = slots.iter().filter_map(|k| model.variants.get(k)).flatten();
     model
         .draws
         .iter()
+        .filter(|d| !swapped(d.node))
+        .chain(variants)
         .map(|d| {
             let m = world * nodes[d.node];
             let m3 = glam::Mat3::from_mat4(m);
             let lit = ambient.filter(|_| d.flags & 1 != 0).map(|a| {
-                let mat = if d.flags & 4 != 0 { Some(Vec3::from_slice(&d.ambient)) } else { None };
+                let mat = if d.flags & 4 != 0 {
+                    Some(Vec3::from_slice(&d.ambient))
+                } else {
+                    None
+                };
                 (a, mat)
             });
             let verts = d
@@ -168,6 +188,7 @@ fn layout_parts(stage: &Stage, models: &[Model], layout: usize) -> Vec<Part> {
             placement_matrix(p),
             &[],
             None,
+            &[],
         ));
     }
     parts
@@ -328,14 +349,19 @@ impl Scene {
             });
             sdm.push(shade); // shortcut: stages without an SDM file (KRM, HAV) get no second pass
             let play = match f.next().filter(|m| !m.is_empty()) {
-                Some(m) => Some(data.id(&format!("rom/chara/{chr}/MOTION/{m}.amm"))),
-                None => cast.as_ref().and_then(|c| c.by_number(0)), // motion number 0: standing
+                Some(m) => Some((None, data.id(&format!("rom/chara/{chr}/MOTION/{m}.amm")))),
+                // motion number 0: standing
+                None => cast.as_ref().and_then(|c| Some((Some(0), c.by_number(0)?))),
             }
-            .map(|file| scene::Play {
+            .map(|(number, file)| scene::Play {
                 file,
                 t0: 1, // frame `start` at frame 0
                 start: if scene_mode { 0.0 } else { a.start },
                 looped: true,
+                number,
+                frames: u32_at(&data.file(file), 0x20),
+                blend: 0.0,
+                from: None,
             });
             let world = match f.next() {
                 Some(p) => {
@@ -352,6 +378,8 @@ impl Scene {
                 world,
                 visible: true,
                 play,
+                face: [0; 4],
+                drive: [true; 4],
             });
             actors.push(Actor {
                 model,
@@ -467,10 +495,13 @@ impl Scene {
             self.player.step(self.now, &|id| data.file(id));
         }
         for a in &self.player.actors {
-            if let Some(p) = a.play {
+            // the playing motion and the ones it is still fading from
+            let mut p = a.play.as_ref();
+            while let Some(play) = p {
                 self.motions
-                    .entry(p.file)
-                    .or_insert_with(|| Motion::parse(&data.file(p.file)));
+                    .entry(play.file)
+                    .or_insert_with(|| Motion::parse(&data.file(play.file)));
+                p = play.from.as_deref();
             }
         }
         let l = self.current_layout();
@@ -504,11 +535,7 @@ impl Scene {
         ) * glam::camera::rh::view::look_at_mat4(cam.eye, cam.target, up)
     }
 
-    fn frame<'a>(
-        &'a self,
-        f: i32,
-        posed: &'a [Posed],
-    ) -> render::Frame<'a> {
+    fn frame<'a>(&'a self, f: i32, posed: &'a [Posed]) -> render::Frame<'a> {
         let p = &self.stage.presets[self.player.preset];
         let mut items: Vec<render::Item> = self.layouts[&self.current_layout()]
             .iter()
@@ -549,6 +576,23 @@ impl Scene {
         }
     }
 
+    /// A character's pose at scene frame f. During a cross-fade (FUN_000e5134) each motion update moves every
+    /// node from the last shown pose towards the new motion's frame by steps / (blend - 1).
+    fn pose(&self, model: &Model, p: &scene::Play, f: i32) -> Vec<NodePose> {
+        let m = &self.motions[&p.file];
+        match (p.fade_steps(f), &p.from) {
+            (Some(k), Some(prev)) => {
+                let mut out = self.pose(model, prev, p.t0 - 1);
+                for i in 1..=k {
+                    let next = m.sample(p.frame(p.t0 + i - 1, m.frames));
+                    out = blend_pose(&model.nodes, &out, &next, i as f32 / (p.blend - 1.0));
+                }
+                out
+            }
+            _ => m.sample(p.frame(f, m.frames)),
+        }
+    }
+
     fn posed(&self, f: i32) -> Vec<Posed> {
         self.actors
             .iter()
@@ -558,12 +602,16 @@ impl Scene {
             .flat_map(|((a, s), shade)| {
                 let pose = s
                     .play
-                    .map(|p| {
-                        let m = &self.motions[&p.file];
-                        m.sample(p.frame(f, m.frames))
-                    })
+                    .as_ref()
+                    .map(|p| self.pose(&a.model, p, f))
                     .unwrap_or_default();
-                vertices(&a.model, s.world, &pose, Some(self.ambient))
+                // face parts in the face-key numbering -> nodes (_LHAND, _RHAND, _FACE and _EYE, _THIN)
+                let parts = &a.model.parts;
+                let slots: Vec<(usize, i32)> = [(3, 0), (4, 1), (1, 2), (0, 2), (2, 3)]
+                    .iter()
+                    .filter_map(|&(node, k)| Some((parts[node]?, s.face[k])))
+                    .collect();
+                vertices(&a.model, s.world, &pose, Some(self.ambient), &slots)
                     .into_iter()
                     .map(move |(v, t, fl, bl)| (v, t, fl, bl, a.tex_set, *shade))
             })

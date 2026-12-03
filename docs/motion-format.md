@@ -90,8 +90,8 @@ file:
    role.
 2. **`rom/chara/<CHR>/<CHR>.bsk`** (`#BSK`, registry category 8, battle index; not a skeleton): 0x10 count
    (2048), 0x14 table of pointers indexed by motion number, null for unused numbers. Each points to a 0x30-byte
-   record whose first u16 is an index into the character's motion list (FUN_00028a2c). The rest of the record
-   is not decoded: about half the records have a count (1 or 2) and an offset at +0x28/+0x2C.
+   record whose first u16 is an index into the character's motion list (FUN_00028a2c). +0x28/+0x2C hold the
+   motion's event lists ([below](#face-keys-and-other-motion-events)).
 3. **The motion list:** registry category 0x29 + battle index (KYM 0, HTG 1, MYO 2, NAD 3, TUB 4, KAN 5, BLK 6,
    MEM 7, SNB 8, KRN 10, TUK 11) lists the character's `.amm` files in file-ID order. For Hanekawa it starts at
    ID 3757.
@@ -106,6 +106,42 @@ character (FUN_00064c74). Column 9 is always −1 (no character 9).
 **Timing:** a motion advances one frame per scene frame, and also once in the frame it starts. Live, a motion
 started at scene frame 70 was on its frame 2 at scene frame 71.
 
+## Face keys and other motion events
+
+A `.bsk` record's +0x28 is a count of event lists and +0x2C points to them: `{s16 type, s16 count, u32 entries}`,
+with 0x14-byte entries `{u16 frame, u16, s32 part or kind, s32 value, …}` (FUN_0002abec).
+
+- **Type 6, face keys:** at motion frame `frame`, set face part `part` (0 left hand, 1 right hand, 2 upper face +
+  eyes, 3 mouth) to pattern `value`, the same switch as `FACE_SET` ([model-format.md](model-format.md#swappable-parts-faces-and-hands)).
+  A part only follows the keys while its flag is on (char+0xCC + part · 4, on by default; `FACE_SET` a2 sets
+  it). Hanekawa's motions have 383 face keys, Araragi's 328.
+- **Type 7:** kind < 1000 starts a sound or effect; kind ≥ 1000 sets node (kind − 1000) to slot `value` (≥ 0xFF
+  hides it). Rare: 4 node switches in two Hanekawa motions (1100, 1101). Not in the engine.
+
+Every frame the character update runs the keys of the motion's **current** frame, then advances the motion
+(FUN_0002abec, then FUN_000262d8). A one-shot motion held on its last frame repeats that frame's keys every
+frame. A motion started at a start frame > 0 runs the keys of the frames it skips at once (FUN_000285b0).
+
+## Cross-fades
+
+`MOTION_PLAY`'s blend argument b fades from what was on screen into the new motion (FUN_000267f4,
+FUN_000e5134):
+
+- The blend counter (motion controller +0x250: current, +0x254: end = b − 1) starts at 0 when the command runs
+  and gains 1 per motion update, counting from the command, not from the start frame. With b ≤ 1 there is no fade.
+- Each update with counter k < b − 1 takes, for every node, the pose stored from the last update (quaternion,
+  translation, scale) and moves it towards the new motion's current frame by weight k / (b − 1). That is a
+  plain lerp of the quaternion with the sign fixed (dot < 0 → negate), and the result is stored **without
+  normalizing**. The bone matrices and the skin's nlerp(bind, pose, weight) normalize it.
+- The old motion is not evaluated any more: the fade starts from the stored pose. Because each step lerps from
+  the previous result, the curve is not linear in the two motions.
+
+**Checked live** (2026-12-03): blend set to 30 on Hanekawa's `MOTION_PLAY_EX` at scene frame 70 of TUB scene 52
+(written into the command in RAM before the scene reached it). The counter was 2 of 29 at frame 71 and 29 from
+frame 99 on. All 4,049 skinned vertices matched the engine at frames 71, 72, 75, 80, 85, 90 and 99 to 6e-6. A cut
+is up to 4.5 units off at those frames. Normalizing the quaternion after each step leaves up to 0.2 units of
+error, and normalizing only for drawing leaves 0.006 in the partly weighted skin groups.
+
 ## Checked
 
 - **Bind pose:** skinning with the bind rotations reproduces every stored body vertex of Mayoi (error 5e-7).
@@ -117,7 +153,6 @@ started at scene frame 70 was on its frame 2 at scene frame 71.
 
 ## Not yet known
 
-- Cross-fades between motions (the motion controller's blend counter at +0x250; `MOTION_PLAY` blend argument).
 - The model→motion node mapping array at model + (slot − 1) · 0x200 + 0x4B0 (identity in all checked cases).
 - The high half of a track's key count, header words 0x0C/0x10, the group's −0x1080 word.
-- The `.bsk` record fields after the motion list index.
+- The `.bsk` record's other fields, and event kinds < 1000 of type 7.

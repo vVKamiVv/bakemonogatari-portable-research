@@ -1,6 +1,6 @@
 //! Scene interpreter: plays one scene of a `SCENE_<CHR>.amb` file frame by frame, as the game's executor
 //! FUN_0004f674 does (docs/scene-opcodes.md). It runs the commands that place and animate the characters,
-//! move the camera and switch stage presets. Sound, faces, sprites, particles, look-at and bone cameras are
+//! move the camera, switch stage presets and faces. Sound, sprites, particles, look-at and bone cameras are
 //! skipped.
 use crate::formats::*;
 use glam::{Mat4, Vec3, Vec4Swizzles};
@@ -31,29 +31,41 @@ pub struct Cast {
     /// battle character index (column of the motion table)
     pub chr: usize,
     pub numbers: Vec<u32>,
-    pub bsk: Vec<Option<u16>>,
+    /// per motion number: motion list index and face keys
+    pub bsk: Vec<Option<(u16, Vec<FaceKey>)>>,
     pub files: Vec<u32>,
 }
 
 impl Cast {
-    pub fn motion(&self, idx: i32) -> Option<u32> {
+    /// scene motion index -> (motion number, file)
+    pub fn motion(&self, idx: i32) -> Option<(u32, u32)> {
         let n = *self.numbers.get(usize::try_from(idx).ok()?)?;
-        self.by_number(n)
+        Some((n, self.by_number(n)?))
     }
     pub fn by_number(&self, n: u32) -> Option<u32> {
-        let i = (*self.bsk.get(n as usize)?)?;
+        let i = self.bsk.get(n as usize)?.as_ref()?.0;
         self.files.get(i as usize).copied()
+    }
+    fn keys(&self, n: Option<u32>) -> &[FaceKey] {
+        n.and_then(|n| self.bsk.get(n as usize)?.as_ref())
+            .map_or(&[], |b| &b.1)
     }
 }
 
 /// A motion playing on a character.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Play {
     pub file: u32,
     /// scene frame it started on
     pub t0: i32,
     pub start: f32,
     pub looped: bool,
+    /// motion number (its `.bsk` record: face keys)
+    pub number: Option<u32>,
+    pub frames: u32,
+    /// cross-fade frames (the MOTION_PLAY blend argument) and the motion it fades from
+    pub blend: f32,
+    pub from: Option<Box<Play>>,
 }
 
 impl Play {
@@ -68,12 +80,24 @@ impl Play {
             t.min(frames.saturating_sub(1) as f32)
         }
     }
+
+    /// Cross-fade steps done at scene frame f, while the fade runs. The blend counter (mc+0x250) counts the
+    /// motion updates since the command (not the start frame) up to blend - 1; weight = steps / (blend - 1).
+    pub fn fade_steps(&self, f: i32) -> Option<i32> {
+        let k = f - self.t0 + 1;
+        (self.from.is_some() && (k as f32) < self.blend - 1.0).then_some(k)
+    }
 }
 
 pub struct Actor {
     pub world: Mat4,
     pub visible: bool,
     pub play: Option<Play>,
+    /// face pattern (= node slot) per part, in the motions' face-key numbering: 0 left hand, 1 right hand,
+    /// 2 upper face + eyes, 3 mouth (char+0x38.. node indices, FUN_00028110..FUN_0002833c)
+    pub face: [i32; 4],
+    /// whether the motion's face keys may change each part (char+0xCC..0xD8, on by default)
+    pub drive: [bool; 4],
 }
 
 #[derive(Clone, Copy)]
@@ -109,7 +133,11 @@ pub struct Task {
 
 /// The formation slots (FUN_0005c33c): x = -5 turned 45 degrees, x = +5 turned -45 degrees.
 pub fn formation(slot: usize) -> Mat4 {
-    let (x, yaw) = if slot == 0 { (-5.0, 45.0) } else { (5.0, -45.0) };
+    let (x, yaw) = if slot == 0 {
+        (-5.0, 45.0)
+    } else {
+        (5.0, -45.0)
+    };
     Mat4::from_translation(Vec3::new(x, 0.0, 0.0)) * rotation(Vec3::new(0.0, yaw, 0.0))
 }
 
@@ -137,7 +165,12 @@ fn select(sel: i32, side: usize, role: usize) -> usize {
 fn mirror(p: Vec3, m: Mat4) -> Vec3 {
     let f = if m.x_axis.x != 0.0 && m.z_axis.z != 0.0 {
         let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize().extend(0.0);
-        Mat4::from_cols(flat(m.x_axis.xyz()), glam::Vec4::Y, flat(m.z_axis.xyz()), m.w_axis)
+        Mat4::from_cols(
+            flat(m.x_axis.xyz()),
+            glam::Vec4::Y,
+            flat(m.z_axis.xyz()),
+            m.w_axis,
+        )
     } else {
         m
     };
@@ -211,6 +244,16 @@ impl Player {
         for c in due {
             self.run(c, f, load);
         }
+        // the character update (FUN_0002abec, then FUN_000262d8): face keys of the motion's current frame,
+        // then the motion advances
+        if f >= 0 {
+            for s in 0..self.actors.len() {
+                if let Some(p) = &self.actors[s].play {
+                    let now = p.frame(f - 1, p.frames);
+                    self.face_keys(s, p.number, |k| k as f32 == now);
+                }
+            }
+        }
         let mut tasks = std::mem::take(&mut self.tasks);
         tasks.retain(|t| {
             let k = ((f - t.t0) as f32 / t.dur).clamp(0.0, 1.0);
@@ -250,15 +293,54 @@ impl Player {
         }
     }
 
-    fn play(&mut self, s: usize, idx: i32, f: i32, looped: bool, start: f32) {
-        let file = self.casts[s].as_ref().and_then(|c| c.motion(idx));
-        if let Some(file) = file {
-            self.actors[s].play = Some(Play {
-                file,
-                t0: f.max(0),
-                start,
-                looped,
+    /// Applies the face keys of motion `number` whose frame matches, to parts the motion may drive.
+    fn face_keys(&mut self, s: usize, number: Option<u32>, hit: impl Fn(u16) -> bool) {
+        let Some(cast) = &self.casts[s] else { return };
+        let actor = &mut self.actors[s];
+        for &(k, part, pattern) in cast.keys(number) {
+            if hit(k) && actor.drive[part] {
+                actor.face[part] = pattern;
+            }
+        }
+    }
+
+    /// Starts scene motion `idx` on side s; `how` = (loop, start frame, blend frames).
+    fn play(
+        &mut self,
+        s: usize,
+        idx: i32,
+        f: i32,
+        how: (bool, f32, f32),
+        load: &dyn Fn(u32) -> Vec<u8>,
+    ) {
+        let (looped, start, blend) = how;
+        let Some((number, file)) = self.casts[s].as_ref().and_then(|c| c.motion(idx)) else {
+            return;
+        };
+        let t0 = f.max(0);
+        let from = self.actors[s]
+            .play
+            .take()
+            .filter(|_| blend > 1.0)
+            .map(|mut p| {
+                if p.fade_steps(t0 - 1).is_none() {
+                    p.from = None; // its own fade is over: it no longer depends on what came before
+                }
+                Box::new(p)
             });
+        self.actors[s].play = Some(Play {
+            file,
+            t0,
+            start,
+            looped,
+            number: Some(number),
+            frames: u32_at(&load(file), 0x20),
+            blend,
+            from,
+        });
+        // FUN_000285b0: a start frame > 0 runs the face keys of the frames skipped
+        for i in 0..start.max(0.0) as u16 {
+            self.face_keys(s, Some(number), |k| k == i);
         }
     }
 
@@ -296,11 +378,16 @@ impl Player {
         // role-1 alternative argument, used when >= 0
         let alt = |main: f32, alt: f32| if role == 1 && alt >= 0.0 { alt } else { main };
         match c.op {
-            // MOTION_PLAY: a0 motion, a1 mode (0 = once), a2 blend.
-            // shortcut: blends cut instead of cross-fading; add the cross-fade when a scene needs it
-            0x04 => self.play(side, a[0] as i32, f, a[1] != 0.0, 0.0),
+            // MOTION_PLAY: a0 motion, a1 mode (0 = once), a2 blend
+            0x04 => self.play(side, a[0] as i32, f, (a[1] != 0.0, 0.0, a[2]), load),
             // MOTION_PLAY_EX: a0 motion, a1 alt, a2 blend, a3 mode, a4 start frame
-            0x1D => self.play(side, alt(a[0], a[1]) as i32, f, a[3] != 0.0, a[4]),
+            0x1D => self.play(
+                side,
+                alt(a[0], a[1]) as i32,
+                f,
+                (a[3] != 0.0, a[4], a[2]),
+                load,
+            ),
             // MOTION_PLAY_TABLE: a0 side (absolute), a1 row, a2 alt, a3 blend, a4 mode, a5 start
             0x3C => {
                 let s = (a[0] != 0.0) as usize;
@@ -313,7 +400,18 @@ impl Player {
                     .as_ref()
                     .and_then(|cast| self.motion_table.get(row)?.get(cast.chr).copied())
                     .unwrap_or(-1);
-                self.play(s, idx, f, a[4] != 0.0, a[5]);
+                self.play(s, idx, f, (a[4] != 0.0, a[5], a[3]), load);
+            }
+            // FACE_SET: a0 part (1 upper face + eyes, 2 mouth, 3 left hand, 4 right hand), a1 pattern, a2 let the
+            // motion's face keys change it again. FUN_0005133c writes parts 1 and 2's flag to the same field
+            // (char+0xD4, the upper face's)
+            0x16 => {
+                let p = a[0] as i32;
+                if (1..=4).contains(&p) {
+                    let actor = &mut self.actors[side];
+                    actor.face[[2, 3, 0, 1][p as usize - 1]] = a[1] as i32;
+                    actor.drive[[2, 2, 0, 1][p as usize - 1]] = a[2] != 0.0;
+                }
             }
             // CHAR_VISIBLE: a0 side (absolute, >= 2 both), a1 visible
             0x1A => {
@@ -341,7 +439,11 @@ impl Player {
             // CHAR_SET_ROT_EX: a0 selector, a1-a3 degrees (absolute), a4 mirror (negates Y for role 1)
             0x1F => {
                 let t = select(a[0] as i32, side, role);
-                let y = if role == 1 && a[4] != 0.0 { -a[2] } else { a[2] };
+                let y = if role == 1 && a[4] != 0.0 {
+                    -a[2]
+                } else {
+                    a[2]
+                };
                 let w = &mut self.actors[t].world;
                 *w = Mat4::from_translation(w.w_axis.xyz()) * rotation(Vec3::new(a[1], y, a[3]));
             }
@@ -349,7 +451,11 @@ impl Player {
             // shortcut: turned in the character's own space (FUN_000e4b4c not decoded); 3 uses, all pitch only
             0x20 => {
                 let t = select(a[0] as i32, side, role);
-                let y = if role == 1 && a[4] != 0.0 { -a[2] } else { a[2] };
+                let y = if role == 1 && a[4] != 0.0 {
+                    -a[2]
+                } else {
+                    a[2]
+                };
                 let m = self.actors[t].world;
                 self.task(Change::Turn(t, m, Vec3::new(a[1], y, a[3])), f, a[5]);
             }
@@ -410,9 +516,34 @@ mod tests {
     #[test]
     fn mirror_in_frame() {
         // a frame at x = 10 turned 90 degrees: the point's local x flips, y and z stay
-        let m = Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0)) * rotation(Vec3::new(0.0, 90.0, 0.0));
+        let m =
+            Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0)) * rotation(Vec3::new(0.0, 90.0, 0.0));
         let q = mirror(m.transform_point3(Vec3::new(3.0, 1.0, 2.0)), m);
         assert!((m.inverse().transform_point3(q) - Vec3::new(-3.0, 1.0, 2.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn fade_counts_updates_since_command() {
+        // live: blend 30 set on a motion started at frame 70: counter 2 of 29 at frame 71, 29 from frame 98 on
+        let prev = Play {
+            file: 0,
+            t0: 0,
+            start: 5.0,
+            looped: true,
+            number: None,
+            frames: 10,
+            blend: 0.0,
+            from: None,
+        };
+        let p = Play {
+            t0: 70,
+            blend: 30.0,
+            from: Some(Box::new(prev.clone())),
+            ..prev
+        };
+        assert_eq!(p.fade_steps(71), Some(2));
+        assert_eq!(p.fade_steps(97), Some(28));
+        assert_eq!(p.fade_steps(98), None);
     }
 
     #[test]

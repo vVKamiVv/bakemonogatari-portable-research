@@ -89,6 +89,12 @@ pub struct Node {
 pub struct Model {
     pub nodes: Vec<Node>,
     pub draws: Vec<Draw>,
+    /// (node, slot) -> the meshes of a swappable part's variant (slot list entries outside AMG 0); rigid, drawn
+    /// with the node's matrix
+    pub variants: HashMap<(usize, i32), Vec<Draw>>,
+    /// nodes named `*_EYE`, `*_FACE`, `*_THIN`, `*_LHAND`, `*_RHAND` (FUN_000292fc, the first 5 of the
+    /// table at 0x1761C8): what FACE_SET and the motions' face keys switch
+    pub parts: [Option<usize>; 5],
 }
 
 /// One node's motion values at a frame (absent = bind value).
@@ -153,7 +159,49 @@ impl Model {
                 draws.extend(mesh(d, a, a + mats, r));
             }
         }
-        Model { nodes, draws }
+        // node table {id, slot list, ...} x 0x20; slot list = slots x {u32 AMG, u32 record id, u32 record, 0}
+        let (ntab, amgs, slots, names) = (
+            u32_at(d, 0x14) as usize,
+            u32_at(d, 0x1C) as usize,
+            u32_at(d, 0x20) as usize,
+            u32_at(d, 0x24) as usize,
+        );
+        let mut variants = HashMap::new();
+        for n in 0..count.min(u32_at(d, 0x10) as usize) {
+            let list = u32_at(d, ntab + 0x20 * n + 4) as usize;
+            for s in 0..slots {
+                let (amg, rec) = (
+                    u32_at(d, list + 16 * s),
+                    u32_at(d, list + 16 * s + 8) as usize,
+                );
+                if amg == 0 {
+                    continue;
+                }
+                let a = u32_at(d, amgs + 4 * amg as usize) as usize;
+                let mats = u32_at(d, a + u32_at(d, rec + 0x34) as usize + 4) as usize;
+                let mut v = if mats != 0 {
+                    mesh(d, a, a + mats, n)
+                } else {
+                    Vec::new()
+                };
+                for draw in &mut v {
+                    draw.src.iter_mut().for_each(|s| *s = None); // offsets are relative to another AMG
+                }
+                variants.insert((n, s as i32), v);
+            }
+        }
+        let name = |n: usize| {
+            let b = &d[names + 32 * n..names + 32 * n + 32];
+            String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(32)]).into_owned()
+        };
+        let parts = ["_EYE", "_FACE", "_THIN", "_LHAND", "_RHAND"]
+            .map(|suffix| (0..nodes.len()).find(|&n| name(n).ends_with(suffix)));
+        Model {
+            nodes,
+            draws,
+            variants,
+            parts,
+        }
     }
 
     /// World matrices of all nodes and the skinned (position, normal) of every skinned vertex, keyed by the
@@ -186,6 +234,35 @@ impl Model {
         }
         (world, skinned)
     }
+}
+
+/// Cross-fade step (FUN_000e5134 with weight < 1): every node moves from `prev` (the last shown pose) towards
+/// `next` by w, lerping rotation, translation and scale. Absent values are the bind values. Like the game, the
+/// rotation is not normalized here (`pose` normalizes it); normalizing each step drifts from the game by up to
+/// 0.2 units.
+pub fn blend_pose(nodes: &[Node], prev: &[NodePose], next: &[NodePose], w: f32) -> Vec<NodePose> {
+    let full = |n: &Node, p: Option<&NodePose>| {
+        let p = p.copied().unwrap_or_default();
+        (
+            p.rot.unwrap_or(n.rot),
+            p.trans.unwrap_or(Vec3::ZERO),
+            p.scale.unwrap_or(n.scale),
+        )
+    };
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let (ra, ta, sa) = full(n, prev.get(i));
+            let (rb, tb, sb) = full(n, next.get(i));
+            let rb = if ra.dot(rb) < 0.0 { -rb } else { rb };
+            NodePose {
+                rot: Some(ra * (1.0 - w) + rb * w),
+                trans: Some(ta.lerp(tb, w)),
+                scale: Some(sa.lerp(sb, w)),
+            }
+        })
+        .collect()
 }
 
 fn nlerp(a: Quat, b: Quat, t: f32) -> Quat {
@@ -503,16 +580,34 @@ pub fn motion_numbers(d: &[u8]) -> Vec<u32> {
     records(d, 8).map(|o| u32_at(d, o)).collect()
 }
 
+/// A face key of a motion (`.bsk` event type 6): motion frame, face part (0 left hand, 1 right hand, 2 upper
+/// face + eyes, 3 mouth), pattern.
+pub type FaceKey = (u16, usize, i32);
+
 /// `<CHR>.bsk` (registry category 8, battle index): motion number -> index in the character's motion list
-/// (registry category 0x29 + battle index). 0x10 count, 0x14 pointer table; each record's first u16 is the
-/// index (FUN_00028a2c).
-pub fn bsk_motions(d: &[u8]) -> Vec<Option<u16>> {
+/// (registry category 0x29 + battle index) and the motion's face keys. 0x10 count, 0x14 pointer table; each
+/// 0x30-byte record's first u16 is the index (FUN_00028a2c), +0x28/+0x2C its event lists {s16 type, s16 count,
+/// u32 entries}, 0x14-byte entries {u16 frame, u16, s32 part, s32 value, ...} (FUN_0002abec).
+pub fn bsk_motions(d: &[u8]) -> Vec<Option<(u16, Vec<FaceKey>)>> {
     assert_eq!(&d[..4], b"#BSK", "not a #BSK");
     let (n, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
     (0..n)
         .map(|i| match u32_at(d, table + 4 * i) as usize {
             0 => None,
-            p => Some(u16_at(d, p)),
+            p => {
+                let (count, lists) = (u32_at(d, p + 0x28) as usize, u32_at(d, p + 0x2C) as usize);
+                let keys = (0..count)
+                    .map(|l| lists + 8 * l)
+                    .filter(|&l| u16_at(d, l) == 6)
+                    .flat_map(|l| {
+                        let e = u32_at(d, l + 4) as usize;
+                        (0..u16_at(d, l + 2) as usize).map(move |k| e + 0x14 * k)
+                    })
+                    .map(|e| (u16_at(d, e), i32_at(d, e + 4) as usize, i32_at(d, e + 8)))
+                    .filter(|k| k.1 < 4)
+                    .collect();
+                Some((u16_at(d, p), keys))
+            }
         })
         .collect()
 }

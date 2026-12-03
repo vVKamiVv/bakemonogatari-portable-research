@@ -61,6 +61,7 @@ Implemented, with the semantics in [scene-opcodes.md](scene-opcodes.md):
 |---|---|
 | motions | `MOTION_PLAY` 04, `MOTION_PLAY_EX` 1D, `MOTION_PLAY_TABLE` 3C (index → file: [motion-format.md](motion-format.md#which-motion-a-scene-plays)) |
 | placement | `CHAR_SET_POS_EX` 1E, `CHAR_SET_ROT_EX` 1F, `CHAR_ROTATE_EX` 20, `SET_FORMATION` 32, `CHAR_VISIBLE` 1A |
+| faces | `FACE_SET` 16, and the motions' face keys ([model-format.md](model-format.md#swappable-parts-faces-and-hands)) |
 | camera | `CAMERA_EYE_REL` 21, `CAMERA_TARGET_REL` 24, `CAMERA_FOV2` 27, `CAMERA_ANIM` 28 |
 | stage | `SCENE_PRESET` 2E (layout, clear colour, fog, preset camera) |
 | flow | `END` 01 (scene length) |
@@ -68,7 +69,9 @@ Implemented, with the semantics in [scene-opcodes.md](scene-opcodes.md):
 Target selectors, own/other-character frames, role-1 alternates and the role-1 mirror (FUN_0002f650: x negated
 in the frame's ground-plane space) follow the game's helper functions.
 
-Skipped: sound and voices, faces (`FACE_SET`), sprites, particles, movies, look-at, bone cameras (22/25),
+Motions cross-fade over the blend argument like the game ([motion-format.md](motion-format.md#cross-fades)).
+
+Skipped: sound and voices, `FACE_SET_TABLE`, sprites, particles, movies, look-at, bone cameras (22/25),
 `STAGE_ROT_Y`, `CHAR_TINT`.
 
 ## Checked against the game
@@ -102,6 +105,13 @@ scene frames 15, 35, 60, 71, 75, 120 and 185:
   best FOV. That FOV was 10°, because the test ISO still had test 1's patch (every `CAMERA_FOV2` set to 10). The
   game's RAM showed `FOV2` = 10 in both commands. I then restored the test ISO.
 
+**Cross-fade** (2026-12-03): with the blend of the frame-70 `MOTION_PLAY_EX` set to 30 in RAM, Hanekawa's
+skinned mesh in the game matched the engine to 6e-6 at every checked frame of the fade (71–99). Without the fade
+it was up to 4.5 units off ([motion-format.md](motion-format.md#cross-fades)).
+
+**Faces:** `FACE_SET(1, 13)` at frame 170 closes Hanekawa's eyes in a smile in both. The face nodes the engine
+finds by name are the ones the game uses (char+0x38…0x48 in RAM).
+
 ## Not done yet
 
 - **Stage brightness:** at scene frames 71–120 the classroom wall is still about 7 % brighter in the game (see
@@ -110,8 +120,8 @@ scene frames 15, 35, 60, 71, 75, 120 and 185:
   - culling (all faces are drawn);
   - camera-attached stage parts (skies);
   - part animations;
-  - swappable face parts (`FACE_SET`);
-  - motion cross-fades (blends cut instead);
+  - blinking and lip-sync (the eye animation and the voices' `.bip` data, [model-format.md](model-format.md#swappable-parts-faces-and-hands));
+  - the motions' type-7 events (sounds, node switches);
   - the skipped scene commands above.
 - **Interpreter details still assumed:**
   - the Euler order of `CHAR_SET_ROT_EX` (Y·X·Z; only 5 of 334 commands turn about more than one axis);

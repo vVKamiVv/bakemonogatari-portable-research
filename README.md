@@ -22,7 +22,8 @@ scripts here only read files extracted from your copy.
 | Scene interpreter (`engine/src/scene.rs`) | Plays the game's scene scripts: motions, placement, visibility, camera shots and orbit camera, stage presets. Hanekawa's tutorial scene 52 matches the game at 7 checked frames ([engine.md](docs/engine.md#checked-against-the-game)) |
 | Character lighting | Decoded and in the engine: stage ambient colour (ID08140) + a shade-map pass (`<CHR>_SDM_<STAGE>.amt`) for rim light; Hanekawa's colours match the game within a few levels. Stage sunbeams are drawn additively, as in the game ([lighting.md](docs/lighting.md)) |
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
-| Effects / motion cross-fades | Not yet |
+| Faces and motion cross-fades | Swappable faces and hands (`FACE_SET` and the motions' face keys) and cross-fades in the engine; Hanekawa's mesh matched the game through a 30-frame fade to 6e-6 ([motion-format.md](docs/motion-format.md#cross-fades)). Blinking and lip-sync not yet |
+| Effects | Not yet |
 
 ## Docs
 

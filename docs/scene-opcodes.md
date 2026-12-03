@@ -64,7 +64,7 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 | 31 | 5 | `CHAR_TINT` | a0 other side, a1–a3 RGB 0–255, a4 dur | In-game (KYM 60, RGB 0,0,0, dur −1): the actor turned into a black silhouette at once | M ✓ |
 | 32 | 225 | `SET_FORMATION` | a0 1 = normal, 2 = swapped | *side0*; actors to preset slots (x = ±5). Scenes usually re-place the actors right after, so the in-game test only showed a small shift | M |
 | 30 | 151 | `LOOK_AT` | a0 mode (0 off, 1 other's bone, 2 direction, 3 camera), a1 bone or numpad direction, a2 weight, a3 other side | | M |
-| 16 | 560 | `FACE_SET` | a0 part (1 eyes, 2 mouth, 3, 4), a1 pattern, a2 let motion drive face | texture-pattern swap; e.g. KAN scene 101 sets eye pattern 0→1→2→1→0 over frames 5–12, a blink. In-game: Hanekawa's eye pattern 13 = closed smile, 0 = open | H ✓ (parts 3/4: M) |
+| 16 | 560 | `FACE_SET` | a0 part (1 upper face + eyes, 2 mouth, 3 left hand, 4 right hand), a1 pattern, a2 let the motion's face keys change it again | swaps the part's mesh for variant (slot) a1 ([model-format.md](model-format.md#swappable-parts-faces-and-hands)); e.g. KAN scene 101 sets eye pattern 0→1→2→1→0 over frames 5–12, a blink. a2 goes to the part's key flag; parts 1 and 2 both write the upper face's (char+0xD4). In-game: Hanekawa's eye pattern 13 = closed smile, 0 = open | H ✓ (parts 3/4: H) |
 | 3D | 19 | `FACE_SET_TABLE` | a0 side, a1 part, a2 table index, a3 flag | | H |
 | 38 | 0 | `AUTO_BLINK` | a0 enable, a1 pattern set | | H |
 
@@ -145,6 +145,6 @@ All 35 opcodes that the scene files use have run in-game.
 
 - The effects of the "ran, not A/B-tested" opcodes above (bone cameras, particles, look-at, face tables).
 - Sprite class B's meter mode (a6 = 1) and what drives its counter.
-- Face parts 3 and 4 of `FACE_SET`.
+- Face parts 3 and 4 of `FACE_SET` in-game (the code sets the left and right hand).
 
 `tools/scripts/scene_dump.py` prints scenes with these names.
