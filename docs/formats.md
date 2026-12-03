@@ -33,7 +33,7 @@ table_offset: count × { u32 offset; u32 size; s32 flag; u32 pad }
 
 Uses seen so far:
 
-- model bundles: entries are `#AMO`;
+- model bundles: entries are `#AMO` (see [model-format.md](model-format.md));
 - `rom/database/SCENE_<chr>.amb`: 150 scenes each (12 files: one per character plus `CMN`);
 - `rom/stage/<stage>.amb`: the stage's `#AMO` models;
 - `rom/database/STAGE_<STAGE>.amb`: 40 stage layouts, see [stage-format.md](stage-format.md).
