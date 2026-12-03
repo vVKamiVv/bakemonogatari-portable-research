@@ -79,6 +79,33 @@ strips is stored several times in the GPU data, so an entry lists every copy. So
 Every node's world matrix is parent's world × T(bind position + motion translation) × R(motion rotation) ×
 S(scale); rigid parts (face, eyes, hands) are drawn with their node's matrix.
 
+## Which motion a scene plays
+
+Scene commands name motions by a small index (`MOTION_PLAY_EX` a0 = 48, for example). Three tables turn it into a
+file:
+
+1. **`rom/database/motion_no_<chr>.bin`**: u32 count, then `{u32 motion number, u32 flag}` per index. The
+   numbers are grouped: 0–16, 100–102, 200–208, 300–308, 400–408, 500–507, 1000–1005, 1100–1131 for Hanekawa. The
+   game keeps one of these per role at `*(0x1771F8) + role · 0x24 + 0x84`, the table of the character with that
+   role.
+2. **`rom/chara/<CHR>/<CHR>.bsk`** (`#BSK`, registry category 8, battle index; not a skeleton): 0x10 count
+   (2048), 0x14 table of pointers indexed by motion number, null for unused numbers. Each points to a 0x30-byte
+   record whose first u16 is an index into the character's motion list (FUN_00028a2c). The rest of the record
+   is not decoded: about half the records have a count (1 or 2) and an offset at +0x28/+0x2C.
+3. **The motion list:** registry category 0x29 + battle index (KYM 0, HTG 1, MYO 2, NAD 3, TUB 4, KAN 5, BLK 6,
+   MEM 7, SNB 8, KRN 10, TUK 11) lists the character's `.amm` files in file-ID order. For Hanekawa it starts at
+   ID 3757.
+
+Example: Hanekawa's index 48 → motion number 501 → `.bsk` record 0x56 → list entry 86 = `TUB_SCN_002.amm`.
+Motion number 0 is the standing motion (`TUB_KIH_00_NML_000`).
+
+`MOTION_PLAY_TABLE` (0x3C) adds one step in front: its a1 is a row of file ID08076 (no name in the file list;
+u32 count 45, then rows of 12 s32, one column per battle index), and the cell is the motion index for that
+character (FUN_00064c74). Column 9 is always −1 (no character 9).
+
+**Timing:** a motion advances one frame per scene frame, and also once in the frame it starts. Live, a motion
+started at scene frame 70 was on its frame 2 at scene frame 71.
+
 ## Checked
 
 - **Bind pose:** skinning with the bind rotations reproduces every stored body vertex of Mayoi (error 5e-7).
@@ -93,4 +120,4 @@ S(scale); rigid parts (face, eyes, hands) are drawn with their node's matrix.
 - Cross-fades between motions (the motion controller's blend counter at +0x250; `MOTION_PLAY` blend argument).
 - The model→motion node mapping array at model + (slot − 1) · 0x200 + 0x4B0 (identity in all checked cases).
 - The high half of a track's key count, header words 0x0C/0x10, the group's −0x1080 word.
-- `.bsk` files (`#BSK`, one per character next to the model): skinning works without them.
+- The `.bsk` record fields after the motion list index.

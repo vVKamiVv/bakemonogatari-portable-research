@@ -1,11 +1,21 @@
 # Scene viewer (`engine/`)
 
-The first native piece of the PC engine is a Rust program. It draws a battle stage, characters playing motions,
-and a camera shot, all from the game's own files. It uses [wgpu](https://wgpu.rs) for the GPU (Direct3D 12,
-Vulkan or Metal) and has no other runtime dependencies.
+The first native piece of the PC engine is a Rust program. It draws a battle stage, characters playing motions
+and the camera from the game's own files. It can also play the game's scenes (`SCENE_<CHR>.amb`) with a scene
+interpreter. It uses [wgpu](https://wgpu.rs) for the GPU (Direct3D 12, Vulkan or Metal) and has no other runtime
+dependencies.
+
+Play Hanekawa's scene 52 from the tutorial (Hanekawa is side 0 with role 1, as in the game) and write every frame:
 
 ```
 cd engine
+cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS \
+    --char TUB --char KYM --scene TUB:52 --role 1 --out frames
+```
+
+Or set a view up by hand:
+
+```
 cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --preset 14 \
     --char TUB:TUB_KIH_04_SML_000_2 --char KYM:KYM_KIH_00_NML_000 --camera TUB_EX:3 --frames 60 --out frames
 ```
@@ -16,25 +26,52 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--stage S` | stage number or name (NSP, CLS, …; [stage-format.md](stage-format.md)) |
 | `--preset N` | scene preset: layout, clear colour, fog and, without `--camera`, the stage camera |
 | `--layout N` | use another layout than the preset's |
-| `--char CHR[:MOTION[:x,z,yaw]]` | a character with a motion from `rom/chara/<CHR>/MOTION`; default places are the battle formation, x = −5 / +5 turned 45° towards each other (read from the running game) |
+| `--char CHR[:MOTION[:x,z,yaw]]` | a character, optionally with a motion from `rom/chara/<CHR>/MOTION` (default: its standing motion, motion number 0) and a place (default: the battle formation, x = −5 / +5 turned 45° towards each other, read from the running game) |
+| `--scene CHR:N` | play scene N of `SCENE_<CHR>.amb` as side 0; the first `--char` is side 0, the second side 1 |
+| `--role R` | side 0's role (0 or 1; side 1 gets the other). Role 1 uses the commands' alternate and mirror arguments |
 | `--camera FILE:SHOT[:N]` | a shot from `rom/camera/FILE.amc`, optionally anchored to character N |
 | `--eye x,y,z --target x,y,z --fov RAD` | a fixed camera instead |
-| `--frames N --start F` | render N frames (60 per second); motions start at frame F |
-| `--out DIR --scale S` | PNG frames `DIR/frame_NNNN.png` at S × 480×272 (S even) |
-| `--window` | show it in a window and play in real time instead of writing PNGs |
+| `--frames N --start F` | render N frames. With `--scene`: start at scene frame F, and by default run to the scene's END. Otherwise motions start at their frame F |
+| `--out DIR --scale S` | PNG frames `DIR/frame_NNNN.png` (NNNN = scene frame) at S × 480×272 (S even) |
+| `--window` | show it in a window and play in real time (30 frames per second) instead of writing PNGs |
 
 ## Structure
 
-- `src/formats.rs`: readers for `#AMB`, `#AMO` (nodes, meshes, skin), `#AMT`, `#AMM`, `#AMC`, the stage
-  files, and the EBOOT's file registry. It follows the Python reference decoders in `tools/scripts` and the
-  format docs. It also does posing and CPU skinning (`Model::pose`).
+- `src/formats.rs`: readers for `#AMB`, `#AMO` (nodes, meshes, skin), `#AMT`, `#AMM`, `#AMC`, `#BSK`, the
+  stage and database tables, and the EBOOT's file registry. It follows the Python reference decoders in
+  `tools/scripts` and the format docs. It also does posing and CPU skinning (`Model::pose`).
+- `src/scene.rs`: the scene interpreter. Each frame it runs the commands that start on it, like the game's
+  executor, then advances the running interpolations (the "dur" arguments). It keeps each character's world
+  matrix, visibility and motion, the camera (a shot of a camera file, or the orbit camera), and the stage preset.
+  See below for which commands it runs.
 - `src/render.rs` and `src/shader.wgsl`: draw world-space triangles with texture, vertex colour, alpha test,
   blending and linear fog, using the material flags. Output goes to an offscreen target or a window.
-- `src/main.rs`: command line, scene setup (stage layout, characters, camera) and the frame loop.
+- `src/main.rs`: command line, loading (stage, characters, the motion and camera tables), building each layout's
+  stage parts when a preset first uses it, and the frame loop.
+
+### Scene commands
+
+Implemented, with the semantics in [scene-opcodes.md](scene-opcodes.md):
+
+| Kind | Opcodes |
+|---|---|
+| motions | `MOTION_PLAY` 04, `MOTION_PLAY_EX` 1D, `MOTION_PLAY_TABLE` 3C (index → file: [motion-format.md](motion-format.md#which-motion-a-scene-plays)) |
+| placement | `CHAR_SET_POS_EX` 1E, `CHAR_SET_ROT_EX` 1F, `CHAR_ROTATE_EX` 20, `SET_FORMATION` 32, `CHAR_VISIBLE` 1A |
+| camera | `CAMERA_EYE_REL` 21, `CAMERA_TARGET_REL` 24, `CAMERA_FOV2` 27, `CAMERA_ANIM` 28 |
+| stage | `SCENE_PRESET` 2E (layout, clear colour, fog, preset camera) |
+| flow | `END` 01 (scene length) |
+
+Target selectors, own/other-character frames, role-1 alternates and the role-1 mirror (FUN_0002f650: x negated
+in the frame's ground-plane space) follow the game's helper functions.
+
+Skipped: sound and voices, faces (`FACE_SET`), sprites, particles, movies, look-at, bone cameras (22/25),
+`STAGE_ROT_Y`, `CHAR_TINT`.
 
 ## Checked against the game
 
-PPSSPP, tutorial, 2026-12-02. With the CPU paused, I saved:
+PPSSPP, tutorial, 2026-12-02, headless test copy (no window; see [testing.md](testing.md)).
+
+**Still frame.** With the CPU paused, I saved:
 
 - the camera object: `TUB_EX.amc` shot 3, eye (0, 7.5, 12.63), target (0, 6, 3), FOV 35°;
 - both characters' world matrices;
@@ -45,6 +82,22 @@ Hanekawa's in-RAM skinned mesh matched `TUB_SCN_002.amm` at frame 2 to 5e-6. The
 shows the same view as the game: the same desks, floor, sunlight patches and the same framing of the character.
 Fitting the FOV against the screenshot gives the file's value exactly, so the FOV is vertical.
 
+**Scene 52 played by the interpreter.** That frame turned out to be frame 71 of Hanekawa's scene 52 (Hanekawa
+side 0 with role 1, Araragi side 1 with role 0). I compared the engine's playback of the scene with the game at
+scene frames 15, 35, 60, 71, 75, 120 and 185:
+
+- **Motions:** at frame 15, Hanekawa's skinned mesh in RAM matched the file and frame the interpreter chose
+  (index 36 → `TUB_KIH_03_SAD_001_2.amm` frame 16) to 4.5e-6. Both characters' motion frames matched at every
+  checked frame, including a looping 41-frame motion (frame 13 after 136 frames) and a one-shot motion held on
+  its last frame.
+- **Placement:** world matrices equal (Hanekawa at the origin turned 180°, then 0°; Araragi at x = 23 turned −90°).
+- **Camera shots** (frames 15, 35, 71, 75, 120): the pictures line up edge for edge. At frames 15 and 35 the
+  game's eye and target equal the decoder's to 4 decimals.
+- **Orbit camera** (frames 60 and 185, eye and target set relative to a character, moved over 20 frames): fitting
+  the FOV against the screenshots with the interpreter's eye and target gives correlation 0.96 and 0.91 at the
+  best FOV. That FOV was 10°, because the test ISO still had test 1's patch (every `CAMERA_FOV2` set to 10). The
+  game's RAM showed `FOV2` = 10 in both commands. I then restored the test ISO.
+
 ## Not done yet
 
 - **Lighting:** characters are drawn unlit (texture only). The game lights them with the GE's lights and the
@@ -54,7 +107,12 @@ Fitting the FOV against the screenshot gives the file's value exactly, so the FO
   - camera-attached stage parts (skies);
   - part animations;
   - swappable face parts (`FACE_SET`);
-  - motion cross-fades.
-- **Not driven by scenes yet:** scene scripts (`SCENE_*.amb`) don't drive it. A scene interpreter for the
-  positioning, motion and camera commands is the next step.
+  - motion cross-fades (blends cut instead);
+  - the skipped scene commands above.
+- **Interpreter details still assumed:**
+  - the Euler order of `CHAR_SET_ROT_EX` (Y·X·Z; only 5 of 334 commands turn about more than one axis);
+  - `CHAR_ROTATE_EX` turning in the character's own space;
+  - `CAMERA_ANIM`'s mode and duration arguments (ignored);
+  - random presets after the first;
+  - the order of a frame's interpolations relative to its commands.
 - **Window mode:** `--window` builds, but I haven't opened it here, so that the test runs stay off your desktop.

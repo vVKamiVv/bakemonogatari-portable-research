@@ -1,0 +1,425 @@
+//! Scene interpreter: plays one scene of a `SCENE_<CHR>.amb` file frame by frame, as the game's executor
+//! FUN_0004f674 does (docs/scene-opcodes.md). It runs the commands that place and animate the characters,
+//! move the camera and switch stage presets. Sound, faces, sprites, particles, look-at and bone cameras are
+//! skipped.
+use crate::formats::*;
+use glam::{Mat4, Vec3, Vec4Swizzles};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy)]
+pub struct Cmd {
+    pub start: i32,
+    pub op: u32,
+    pub a: [f32; 10],
+}
+
+/// A scene: u32 count, then 0x30-byte commands {s32 start (-1 = setup), u32 opcode, f32 args[10]}.
+pub fn commands(scene: &[u8]) -> Vec<Cmd> {
+    (0..u32_at(scene, 0) as usize)
+        .map(|i| 4 + 0x30 * i)
+        .map(|o| Cmd {
+            start: i32_at(scene, o),
+            op: u32_at(scene, o + 4),
+            a: std::array::from_fn(|k| f32_at(scene, o + 8 + 4 * k)),
+        })
+        .collect()
+}
+
+/// What a character can play: scene motion index -> motion number (`motion_no_<chr>.bin`) -> index in its
+/// motion list (`<CHR>.bsk`) -> file ID (registry category 0x29 + battle index).
+pub struct Cast {
+    /// battle character index (column of the motion table)
+    pub chr: usize,
+    pub numbers: Vec<u32>,
+    pub bsk: Vec<Option<u16>>,
+    pub files: Vec<u32>,
+}
+
+impl Cast {
+    pub fn motion(&self, idx: i32) -> Option<u32> {
+        let n = *self.numbers.get(usize::try_from(idx).ok()?)?;
+        self.by_number(n)
+    }
+    pub fn by_number(&self, n: u32) -> Option<u32> {
+        let i = (*self.bsk.get(n as usize)?)?;
+        self.files.get(i as usize).copied()
+    }
+}
+
+/// A motion playing on a character.
+#[derive(Clone, Copy)]
+pub struct Play {
+    pub file: u32,
+    /// scene frame it started on
+    pub t0: i32,
+    pub start: f32,
+    pub looped: bool,
+}
+
+impl Play {
+    /// Motion frame shown at scene frame f. A motion advances once in the frame it starts: live, one started
+    /// at frame 70 was on its frame 2 at frame 71. Loops wrap at `frames`; others hold at `frames - 1` (live:
+    /// a 41-frame loop on frame 13 after 136 frames, a 51-frame motion held at 50).
+    pub fn frame(&self, f: i32, frames: u32) -> f32 {
+        let t = self.start + (f - self.t0 + 1) as f32;
+        if self.looped {
+            t % frames.max(1) as f32
+        } else {
+            t.min(frames.saturating_sub(1) as f32)
+        }
+    }
+}
+
+pub struct Actor {
+    pub world: Mat4,
+    pub visible: bool,
+    pub play: Option<Play>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Cam {
+    /// a shot of a camera file, from frame `start`; `still` holds one frame (preset P files)
+    Anim {
+        file: u32,
+        shot: usize,
+        t0: i32,
+        start: f32,
+        still: Option<f32>,
+    },
+    /// the orbit camera set by the eye/target/FOV commands
+    Fixed(CameraState),
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Pos(usize, Vec3, Vec3),
+    /// start matrix, total rotation (degrees)
+    Turn(usize, Mat4, Vec3),
+    Eye(Vec3, Vec3),
+    Target(Vec3, Vec3),
+    Fov(f32, f32),
+}
+
+/// A change spread linearly over `dur` frames (the tasks linked into player+0xA8).
+pub struct Task {
+    change: Change,
+    t0: i32,
+    dur: f32,
+}
+
+/// The formation slots (FUN_0005c33c): x = -5 turned 45 degrees, x = +5 turned -45 degrees.
+pub fn formation(slot: usize) -> Mat4 {
+    let (x, yaw) = if slot == 0 { (-5.0, 45.0) } else { (5.0, -45.0) };
+    Mat4::from_translation(Vec3::new(x, 0.0, 0.0)) * rotation(Vec3::new(0.0, yaw, 0.0))
+}
+
+/// Euler degrees -> rotation. shortcut: order Y * X * Z assumed (FUN_000e4c48 is VFPU code, not decoded);
+/// only 5 of 334 CHAR_SET_ROT_EX commands turn about more than one axis.
+fn rotation(deg: Vec3) -> Mat4 {
+    let r = deg * (std::f32::consts::PI / 180.0);
+    Mat4::from_rotation_y(r.y) * Mat4::from_rotation_x(r.x) * Mat4::from_rotation_z(r.z)
+}
+
+/// Target selector (FUN_0004f778): 0 own side, 1 other side, 2 other if role != 0, 3 other if role != 1.
+fn select(sel: i32, side: usize, role: usize) -> usize {
+    match sel {
+        0 => side,
+        1 => side ^ 1,
+        2 if role != 0 => side ^ 1,
+        2 => side,
+        3 if role != 1 => side ^ 1,
+        3 => side,
+        _ => 0,
+    }
+}
+
+/// FUN_0002f650: negate x in the frame's local space, the frame flattened onto the ground plane.
+fn mirror(p: Vec3, m: Mat4) -> Vec3 {
+    let f = if m.x_axis.x != 0.0 && m.z_axis.z != 0.0 {
+        let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize().extend(0.0);
+        Mat4::from_cols(flat(m.x_axis.xyz()), glam::Vec4::Y, flat(m.z_axis.xyz()), m.w_axis)
+    } else {
+        m
+    };
+    let mut l = f.inverse().transform_point3(p);
+    l.x = -l.x;
+    f.transform_point3(l)
+}
+
+pub struct Player {
+    pub cmds: Vec<Cmd>,
+    /// the side whose command list this is
+    pub side: usize,
+    pub roles: [usize; 2],
+    pub casts: [Option<Cast>; 2],
+    pub actors: Vec<Actor>,
+    pub cam: Cam,
+    /// orbit camera FOV in degrees (camera+0x80, FUN_0000b5d0), used when the eye or target is set
+    pub orbit_fov: f32,
+    pub preset: usize,
+    /// per stage preset: the camera it starts (camera file, shot, still frame), if any
+    pub preset_cams: Vec<Option<(u32, usize, Option<f32>)>>,
+    /// CAMERA_ANIM id -> (camera file, shot) (ID08072, slot -> `<CHR>_EX.amc`)
+    pub cam_anims: Vec<Option<(u32, usize)>>,
+    /// MOTION_PLAY_TABLE rows (ID08076), one column per battle character
+    pub motion_table: Vec<Vec<i32>>,
+    pub cams: HashMap<u32, CameraFile>,
+    pub tasks: Vec<Task>,
+}
+
+impl Player {
+    /// The scene's last frame: the first END command's start.
+    pub fn length(&self) -> i32 {
+        self.cmds.iter().find(|c| c.op == 1).map_or(0, |c| c.start)
+    }
+
+    /// The camera at scene frame f.
+    pub fn camera(&self, f: i32) -> CameraState {
+        match self.cam {
+            Cam::Fixed(c) => c,
+            Cam::Anim {
+                file,
+                shot,
+                t0,
+                start,
+                still,
+            } => self.cams[&file].sample(shot, still.unwrap_or(start + (f - t0) as f32)),
+        }
+    }
+
+    pub fn start_camera(
+        &mut self,
+        file: u32,
+        (shot, f, start, still): (usize, i32, f32, Option<f32>),
+        load: &dyn Fn(u32) -> Vec<u8>,
+    ) {
+        self.cams
+            .entry(file)
+            .or_insert_with(|| CameraFile::parse(&load(file)));
+        self.cam = Cam::Anim {
+            file,
+            shot,
+            t0: f,
+            start,
+            still,
+        };
+    }
+
+    /// Runs scene frame f (-1 = the setup pass): its commands, then the running interpolations.
+    pub fn step(&mut self, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
+        let due: Vec<Cmd> = self.cmds.iter().filter(|c| c.start == f).copied().collect();
+        for c in due {
+            self.run(c, f, load);
+        }
+        let mut tasks = std::mem::take(&mut self.tasks);
+        tasks.retain(|t| {
+            let k = ((f - t.t0) as f32 / t.dur).clamp(0.0, 1.0);
+            self.apply(t.change, k);
+            k < 1.0
+        });
+        self.tasks.append(&mut tasks);
+    }
+
+    fn apply(&mut self, c: Change, k: f32) {
+        match c {
+            Change::Pos(s, a, b) => self.actors[s].world.w_axis = a.lerp(b, k).extend(1.0),
+            Change::Turn(s, m, by) => self.actors[s].world = m * rotation(by * k),
+            Change::Eye(a, b) | Change::Target(a, b) => {
+                if let Cam::Fixed(cam) = &mut self.cam {
+                    let v = a.lerp(b, k);
+                    if matches!(c, Change::Eye(..)) {
+                        cam.eye = v
+                    } else {
+                        cam.target = v
+                    }
+                }
+            }
+            Change::Fov(a, b) => {
+                if let Cam::Fixed(cam) = &mut self.cam {
+                    cam.fov = (a + (b - a) * k).to_radians();
+                }
+            }
+        }
+    }
+
+    fn task(&mut self, change: Change, f: i32, dur: f32) {
+        if dur > 0.0 {
+            self.tasks.push(Task { change, t0: f, dur });
+        } else {
+            self.apply(change, 1.0);
+        }
+    }
+
+    fn play(&mut self, s: usize, idx: i32, f: i32, looped: bool, start: f32) {
+        let file = self.casts[s].as_ref().and_then(|c| c.motion(idx));
+        if let Some(file) = file {
+            self.actors[s].play = Some(Play {
+                file,
+                t0: f.max(0),
+                start,
+                looped,
+            });
+        }
+    }
+
+    /// FUN_0004f7e8: a point from an offset in world (frame 0), own (1) or other character's (2) space,
+    /// mirrored for role 1 when asked. a = offset xyz, frame, mirror.
+    fn point(&self, a: &[f32]) -> Vec3 {
+        let m = match a[3] as i32 {
+            1 => self.actors[self.side].world,
+            2 => self.actors[self.side ^ 1].world,
+            _ => Mat4::IDENTITY,
+        };
+        let p = m.transform_point3(Vec3::new(a[0], a[1], a[2]));
+        if self.roles[self.side] == 1 && a[4] != 0.0 {
+            mirror(p, m)
+        } else {
+            p
+        }
+    }
+
+    /// Cancels a camera animation (FUN_0004fdb8): the orbit camera continues from the last shown frame, with
+    /// its own FOV.
+    fn orbit(&mut self, f: i32) -> CameraState {
+        let mut c = self.camera(f - 1);
+        if let Cam::Anim { .. } = self.cam {
+            c.roll = 0.0;
+            c.fov = self.orbit_fov.to_radians();
+            self.cam = Cam::Fixed(c);
+        }
+        c
+    }
+
+    fn run(&mut self, c: Cmd, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
+        let (side, a) = (self.side, c.a);
+        let role = self.roles[side];
+        // role-1 alternative argument, used when >= 0
+        let alt = |main: f32, alt: f32| if role == 1 && alt >= 0.0 { alt } else { main };
+        match c.op {
+            // MOTION_PLAY: a0 motion, a1 mode (0 = once), a2 blend.
+            // shortcut: blends cut instead of cross-fading; add the cross-fade when a scene needs it
+            0x04 => self.play(side, a[0] as i32, f, a[1] != 0.0, 0.0),
+            // MOTION_PLAY_EX: a0 motion, a1 alt, a2 blend, a3 mode, a4 start frame
+            0x1D => self.play(side, alt(a[0], a[1]) as i32, f, a[3] != 0.0, a[4]),
+            // MOTION_PLAY_TABLE: a0 side (absolute), a1 row, a2 alt, a3 blend, a4 mode, a5 start
+            0x3C => {
+                let s = (a[0] != 0.0) as usize;
+                let row = if self.roles[s] == 1 && a[2] >= 0.0 {
+                    a[2]
+                } else {
+                    a[1]
+                } as usize;
+                let idx = self.casts[s]
+                    .as_ref()
+                    .and_then(|cast| self.motion_table.get(row)?.get(cast.chr).copied())
+                    .unwrap_or(-1);
+                self.play(s, idx, f, a[4] != 0.0, a[5]);
+            }
+            // CHAR_VISIBLE: a0 side (absolute, >= 2 both), a1 visible
+            0x1A => {
+                for (s, actor) in self.actors.iter_mut().enumerate() {
+                    if a[0] as i32 > 1 || a[0] as i32 == s as i32 {
+                        actor.visible = a[1] != 0.0;
+                    }
+                }
+            }
+            // SET_FORMATION (side 0 only): 1 = side 0 in slot 0, 2 = swapped
+            0x32 if side == 0 => {
+                if let Some(x) = [1.0, 2.0].iter().position(|&v| v == a[0]) {
+                    for (s, actor) in self.actors.iter_mut().enumerate() {
+                        actor.world = formation(s ^ x);
+                    }
+                }
+            }
+            // CHAR_SET_POS_EX: a0 selector, a1-a3 offset, a4 frame, a5 mirror, a6 dur
+            0x1E => {
+                let t = select(a[0] as i32, side, role);
+                let to = self.point(&a[1..6]);
+                let from = self.actors[t].world.w_axis.xyz();
+                self.task(Change::Pos(t, from, to), f, a[6]);
+            }
+            // CHAR_SET_ROT_EX: a0 selector, a1-a3 degrees (absolute), a4 mirror (negates Y for role 1)
+            0x1F => {
+                let t = select(a[0] as i32, side, role);
+                let y = if role == 1 && a[4] != 0.0 { -a[2] } else { a[2] };
+                let w = &mut self.actors[t].world;
+                *w = Mat4::from_translation(w.w_axis.xyz()) * rotation(Vec3::new(a[1], y, a[3]));
+            }
+            // CHAR_ROTATE_EX: a0 selector, a1-a3 degrees (relative), a4 mirror, a5 dur.
+            // shortcut: turned in the character's own space (FUN_000e4b4c not decoded); 3 uses, all pitch only
+            0x20 => {
+                let t = select(a[0] as i32, side, role);
+                let y = if role == 1 && a[4] != 0.0 { -a[2] } else { a[2] };
+                let m = self.actors[t].world;
+                self.task(Change::Turn(t, m, Vec3::new(a[1], y, a[3])), f, a[5]);
+            }
+            // CAMERA_EYE_REL / CAMERA_TARGET_REL: a0-a2 offset, a3 frame, a4 mirror, a5 dur
+            0x21 | 0x24 => {
+                let cam = self.orbit(f);
+                let p = self.point(&a[0..5]);
+                let change = if c.op == 0x21 {
+                    Change::Eye(cam.eye, p)
+                } else {
+                    Change::Target(cam.target, p)
+                };
+                self.task(change, f, a[5]);
+            }
+            // CAMERA_FOV2: a0 degrees, a1 relative, a2 dur
+            0x27 => {
+                self.orbit(f);
+                let from = self.orbit_fov;
+                self.orbit_fov = a[0] + if a[1] != 0.0 { from } else { 0.0 };
+                self.task(Change::Fov(from, self.orbit_fov), f, a[2]);
+            }
+            // CAMERA_ANIM: a0 id, a1 alt, a2 mode, a3 dur, a4 start frame.
+            // shortcut: mode and dur are ignored (the shot plays and then holds its last frame)
+            0x28 => {
+                let id = usize::try_from(alt(a[0], a[1]) as i32).ok();
+                if let Some(&Some((file, shot))) = id.and_then(|i| self.cam_anims.get(i)) {
+                    self.start_camera(file, (shot, f, a[4], None), load);
+                }
+            }
+            // SCENE_PRESET (side 0 only): a0 preset, a1 alt; -1 = random
+            0x2E if side == 0 => {
+                let n = self.preset_cams.len() as i32;
+                let mut p = alt(a[0], a[1]) as i32 % n;
+                if p == -1 {
+                    p = 0; // shortcut: the game's first random pick is 0; later random picks are not reproduced
+                }
+                self.preset = p as usize;
+                if let Some((file, shot, still)) = self.preset_cams[self.preset] {
+                    self.start_camera(file, (shot, f, 0.0, still), load);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selector() {
+        assert_eq!([0, 1, 2, 3].map(|s| select(s, 0, 1)), [0, 1, 1, 0]);
+        assert_eq!([0, 1, 2, 3].map(|s| select(s, 1, 0)), [1, 0, 1, 0]);
+        assert_eq!(select(31, 1, 0), 0);
+    }
+
+    #[test]
+    fn mirror_in_frame() {
+        // a frame at x = 10 turned 90 degrees: the point's local x flips, y and z stay
+        let m = Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0)) * rotation(Vec3::new(0.0, 90.0, 0.0));
+        let q = mirror(m.transform_point3(Vec3::new(3.0, 1.0, 2.0)), m);
+        assert!((m.inverse().transform_point3(q) - Vec3::new(-3.0, 1.0, 2.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn formation_matches_game() {
+        // live: side 0 at (-5, 0, 0) turned +45 degrees about Y
+        let m = formation(0);
+        assert!((m.w_axis.xyz() - Vec3::new(-5.0, 0.0, 0.0)).length() < 1e-6);
+        assert!((m.x_axis.xyz() - Vec3::new(0.70710677, 0.0, -0.70710677)).length() < 1e-6);
+    }
+}

@@ -36,7 +36,9 @@ To check what a scene command really does: change it, rebuild the game, and watc
    original except the 11 scene files that actually changed. In the ISO, `EBOOT.BIN` and `exrom.cpk` are
    byte-identical to the original disc.
 3. **Play.** Run the test PPSSPP with `bake_patched.iso` and get to a talk scene (by hand, or headless below).
-4. **Reset.** Empty `BakeData/replace_CPK/` and repack again to get back to an unmodified game.
+4. **Reset.** Empty `BakeData/replace_CPK/` and repack again to get back to an unmodified game. Check that
+   `bake_patched.iso` is newer than the emptied folder: once it was not repacked, and a later check ran with
+   test 1's FOV patch still in place.
 
 ## Headless testing (no window, no sound, no real input)
 

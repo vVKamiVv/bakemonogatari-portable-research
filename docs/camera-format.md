@@ -50,6 +50,11 @@ Shots run 2–400 frames. FOVs are mostly 20–45° (30° is the most common). 4
 - The view is a look-at from eye to target, with the roll and FOV converted to degrees. A height offset (+0x884)
   is added to both y values.
 - Output in the camera object: eye +0x90, target +0xA0, roll +0xC0, FOV +0xC4.
+- **Timing:** a shot started at scene frame t shows its frame f − t at scene frame f (the frame counter at +0x110
+  is advanced after sampling). Live, in Hanekawa's scene 52, the camera at scene frames 15 and 35 equalled the
+  decoder at shot frames 15 and 35 to 4 decimals.
+- **The orbit camera** (`CAMERA_EYE_REL`, `CAMERA_TARGET_REL`, `CAMERA_FOV2`) cancels the shot. It keeps its FOV
+  in degrees at +0x80; the shot's eye and target stay in +0x90/+0xA0 and are not updated by these commands.
 
 ## Which shot plays
 

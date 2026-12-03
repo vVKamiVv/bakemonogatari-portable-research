@@ -19,6 +19,7 @@ scripts here only read files extracted from your copy.
 | Models (`#AMO`) and textures (`#AMT`) | Decoded: node tree, meshes, materials, GE vertex data, swappable face/hand parts, swizzled indexed textures; exported characters and the classroom match the game |
 | Motions and CPU skinning | Decoded; matched the running game's skinned mesh exactly ([motion-format.md](docs/motion-format.md)) |
 | Scene viewer (`engine/`) | First native piece (Rust + wgpu): stage + skinned, animated characters + camera shots, matched against a game frame ([engine.md](docs/engine.md)) |
+| Scene interpreter (`engine/src/scene.rs`) | Plays the game's scene scripts: motions, placement, visibility, camera shots and orbit camera, stage presets. Hanekawa's tutorial scene 52 matches the game at 7 checked frames ([engine.md](docs/engine.md#checked-against-the-game)) |
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
 | Effects / motion cross-fades | Not yet |
 

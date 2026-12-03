@@ -18,6 +18,9 @@ Scenes are lists of 0x30-byte commands (layout in [formats.md](formats.md#scene-
   (−1 = ignore the voice); without a voice it is forced to −1. Game code polls `FUN_0005604c` ("finished")
   and moves on; the player does not loop or wait for input. *Checked in-game.*
 - **Frame rate:** one scene frame per game frame, 30 per second (a 90-frame scene lasted 3 s in-game).
+- **Playing scenes natively:** the PC engine's scene interpreter (`engine/src/scene.rs`, [engine.md](engine.md))
+  runs the motion, placement, visibility, camera and preset commands, and matches the game frame for frame in
+  Hanekawa's scene 52.
 - **Durations:** a "dur" argument is a frame count. A value ≤ 0 applies the change at once. A value > 0
   starts a task (linked into `player+0xA8`) that interpolates linearly over that many frames.
 - **Camera cancel:** every camera command first cancels running camera animations (0x28, 0x42).
@@ -49,7 +52,7 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 |---|---:|---|---|---|---|
 | 04 | 105 | `MOTION_PLAY` | a0 motion index, a1 mode, a2 blend frames | mode 0 = play once and hold the last frame, any other value = loop; blend = cross-fade from the previous motion over that many frames (≤ 1 = cut) | H (via 1D ✓) |
 | 1D | 340 | `MOTION_PLAY_EX` | a0 motion, a1 alt motion for role 1 (≥0), a2 blend, a3 mode, a4 start frame | mode/blend as 04. In-game: blend 30 ran a 30-frame cross-fade; mode 0 played frames 0→50 and held 50 | H ✓ |
-| 3C | 113 | `MOTION_PLAY_TABLE` | a0 side, a1 index (per-character table), a2 alt, a3 blend, a4 mode, a5 start, a6 random start | mode/blend as 04; a6 = 1: start at a random frame | H ✓ |
+| 3C | 113 | `MOTION_PLAY_TABLE` | a0 side (absolute: 0 or 1, not relative to the scene's side), a1 row of the motion table (ID08076), a2 alt row for role 1, a3 blend, a4 mode, a5 start, a6 random start | mode/blend as 04; a6 = 1: start at a random frame. Motion indices → files: [motion-format.md](motion-format.md#which-motion-a-scene-plays) | H ✓ |
 | 39 | 32 | `RANDOM_MOTION` | a0 side, a1 category (<0 = default), a2 keep other actor visible | *side0*; up to 5 motions + face + camera preset; error "not found random motion category" | H |
 | 02 | 0 | `CHAR_SET_POS` | a0–a2 xyz, a3 dur, a4 relative, a5 other side | | H |
 | 1E | 326 | `CHAR_SET_POS_EX` | a0 target selector, a1–a3 offset, a4 frame, a5 mirror, a6 dur | | H ✓ |
@@ -57,7 +60,7 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 | 1F | 334 | `CHAR_SET_ROT_EX` | a0 selector, a1–a3 degrees, a4 mirror | absolute; a2 = Y (facing) | H ✓ |
 | 03 | 0 | `CHAR_ROTATE` | a0–a2 degrees, a3 dur, a4 other side | relative | H |
 | 20 | 3 | `CHAR_ROTATE_EX` | a0 selector, a1–a3 degrees, a4 mirror, a5 dur | relative; a1 = pitch. In-game (MYO 108): a1 −90 over 60 frames tips the actor over backwards out of the shot; a1 = 0 leaves her standing | H ✓ |
-| 1A | 341 | `CHAR_VISIBLE` | a0 side (0, 1, ≥2 = both), a1 visible | | H ✓ |
+| 1A | 341 | `CHAR_VISIBLE` | a0 side (absolute: 0, 1, ≥2 = both), a1 visible | | H ✓ |
 | 31 | 5 | `CHAR_TINT` | a0 other side, a1–a3 RGB 0–255, a4 dur | In-game (KYM 60, RGB 0,0,0, dur −1): the actor turned into a black silhouette at once | M ✓ |
 | 32 | 225 | `SET_FORMATION` | a0 1 = normal, 2 = swapped | *side0*; actors to preset slots (x = ±5). Scenes usually re-place the actors right after, so the in-game test only showed a small shift | M |
 | 30 | 151 | `LOOK_AT` | a0 mode (0 off, 1 other's bone, 2 direction, 3 camera), a1 bone or numpad direction, a2 weight, a3 other side | | M |

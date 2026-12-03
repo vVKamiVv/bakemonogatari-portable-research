@@ -14,7 +14,7 @@ of that type; "known" means the meaning is understood too.
 | `.amt` | `#AMT` | texture(s) | partly: read by BakeTranslation |
 | `.ama` | `#AMA` | sprite layout | partly: read by BakeTranslation |
 | `.amm` | `#AMM` | motion (skeletal animation) | decoded, see [motion-format.md](motion-format.md) |
-| `.bsk` | `#BSK` | skeleton | not decoded (not needed for skinning) |
+| `.bsk` | `#BSK` | motion table: motion number → the character's motion file | partly, see [motion-format.md](motion-format.md#which-motion-a-scene-plays) |
 | `.amc` | `#AMC` | camera animation | decoded, see [camera-format.md](camera-format.md) |
 | `.ame` | `#AME` | particle effect | not decoded |
 | `.amb` | `#AMB` | container ("bundle") | **decoded**, see below |

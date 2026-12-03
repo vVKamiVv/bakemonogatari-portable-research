@@ -146,7 +146,6 @@ All 1,239 indexed textures are swizzled; the 3 direct-colour ones are not. 4-bit
 
 ## Not yet known
 
-- The `.bsk` files (skinning works without them).
 - Material bits 12–13 and 16–17 and the effect callbacks in detail; the flags of texture entries.
 - Which slot `FACE_SET` part numbers 3 and 4 select, and what `L00_THIN` is: a second face mesh on the same
   texture (FACE draws the upper face, THIN the lower face).

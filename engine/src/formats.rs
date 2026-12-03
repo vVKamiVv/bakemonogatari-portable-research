@@ -490,6 +490,35 @@ impl CameraFile {
     }
 }
 
+// ---------------------------------------------------------------- character motion tables
+
+/// `motion_no_<chr>.bin`: u32 count, then {u32 motion number, u32 flag} per scene motion index.
+pub fn motion_numbers(d: &[u8]) -> Vec<u32> {
+    records(d, 8).map(|o| u32_at(d, o)).collect()
+}
+
+/// `<CHR>.bsk` (registry category 8, battle index): motion number -> index in the character's motion list
+/// (registry category 0x29 + battle index). 0x10 count, 0x14 pointer table; each record's first u16 is the
+/// index (FUN_00028a2c).
+pub fn bsk_motions(d: &[u8]) -> Vec<Option<u16>> {
+    assert_eq!(&d[..4], b"#BSK", "not a #BSK");
+    let (n, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
+    (0..n)
+        .map(|i| match u32_at(d, table + 4 * i) as usize {
+            0 => None,
+            p => Some(u16_at(d, p)),
+        })
+        .collect()
+}
+
+/// Database table: u32 count, then rows of `cols` i32. ID08072 = CAMERA_ANIM's {slot, shot} (2 columns),
+/// ID08076 = MOTION_PLAY_TABLE's motion indices, one column per battle character (12).
+pub fn int_table(d: &[u8], cols: usize) -> Vec<Vec<i32>> {
+    records(d, 4 * cols)
+        .map(|o| (0..cols).map(|k| i32_at(d, o + 4 * k)).collect())
+        .collect()
+}
+
 // ---------------------------------------------------------------- stages
 
 /// One part placement of a layout (STAGE_<STAGE>.amb entry), 68 bytes.
