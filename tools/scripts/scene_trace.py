@@ -105,7 +105,8 @@ def main():
                     restore.clear()
                 todo = [(arg, val) for arg, val, at in sets.get(op, []) if at is None or at == start]
                 for arg, val in todo:
-                    restore.append((cmd + 8 + 4 * arg, rd(cmd + 8 + 4 * arg, 4)))
+                    if all(adr != cmd + 8 + 4 * arg for adr, _ in restore):  # replayed before END: keep the true original
+                        restore.append((cmd + 8 + 4 * arg, rd(cmd + 8 + 4 * arg, 4)))
                     wr(cmd + 8 + 4 * arg, struct.pack("<f", val))
                 cam = struct.unpack("<I", rd(base + CAMERA_PTR, 4))[0]
                 fov = struct.unpack("<f", rd(cam + 0x90, 4))[0] if cam else None

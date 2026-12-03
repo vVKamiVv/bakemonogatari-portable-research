@@ -79,6 +79,19 @@ WebSocket debugger (`ws://127.0.0.1:<port>/debugger`, port 51171 here; check wit
   - With many breakpoints, a stop that comes right after another one is sometimes not reported (for example
     the sprite handlers right after `SCENE_PRESET`). Hook only the opcodes you are testing.
   - `TaskStop`/killing a tracer skips its cleanup. The next tracer clears all breakpoints when it starts.
+  - After `game.reset`, breakpoints added later were never hit (not even on the scene executor), while
+    breakpoints that were already set before the reset kept working, also after being removed and added
+    again. So set every address you will need (handlers, scene start) before resetting.
+- **Loading other characters into the tutorial battle:** the battle loader `FUN_00056ba8(state)` runs every
+  frame while a battle loads. Its state struct holds the character indices: +0x0C/+0x10 the two models,
+  +0x14/+0x18 the two scene files, +0x1C the stage. Breaking there during the load (after `game.reset`) and
+  writing another index makes the tutorial battle load that character's model, motions and scene file, and
+  the tutorial then plays on with them. The tutorial loads 0 (KYM, Araragi) and 4 (TUB, Hanekawa).
+  Character index → scene file (registry category 7, index + 1): 0 KYM, 1 HTG, 2 MYO, 3 NAD, 4 TUB, 5 KAN,
+  6 BLK, 7 MEM, 8 SNB, 9 HTG, 10 KRN, 11 TUK. 2 (Mayoi) and 3 (Nadeko) were checked in-game.
+- **Injecting into a burst of scene starts:** some moments start several scenes in a row and use up the whole
+  `--inject` queue at once, so only the last one plays. Fill the queue with the same scene (e.g. 8 × the
+  scene under test).
 - **Addresses at runtime:** the EBOOT module (`AMVIEWER4PSP`) loads at `0x08804000`, so runtime address =
   `0x08804000` + static address (for example, handler table `0x176F60` → `0x0897AF60`). The scene camera
   pointer is at static `0x175270`. Its FOV (float, degrees) is at `camera + 0x90`. Writing it with
@@ -106,3 +119,8 @@ WebSocket debugger (`ws://127.0.0.1:<port>/debugger`, port 51171 here; check wit
 | 8 | TUB 52 live: `1E@50` a1 23→13; `3C@50` a1 7→44; `2E@170` a0 51→49; `32@-1` a0 1→2 | Araragi moves; other pose; other lighting; actors swap | **Confirmed** for the first three. Formation: only a small shift, because the scene re-places both actors right after. |
 | 9 | `--inject` CMN 100, 108, 117, KYM 71, TUB 1, TUB 60 | The injected scenes' commands run | **Confirmed** for 04, 0D, 1B, 22, 25, 2D, 30, 3D, 42 (file args). 31, 3F, 40, 44 not caught. |
 | 10 | KYM 71: change its `SPRITE_SHOW` (0x36, class A) into 0x37 (class B); frame-45 0x37 → NOP | B plays the sprite, A holds the start frame | **Consistent**: as class A only a blank start frame showed; as class B the blob sprite appeared and moved. Not a clean A/B, because the tutorial cuts the scene short. |
+| 11 | `--inject` CMN 100, 108, 117, KYM 60 again, hooking only 31, 3F, 40, 44 | They run | **Confirmed** with the file args: 3F in CMN 100 (start 34), 40 in CMN 117 (four stage pictures, 15 frames each), 31 in KYM 60 (Araragi becomes a black silhouette), 44 in CMN 108 (`[13, 0, −1, 0, −1]`). |
+| 12 | Tutorial battle with Mayoi (loader swap 4 → 2), `--inject` MYO 101 | 2C runs | **Confirmed**: `PARTICLE_PLAY_REL` at frame 55 with the file args; a pink fight cloud with stars appeared. |
+| 13 | MYO 58: `3B@0` a0 0.25 vs 1.57, screenshot at about frame 115 | The stage turns more | **Confirmed**: the overhead shot of both actors on the floor turned much further. From the code, a0 is degrees per frame for a1 frames. |
+| 14 | MYO 108: `20@30` a1 −90 vs 0 | The actor tips over | **Confirmed**: with −90 Mayoi falls backwards out of the shot over 60 frames (seen half-way); with 0 she stays standing. |
+| 15 | Tutorial battle with Nadeko (swap 4 → 3), NAD 50: `2A@32` a0 15 vs 90 | The camera turns further | **Confirmed**: with 15 Nadeko's face stays in the shot; with 90 the camera ends up on the wall or behind the actors. |

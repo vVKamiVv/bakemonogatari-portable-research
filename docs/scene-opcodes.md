@@ -56,9 +56,9 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 | 17 | 0 | `CHAR_SET_ROT` | a0–a2 degrees XYZ, a3 other side | absolute | H |
 | 1F | 334 | `CHAR_SET_ROT_EX` | a0 selector, a1–a3 degrees, a4 mirror | absolute; a2 = Y (facing) | H ✓ |
 | 03 | 0 | `CHAR_ROTATE` | a0–a2 degrees, a3 dur, a4 other side | relative | H |
-| 20 | 3 | `CHAR_ROTATE_EX` | a0 selector, a1–a3 degrees, a4 mirror, a5 dur | relative | H |
+| 20 | 3 | `CHAR_ROTATE_EX` | a0 selector, a1–a3 degrees, a4 mirror, a5 dur | relative; a1 = pitch. In-game (MYO 108): a1 −90 over 60 frames tips the actor over backwards out of the shot; a1 = 0 leaves her standing | H ✓ |
 | 1A | 341 | `CHAR_VISIBLE` | a0 side (0, 1, ≥2 = both), a1 visible | | H ✓ |
-| 31 | 5 | `CHAR_TINT` | a0 other side, a1–a3 RGB 0–255, a4 dur | | M |
+| 31 | 5 | `CHAR_TINT` | a0 other side, a1–a3 RGB 0–255, a4 dur | In-game (KYM 60, RGB 0,0,0, dur −1): the actor turned into a black silhouette at once | M ✓ |
 | 32 | 225 | `SET_FORMATION` | a0 1 = normal, 2 = swapped | *side0*; actors to preset slots (x = ±5). Scenes usually re-place the actors right after, so the in-game test only showed a small shift | M |
 | 30 | 151 | `LOOK_AT` | a0 mode (0 off, 1 other's bone, 2 direction, 3 camera), a1 bone or numpad direction, a2 weight, a3 other side | | M |
 | 16 | 560 | `FACE_SET` | a0 part (1 eyes, 2 mouth, 3, 4), a1 pattern, a2 let motion drive face | texture-pattern swap; e.g. KAN scene 101 sets eye pattern 0→1→2→1→0 over frames 5–12, a blink. In-game: Hanekawa's eye pattern 13 = closed smile, 0 = open | H ✓ (parts 3/4: M) |
@@ -80,7 +80,7 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | 08 | 0 | `CAMERA_FOV` | a0 FOV, a1 dur, a2 relative | | H |
 | 27 | 197 | `CAMERA_FOV2` | a0 FOV, a1 relative, a2 dur | arg order differs from 08. In-game (test 1): a0 is the FOV in degrees, stored at camera+0x80 (camera = `*(0x175270)` + 0x10) | H ✓ |
 | 09 0A 0B | 0 | `CAMERA_PITCH/YAW/ROLL` | a0 degrees, a1 dur, a2 relative | | H |
-| 29 2A 2B | 3 | `CAMERA_PITCH/YAW/ROLL_EX` | a0 degrees, a1 relative, a2 dur, a3 negate for role 1 | | H |
+| 29 2A 2B | 3 | `CAMERA_PITCH/YAW/ROLL_EX` | a0 degrees, a1 relative, a2 dur, a3 negate for role 1 | In-game (2A, NAD 50): +15° over 60 frames keeps Nadeko's face in the shot; +90° swung the camera round to the wall or behind the actors | H ✓ (2A) |
 | 28 | 189 | `CAMERA_ANIM` | a0 camera animation id, a1 alt for role 1, a2 mode, a3 dur (≤0 = until cancelled), a4 start frame | plays a camera path. In-game: id 57 instead of 58 gave the other path's shot | H ✓ |
 | 42 | 7 | `CAMERA_ANIM_CHAR` | a0 side, a1 per-character index, a2 alt, a3 mode, a4 dur, a5 start | *side0* | M |
 
@@ -102,11 +102,11 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | Op | Uses | Name | Args | Notes | Conf |
 |---|---:|---|---|---|---|
 | 11 | 0 | `PARTICLE_PLAY` | a0 resource, a1–a3 position, a4 dur | | H |
-| 2C | 14 | `PARTICLE_PLAY_REL` | a0 resource, a1–a5 as 1E, a6 dur, a7 variant flag | | H (flag: L) |
+| 2C | 14 | `PARTICLE_PLAY_REL` | a0 resource, a1–a5 as 1E, a6 dur, a7 variant flag | In-game (MYO 101, resource 4): a pink fight cloud with stars at the actor | H ✓ (flag: L) |
 | 2D | 13 | `PARTICLE_ATTACH` | a0 resource, a1–a3 offset, a4 other side, a5 attach point, a6 mirror, a7 follow bone, a8 dur, a9 variant flag | | H |
 | 14 / 15 | 0 | `SPRITE_PLAY` / `_B` | a0 resource, a1 anim, a2 start, a3 dur, a4 layer | *side0*; class A / class B, see below | M |
 | 35 | 0 | `SPRITE_PLAY_RANDOM` | a0 resource, a1 chance %, a2/a3 delay range, a4/a5 duration range | | H |
-| 36 / 3E / 40 | 99 / 0 / 28 | `SPRITE_SHOW` | 36: a0 sub-anim+1, a1 resource, a2 anim, a3 start, a4 dur, a5 layer. 3E: a0 side, rest shifted by one, character table. 40: stage table | | M |
+| 36 / 3E / 40 | 99 / 0 / 28 | `SPRITE_SHOW` | 36: a0 sub-anim+1, a1 resource, a2 anim, a3 start, a4 dur, a5 layer. 3E: a0 side, rest shifted by one, character table. 40: stage table | In-game (40, CMN 117): anims 0–3 at frames 0/15/30/45, dur 15, show full-screen still pictures of the stage (the school building, then desks) | M ✓ (40) |
 | 37 / 3F / 41 | 241 / 5 / 0 | `SPRITE_SHOW_B` | as 36, plus a6 flag | | M |
 
 **Sprite classes.** Each pair is a class A (even: 14, 36, 3E, 40) and a class B (odd: 15, 37, 3F, 41)
@@ -119,7 +119,7 @@ it. In-game, changing that 0x36 into 0x37 made the sprite appear and move, where
 frame. (Static analysis: high confidence; in-game: consistent, but not a clean A/B.)
 | 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; per-stage camera path or reset, stage variant, clear colour, fog/light. In-game: preset 49 instead of 51 switched the background lighting | M ✓ |
 | 1B | 39 | `STAGE_PARTS_VISIBLE` | a0 visible | | M |
-| 3B | 1 | `STAGE_ROT_Y` | a0 angle, a1 dur | *side0* | M |
+| 3B | 1 | `STAGE_ROT_Y` | a0 degrees per frame, a1 frames (≤ 0: a0 is the angle, set at once) | *side0*; turns the stage, actors included, about the vertical axis (stage+0x5A08, added to the stage's Y rotation); back to 0 when done. In-game (MYO 58, overhead shot): 0.25 (31° over 125 frames) vs 1.57 gave clearly different turns | H ✓ |
 | 33 | 0 | `SET_CLEAR_COLOR` | a0–a3 RGBA | | M |
 
 ## Checked in the running game
@@ -128,13 +128,15 @@ frame. (Static analysis: high confidence; in-game: consistent, but not a clean A
 [testing.md](testing.md). All opcodes in the first two groups ran with exactly the arguments in the scene
 files.
 
-- **Effect confirmed (A/B or live state):** 01, 16, 1A, 1D (mode, blend; 04 and 3C call the same motion
-  function), 1E, 1F, 21, 24, 27, 28, 2E, 3A, 3C (index), and the sprite classes 36/37 (consistent, see above).
-  04 itself ran with its file arguments.
-- **Ran with the file's arguments, effect not A/B-tested:** 0D, 0F, 1B, 22, 25, 2D, 30, 32, 39, 3D, 42.
-- **Not reached:** 20, 2A, 2C, 3B (only in scene files of characters that are not loaded in the tutorial
-  battle); 31, 3F, 40, 44 (their scenes were injected but the commands were not caught); and every opcode
-  with 0 uses.
+All 35 opcodes that the scene files use have run in-game.
+
+- **Effect confirmed (A/B or live state), 16:** 01, 16, 1A, 1D (mode, blend; 04 and 3C call the same motion
+  function), 1E, 1F, 20, 21, 24, 27, 28, 2A, 2E, 3A, 3B, 3C (index).
+- **Effect seen with the file's arguments, 3:** 2C (particle cloud), 31 (black silhouette), 40 (stage
+  pictures).
+- **Ran with the file's arguments, effect not A/B-tested, 16:** 04, 0D, 0F, 1B, 22, 25, 2D, 30, 32, 39, 3D,
+  3F, 42, 44, and the sprite classes 36/37 (consistent, see above).
+- **Never run:** the opcodes with 0 uses.
 
 ## Not yet verified
 

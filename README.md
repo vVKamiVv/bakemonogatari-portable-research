@@ -14,7 +14,7 @@ scripts here only read files extracted from your copy.
 | File groups (CPK GTOC) | Decoded: every file belongs to one of 17 groups |
 | Original file names | 12,383 of 14,314 files named from the game's own name lists + EBOOT registry; the rest have no name anywhere in the game |
 | `#AMB` container | Decoded |
-| Scene command lists (`SCENE_*.amb`) | Layout and all 70 opcodes decoded from the EBOOT's handlers; 13 confirmed in-game by live A/B tests, 14 more seen running with the files' arguments |
+| Scene command lists (`SCENE_*.amb`) | Layout and all 70 opcodes decoded from the EBOOT's handlers; all 35 used opcodes run in-game: 16 confirmed by live A/B tests, 3 with their effect seen, 16 seen running with the files' arguments |
 | Models / motions / cameras / effects | Not yet |
 
 ## Docs
