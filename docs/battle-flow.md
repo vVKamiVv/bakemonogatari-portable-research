@@ -66,17 +66,59 @@ In addition to the fields in [talk-lines.md](talk-lines.md#the-files):
 
 | Offset | Type | Meaning |
 |---|---|---|
-| 0x12 | s16 | shown when the line is played (`FUN_00037264` → UI) |
-| 0x16 | s16 | power: what the line adds to the gauge (see below) |
+| 0x12 | s16 | **type** for the rock-paper-scissors matchup: 0, 1, 2 (3 = always a draw); also shown when played |
+| 0x14 | s16 | strength: how far the line pushes the bar |
+| 0x16 | s16 | power: what the line adds to the gauge |
 | 0x1A | s16 | gauge cost for a line with +0x1F set (10000 = never) |
 | 0x1C | u8 | combo group (0 = not part of a combo) |
 | 0x1D | u8 | combo step |
 | 0x1E | u8 | kind of special line (3, 4 change how it plays; `FUN_0003829c`) |
 | 0x1F | u8 | gauge line: playable only with gauge ≥ cost (`FUN_0004b3b0`) |
-| 0x20 | s16 | type: 0 paper, 1 rock, 2 scissors (from the patch tool) |
+| 0x20 | s16 | the patch tool calls it the type (paper / rock / scissors), but the matchup uses +0x12. The bar code only checks whether it is 0: a special's +0x22 bonus applies when the defender's last line has 0 here |
+| 0x22 | s16 | a special's strength bonus, in percent |
+| 0x24, 0x25, 0x26 | u8, u8, s16 | bonus rule and its arguments (`FUN_0003e610`, see below) |
+| 0x28 … 0x68 | s16 pairs | strength in percent against each opponent (see below) |
 
 **Combos** (`FUN_00040494`): with at least 100 gauge, the next card is a deck line of the same combo group with
 the smallest higher step that has not been played yet. Playing it costs 100 gauge (`FUN_0003d3fc`).
+
+## The rules
+
+Read from the code and checked on a whole battle (see Checked).
+
+**Types** (`FUN_0004b5dc`, `FUN_0004d718`): the attacker's line type (+0x12) is matched against the type of the
+defender's last line (player +0x324). 0 beats 1, 1 beats 2 and 2 beats 0. A win gives factor 1.2, a loss 0.8 and
+a draw (the same type, or the defender's type is 3) 1.0. If the defender has played nothing yet, the attacker wins.
+
+**The bar** (battle +0x44, −1000 to 1000): side 0 pushes it up and side 1 down. A card moves it by
+
+    int((strength × opponent% / 100) × factor)
+
+- strength is +0x14 (× +0x22 / 100 for a special when the defender's last line has +0x20 = 0);
+- opponent% is the s16 in the attacker's line record for the defender's character: KYM +0x28, HTG +0x2E,
+  MYO +0x34, NAD +0x40, TUB +0x46, KAN +0x3A, BLK +0x4C, MEM +0x5E, SNB +0x64, KRN +0x52, TUK +0x58; the s16 four
+  bytes later instead when the player's choice is 2;
+- bonus rules (`FUN_0003e610`, line +0x24 with +0x25/+0x26) can multiply it: ×2, ×3 or ×10 (rules 1–3, when an
+  earlier line matches), ×1.2, ×1.5 or ×2 (rules 4–6, repeated lines), or set it to 4000 (rules 7–12: a chain or
+  enough lines of a set; this wins outright). Not seen in the trace.
+
+The bar moves over 30 frames (`FUN_00037114`). In the tutorial it stops at ±999.
+
+**The gauge** (player +0x10, 0–1000): every card adds its power (+0x16) × the same factor.
+
+**Specials:** with a full gauge (1000), △ starts the player's special (choice 4). The gauge is emptied and the
+special runs as a chain of steps (player +0x24 = 0, 1, 2, …). Each step plays system lines (36 or 38, 0, then line
+step − 1 from slot 10, and line 4 at the end) and asks for buttons (input mode 5: face buttons, L, R, L + R). When
+it ends, `FUN_0003a7e0` pushes the bar by 667 if the chain reached step 2 or 3 and succeeded, capped at ±999. It
+pushes by 2000 (a win) at step 4.
+
+**Winning** (`FUN_0003b210`, at the end of every turn): the battle ends when the bar is at ±1000. Plus means side 0
+wins, minus side 1. Battle +0x4DC becomes the winner (it starts at 3 = none) and +0x4E0 records how the battle
+was won (8 by a finished special, 9 by choice 5, 7 otherwise). If both players have run out of cards, the bar is
+set to ±1000 by its sign (a tie goes to side 0). The ending plays the event line in slot 14 (TUB: line 18).
+
+**Shuffling:** outside the tutorial, the hand did not follow the deck table's order (KYM was dealt cards 7, 2, 9
+from a deck that starts 0, 96, 17), so decks are shuffled. Where this happens is not found yet.
 
 ## The player object
 
@@ -88,12 +130,13 @@ Two per battle, at battle +0x10 (side 0) and +0x14 (side 1).
 | +0x04 | 0 = human, 1 = CPU |
 | +0x08 | battle character |
 | +0x10 | gauge, 0–1000 (`FUN_0003d490` clamps it) |
-| +0x24 | state (5 = idle) |
-| +0x30 | what the player chose: 1 normal card, 2, 3 = special (`FUN_0003c5dc`) |
+| +0x24 | step of a running special (0–4; 5 = none) |
+| +0x30 | what the player chose: 1 normal card, 2, 3, 4 = special started with a full gauge (`FUN_0003c970`) |
 | +0x3C | the deck: 30 × 0x18 bytes, `{line, …, played flags at +8, +0xC, +0x10}` |
 | +0x30C | next deck position to draw from |
 | +0x310 | the hand: 3 deck positions (−1 = empty) |
 | +0x31C | chosen hand card (3 = none), +0x320 its deck position |
+| +0x324 | deck position of the last line played (the one the opponent's next card is matched against) |
 | +0x344 | the combo queue (up to 30 lines) |
 
 The CPU chooses in `FUN_0003e3a4`. Its odds (in percent) come from an AI record in ID14282 (talk db slot 33: 136
@@ -141,16 +184,10 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 | 6 | the reply (slot 9) plays; the attacker's gauge rises |
 | 7 | the reply is preloaded again; then the sides swap (state 0xF) and the next turn starts at 0 |
 
-States 8–0xE play the system lines of the table above (special lines, the end of the battle); 0x10–0x13 are
-tutorial steps. These are read from the code but did not run in the trace.
+States 8–0xB run a special (slots 23–30 and 10; seen in the whole-battle trace), 0xC–0xE the end of the battle,
+and 0x10–0x13 the tutorial's lesson steps.
 
-**Gauge:** in the tutorial each card added its power (+0x16) × 0.8, 1.0 or 1.2:
-
-- TUB: 30 → +36, 120 → +96, 110 → +110, 90 → +108.
-- KYM: 130 → +104, +156, +130.
-
-The factor did not follow the cards' types. It is probably the timing rating of the button press that the
-tutorial teaches (the trace pressed ○ every 2.5 s), but that is not checked.
+**Gauge:** each card adds its power (+0x16) × the type factor, as in [the rules](#the-rules).
 
 ## Checked
 
@@ -160,12 +197,26 @@ Tutorial, live (PPSSPP, 2026-12-03, `battle_trace.py --press circle`, about 6 mi
   (ID14293 column 0 and ID14309 column 0). TUB's hand then followed the table's order: 416, 4, 6, 8, 10, 5.
 - **Slots:** the preloads at the start were the system lines in the table above. Every turn played the
   attacker's hand slot, then slot 9 with the defender's reply (KYM line 53, TUB line 44).
-- **The tutorial's combo lesson** repeated 12 times with the gauges set back to 500 / 132 (pressing ○ does not
-  pass it).
+- **The tutorial's lesson 3** repeated 12 times with the gauges set back to 500 / 132. It wants the player to win
+  a type matchup, and pressing ○ only played KYM's type-0 card against TUB's type 2. The other cards in KYM's
+  tutorial hand can't beat type 2 either.
+- **Gauge:** all 8 gains in the tutorial (36, 96, 110, 108 for TUB; 104, 156, 130, 104 for KYM) equal power ×
+  the type factor.
+
+A whole battle (PPSSPP, 2026-12-03): the tutorial match with its tutorial flag cleared in RAM, the human side
+played by `battle_trace.py --auto --no-tutorial`. It took 14 rounds and TUB won:
+
+- **Bar:** all 20 normal exchanges moved the bar exactly as the formula predicts (for example TUB's first card:
+  230 × 120 % × 1.2 = −331, then KYM's card 7: 170 × 100 % × 1.2 = +204).
+- **Specials:** KYM's (the autoplay pressed ○ in its button steps) stopped at step 2 and did not move the bar.
+  TUB's reached step 3 and pushed the bar from −858 to −999.
+- **The end:** TUB's next normal card took the bar to −1000. +0x4DC became 1 (side 1 won) and slot 14 played
+  TUB's line 18.
 
 ## Not yet known
 
-- The gauge factor (0.8 / 1.0 / 1.2), and what the type (paper / rock / scissors) changes.
-- How the winner is decided, and states 8–0xE in practice (a full battle, not the tutorial).
+- The special's button steps (which buttons, how the game judges them), choices 2 and 5, and the bonus rules in
+  practice.
+- Where decks are shuffled.
 - The CPU's AI record fields beyond the three odds, and the system lines' meanings (only their slots are known).
 - Setup words 4–6 beyond the tutorial, and the save's deck layout.

@@ -35,7 +35,7 @@ A line file is a u32 count, then 0x7E-byte records (`FUN_0004adb0`):
 | 0x00 | 2 × u8 | story order |
 | 0x04 | 4 × s8 | alphabetical order (the in-game line list; the English patch rewrites it) |
 | 0x08 | s16 | text: 1-based index in the text file |
-| 0x20 | s16 | type: 0 paper, 1 rock, 2 scissors (from the patch tool) |
+| 0x20 | s16 | the patch tool calls it the type (paper/rock/scissors); the battle's type matchup uses +0x12 instead ([battle-flow.md](battle-flow.md#the-rules)) |
 | 0x6A, 0x6C | s16 | copied into the scene request (meaning not known) |
 | 0x6E | s16 | voice: index in the 4,020-entry voice list (EBOOT ID array at 0x168418) |
 | 0x70 | s16 | lip-sync line: index in the speaker's `rom/clipper` list, −1 none ([model-format.md](model-format.md#lip-sync)) |
