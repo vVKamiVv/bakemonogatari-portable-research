@@ -35,11 +35,11 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--camera FILE:SHOT[:N]` | a shot from `rom/camera/FILE.amc`, optionally anchored to character N |
 | `--eye x,y,z --target x,y,z --fov RAD` | a fixed camera instead |
 | `--frames N --start F` | render N frames. With `--scene`: start at scene frame F, and by default run to the scene's END. Otherwise motions start at their frame F |
-| `--out DIR --scale S` | PNG frames `DIR/frame_NNNN.png` (NNNN = scene frame) at S × 480×272 (S even) |
+| `--out DIR --scale S` | PNG frames `DIR/frame_NNNN.png` (NNNN = scene frame) at S × 480×272 (S even), and `DIR/audio.wav` when the scene starts a sound (see [Sound](#sound)) |
 | `--seed N` | with `--scene` or `--line`: the random numbers `RANDOM_MOTION` picks its row with (player +0x38 = N, +0x3C = N >> 16), not the game's |
 | `--window` | show it in a window and play in real time (30 frames per second) instead of writing PNGs |
 | `--battle CH:BT [--seed N]` | play a story or other battle with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Combo lines are marked `combo`, each followed by its button sequence and whether it landed. Hands are dealt as in the game: the player draws at random (`--seed` is the random state), the CPU plays its deck in order. Without `--out` it draws nothing; render a card with `--line CHR:LINE`. Battles after chapter 0 and the other battles deal the player a new game's deck (the save's deck 0). A battle is played as a best-of-three match: each round restarts the bar and gauges, side 1 attacks first, and the hands carry over (the last lines played are cleared too; not yet tested). The tutorial as a normal battle: `--battle 0:0`; the other battles: `--battle other:N` |
-| `--battle CH:BT --out DIR [--frames N] [--seed N]` | also render the match's scenes as one sequence, `DIR/frame_NNNNN.png`: the round's start line (slots 17/18), each card's line and the defender's reply (slot 9), each combo line ([battle-flow.md](battle-flow.md#scene-slots)), on the setup's stage. `--frames` caps the total. The speaker is the scene's side 0, with its battle side as role. One scene is kept for the whole match: when the speaker changes, the characters swap list sides; running motions, the camera and interpolations carry over into the next scene. The random-motion task ends with its scene (not yet known whether the game keeps it). Each scene's random numbers for `RANDOM_MOTION` come from `--seed`, not the game's. The specials' and the battle end's lines and the listener's own scene are not drawn |
+| `--battle CH:BT --out DIR [--frames N] [--seed N]` | also render the match's scenes as one sequence, `DIR/frame_NNNNN.png`: the round's start line (slots 17/18), each card's line and the defender's reply (slot 9), each combo line ([battle-flow.md](battle-flow.md#scene-slots)), on the setup's stage. `--frames` caps the total. The speaker is the scene's side 0, with its battle side as role. One scene is kept for the whole match: when the speaker changes, the characters swap list sides; running motions, the camera and interpolations carry over into the next scene. The random-motion task ends with its scene (not yet known whether the game keeps it). Each scene's random numbers for `RANDOM_MOTION` come from `--seed`, not the game's. The specials' and the battle end's lines and the listener's own scene are not drawn. `DIR/audio.wav` holds the match's sounds and its BGM ([battle](audio-format.md#how-the-game-plays-sound)) from frame 0, looped |
 
 ## Structure
 
@@ -64,6 +64,8 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
   gauge is full, lands every press and sequence and wins every race. A combo stops at a win. Bonus rules are not applied.
   Unit tests replay the 20 cards of the traced battle (every bar and gauge value), its two specials, the live
   combo, TUB's traced hands and the AI record pick.
+- `src/audio.rs`: decoders for ADX streams and the sound-effect banks (`.phd` + PS-ADPCM `.pbd`), the mixer and
+  the WAV writer ([audio-format.md](audio-format.md)). `battle::bgm` picks a battle's BGM.
 - `src/main.rs`: command line, loading (stage, characters, the motion and camera tables), building each layout's
   stage parts when a preset first uses it, and the frame loop.
 
@@ -85,8 +87,30 @@ in the frame's ground-plane space) follow the game's helper functions.
 
 Motions cross-fade over the blend argument like the game ([motion-format.md](motion-format.md#cross-fades)).
 
-Skipped: sound and voices, `FACE_SET_TABLE`, sprites, particles, movies, look-at, bone cameras (22/25),
+Sound: `VOICE_START` 0F and `SE_PLAY` 0D (see [Sound](#sound)).
+
+Skipped: `VOICE_START_TABLE` 44, `VOICE_STOP`, `SE_STOP`, `FACE_SET_TABLE`, sprites, particles, movies, look-at, bone cameras (22/25),
 `STAGE_ROT_Y`, `CHAR_TINT`.
+
+## Sound
+
+With `--out` the engine writes `audio.wav` (44,100 Hz, stereo, 16-bit) beside the frames
+([audio-format.md](audio-format.md#in-the-engine)):
+
+- the talk line's voice (`--line`, or each line of `--battle`) from the frame of `VOICE_START`, also when the
+  command turns lip-sync off;
+- `SE_PLAY` tones from `es_s_btl` or the command side's `es_s_<chr>`;
+- with `--battle`, the battle's BGM from frame 0, looped (other modes than 2 give none).
+
+Sounds are placed at 30 frames per second and resampled linearly. Every sound plays at full volume and centred,
+so loud passages clip (0.1 % of the samples in a 900-frame tutorial render). There is no stage ambience, and
+`--window` plays no sound. To join frames and sound:
+
+```
+ffmpeg -framerate 30 -i frame_%05d.png -i audio.wav …
+```
+
+(`frame_%04d.png` for a single scene.)
 
 ## Checked against the game
 
@@ -147,6 +171,7 @@ among the game's eased camera targets (x −4.39 to −5.28, y 14.07 to 15.0, z 
     and the game's random swaps of a few common scenes (131 → 130 three times in ten). The automatic blink is
     not needed: no scene switches it on;
   - the motions' type-7 events (sounds, node switches);
+  - sound volume and pan, stage ambience, side 1's voices (`VOICE_START_TABLE`), and sound in `--window`;
   - the skipped scene commands above.
 - **Interpreter details still assumed:**
   - the Euler order of `CHAR_SET_ROT_EX` (Y·X·Z; only 5 of 334 commands turn about more than one axis);

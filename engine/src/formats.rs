@@ -46,10 +46,6 @@ impl Registry {
         let list = u32_at(&self.0, 0x174E14 + 4 * cat + 0xC0) as usize;
         u32_at(&self.0, list + 4 * idx + 0xC0)
     }
-    /// File ID of voice i (the 4,020-entry voice list's ID array at 0x168418).
-    pub fn voice(&self, i: usize) -> u32 {
-        u32_at(&self.0, 0x168418 + 4 * i + 0xC0)
-    }
 }
 
 // ---------------------------------------------------------------- models

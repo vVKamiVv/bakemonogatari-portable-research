@@ -21,6 +21,7 @@
 //!
 //! --battle plays a battle with the battle rules and prints each card, the bar and the gauges; --seed is the
 //! starting state of the game's random numbers (which cards side 0 draws).
+mod audio;
 mod battle;
 mod formats;
 mod render;
@@ -116,7 +117,7 @@ impl Data {
     /// --line CHR:N: what talk line N of the character plays (FUN_00031a94 -> FUN_000569d8): the scene from the
     /// character's scene table, or the common one when +0x74 < 0, and the lip-sync line and mouth row. Prints it.
     /// shortcut: FUN_000569d8's random swaps of a few common scenes (51/52, 119/128, 130/131) are not reproduced
-    fn talk_line(&self, arg: &str) -> (String, Option<String>, [i32; 2]) {
+    fn talk_line(&self, arg: &str) -> (String, Option<String>, [i32; 2], Option<u32>) {
         let (chr, n) = arg.split_once(':').expect("--line CHR:N");
         let chr = chr.to_uppercase();
         let b = BATTLE
@@ -138,7 +139,7 @@ impl Data {
         let text = strings(&self.file(TALK_TEXT[b]));
         let voice = usize::try_from(line.voice)
             .ok()
-            .map(|v| self.registry.voice(v));
+            .map(|v| self.registry.get(0, v)); // registry category 0: the 4,020-entry voice list
         let name = |id: u32| {
             self.names
                 .iter()
@@ -167,6 +168,7 @@ impl Data {
             format!("{table}:{s0}"),
             lip,
             line.random_rows.map(i32::from),
+            voice,
         )
     }
 
@@ -393,6 +395,21 @@ impl Data {
         }
     }
 
+    /// Decodes a sound a scene started: an ADX file, or a tone of a sound-effect bank (`es_s_btl` or the
+    /// character's `es_s_<chr>`).
+    fn sound(&self, s: &scene::Sound) -> Option<audio::Pcm> {
+        match *s {
+            scene::Sound::File(id) => audio::adx(&self.file(id)),
+            scene::Sound::Se { chr, id } => {
+                let name = chr.map_or("btl", |c| BATTLE[c]).to_lowercase();
+                let phd = self.named(&format!("rom/sound/sebank/es_s_{name}.phd"));
+                let (off, size, rate) = audio::tone(&phd, usize::try_from(id).ok()?)?;
+                let pbd = self.named(&format!("rom/sound/sebank/es_s_{name}.pbd"));
+                Some(audio::vag(pbd.get(off..off + size)?, rate))
+            }
+        }
+    }
+
     /// A battle character's motion tables (`motion_no_<chr>.bin`, `.bsk`, motion list); None for others.
     fn cast(&self, chr: &str) -> Option<scene::Cast> {
         let b = BATTLE.iter().position(|n| !n.is_empty() && *n == chr)?;
@@ -521,6 +538,8 @@ struct Args {
     seed: u32,
     /// --line: the line's RANDOM_MOTION category rows (scene player +0x64 / +0x68)
     random_rows: [i32; 2],
+    /// --line: the line's voice file
+    voice: Option<u32>,
     frames: Option<u32>,
     start: f32,
     out: String,
@@ -546,6 +565,7 @@ fn args() -> Args {
         battle: None,
         seed: 1,
         random_rows: [-1, -1],
+        voice: None,
         frames: None,
         start: 0.0,
         out: "frames".into(),
@@ -776,6 +796,8 @@ impl Scene {
                 .as_ref()
                 .map(|l| data.lip(a.chars[0].split(':').next().unwrap(), l)),
             voice_t0: None,
+            voice: a.voice,
+            sounds: vec![],
             rand: [a.seed, a.seed >> 16],
             random_cats: RANDOM_CATS.map(|id| int_table(&data.file(id), 12)),
             random_rows: a.random_rows,
@@ -1015,8 +1037,8 @@ fn main() {
     }
     if let Some(l) = a.line.clone() {
         (a.scene, a.lip) = {
-            let (scene, lip, rows) = data.talk_line(&l);
-            a.random_rows = rows;
+            let (scene, lip, rows, voice) = data.talk_line(&l);
+            (a.random_rows, a.voice) = (rows, voice);
             (Some(scene), lip)
         };
     }
@@ -1032,13 +1054,15 @@ fn main() {
     } else {
         1
     });
-    write_frames(&a, &data, &mut r, &mut scene, frames, |f| {
+    let heard = write_frames(&a, &data, &mut r, &mut scene, frames, |f| {
         format!("frame_{f:04}")
     });
+    write_audio(&a, &data, heard, frames);
     println!("{frames} frames -> {}", a.out);
 }
 
-/// Renders `frames` frames of a scene from its first to `a.out`, each as `name(scene frame)`.png.
+/// Renders `frames` frames of a scene from its first to `a.out`, each as `name(scene frame)`.png. Returns the
+/// sounds started, with the index of the frame they start on.
 fn write_frames(
     a: &Args,
     data: &Data,
@@ -1046,7 +1070,8 @@ fn write_frames(
     scene: &mut Scene,
     frames: u32,
     name: impl Fn(i32) -> String,
-) {
+) -> Vec<(u32, scene::Sound)> {
+    let mut heard = vec![];
     std::fs::create_dir_all(&a.out).unwrap();
     let (w, h) = (PSP_W * a.scale, PSP_H * a.scale);
     assert!(
@@ -1056,11 +1081,27 @@ fn write_frames(
     for i in 0..frames as i32 {
         let f = scene.first + i;
         scene.advance_to(data, f);
+        heard.extend(scene.player.sounds.drain(..).map(|s| (i as u32, s)));
         let posed = scene.posed(f);
         let rgba = r.draw_to_image(&scene.frame(f, &posed), w, h);
         let path = format!("{}/{}.png", a.out, name(f));
         image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
     }
+    heard
+}
+
+/// `a.out`/audio.wav: the sounds mixed at their frames (30 per second), as long as the frames.
+fn write_audio(a: &Args, data: &Data, heard: Vec<(u32, scene::Sound)>, frames: u32) {
+    if heard.is_empty() {
+        return;
+    }
+    let pcm: Vec<(f64, audio::Pcm)> = heard
+        .iter()
+        .filter_map(|(i, s)| Some((*i as f64 / 30.0, data.sound(s)?)))
+        .collect();
+    let mixed = audio::mix(&pcm, frames as f64 / 30.0);
+    std::fs::write(format!("{}/audio.wav", a.out), audio::wav(44100, 2, &mixed)).unwrap();
+    println!("{} sounds -> {}/audio.wav", pcm.len(), a.out);
 }
 
 /// --battle with --out: the match's scenes one after another in one frame sequence, as the battle shows them: the
@@ -1082,13 +1123,18 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[(usize, 
         BATTLE[s.chr[speaker ^ 1]].into(),
     ];
     let (mut sc, mut speaker, mut n) = (Scene::build(a, data, &mut r), speaker, 0);
+    // the BGM from the first frame; registry category 29 is the stream list (FUN_00033198)
+    let mut heard: Vec<(u32, scene::Sound)> = battle::bgm(s)
+        .map(|i| (0, scene::Sound::File(data.registry.get(29, i))))
+        .into_iter()
+        .collect();
     for &(side, line) in shown {
         let left = a.frames.map_or(u32::MAX, |f| f.saturating_sub(n));
         if left == 0 {
             break;
         }
         let me = BATTLE[s.chr[side]];
-        let (scene, lip, rows) = data.talk_line(&format!("{me}:{line}"));
+        let (scene, lip, rows, voice) = data.talk_line(&format!("{me}:{line}"));
         let cmds = data.scene(&scene);
         if side != speaker {
             sc.swap();
@@ -1099,15 +1145,18 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[(usize, 
         sc.player.lip = lip.as_ref().map(|l| data.lip(me, l));
         sc.player.rand = [rng.next(), rng.next()];
         sc.player.random_rows = rows;
+        sc.player.voice = voice;
         sc.now = -1;
         sc.player.step(-1, &|id| data.file(id));
         let frames = ((sc.player.length() + 1).max(1) as u32).min(left);
         let base = n;
-        write_frames(a, data, &mut r, &mut sc, frames, |f| {
+        let h = write_frames(a, data, &mut r, &mut sc, frames, |f| {
             format!("frame_{:05}", base + f as u32)
         });
+        heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
         n += frames;
     }
+    write_audio(a, data, heard, n);
     println!("{n} frames -> {}", a.out);
 }
 

@@ -7,9 +7,10 @@ of that type; "known" means the meaning is understood too.
 
 | Ext | Magic | What it is | Status |
 |---|---|---|---|
-| `.adx` | `80 00` | CRI ADX audio (voices, music) | standard: vgmstream, ffmpeg |
+| `.adx` | `80 00` | CRI ADX audio (voices, music, stage ambience) | decoded, see [audio-format.md](audio-format.md#adx-streams); standard: vgmstream, ffmpeg |
 | `.pmf` | `PSMF` | PSP movie (H.264 + ATRAC3plus) | standard: ffmpeg |
-| `.phd` | `PPHD` | sound bank header | not decoded |
+| `.phd` | `PPHD` | sound-effect bank: tones and sample table | partly: tone → sample, see [audio-format.md](audio-format.md#sound-effect-banks-phd--pbd) |
+| `.pbd` | (none) | the bank's PS-ADPCM samples | decoded, see [audio-format.md](audio-format.md#sound-effect-banks-phd--pbd) |
 | `.amo` | `#AMO` | 3D model (contains bone names such as `BLK_HEAD`) | partly: see coreynguyen/mxs_bakemonogatari_psp |
 | `.amt` | `#AMT` | texture(s); `rom/chara/*_SDM_<STAGE>.amt` are the characters' shade maps ([lighting.md](lighting.md)) | partly: read by BakeTranslation |
 | `.ama` | `#AMA` | sprite layout | partly: read by BakeTranslation |

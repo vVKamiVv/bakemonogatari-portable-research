@@ -199,6 +199,15 @@ pub struct Random {
     pub lock: bool,
 }
 
+/// A sound a command starts.
+pub enum Sound {
+    /// an ADX file: the talk line's voice (VOICE_START)
+    File(u32),
+    /// SE_PLAY (FUN_00050fc4 -> FUN_0004e670): tone `id` of the common bank (`es_s_btl`, a1 = 0) or of the
+    /// command side's character bank (`es_s_<chr>`)
+    Se { chr: Option<usize>, id: i32 },
+}
+
 /// The talk script's lip-sync line for side 0's `VOICE_START` (player+0x58 clipper id, +0x5C mouth row).
 pub struct Lip {
     pub levels: Vec<(i16, i8)>,
@@ -228,6 +237,9 @@ pub struct Player {
     pub lip: Option<Lip>,
     /// scene frame the voice (and its lip-sync) started
     pub voice_t0: Option<i32>,
+    /// the talk line's voice file (player+0x54), and the sounds started since they were last taken
+    pub voice: Option<u32>,
+    pub sounds: Vec<Sound>,
     /// per side: the random number a RANDOM_MOTION row is picked with (player+0x38 / +0x3C)
     pub rand: [u32; 2],
     /// RANDOM_MOTION's default category (FUN_0005c564): table ID08180 for side 0, ID08188 for side 1, at the row
@@ -574,7 +586,23 @@ impl Player {
             }
             // VOICE_START (side 0 only): a1 = -1 plays the voice without lip-sync. The voice and its lip-sync line
             // come from the talk script, not the scene (FUN_0005109c)
-            0x0F if side == 0 && a[1] != -1.0 => self.voice_t0 = Some(f.max(0)),
+            0x0F if side == 0 => {
+                self.sounds.extend(self.voice.map(Sound::File));
+                if a[1] != -1.0 {
+                    self.voice_t0 = Some(f.max(0));
+                }
+            }
+            // SE_PLAY: a0 tone, a1 = 0 the common bank, else the side's character's
+            0x0D => {
+                let chr = match a[1] as i32 {
+                    0 => Some(None),
+                    _ => self.casts[side].as_ref().map(|c| Some(c.chr)),
+                };
+                self.sounds.extend(chr.map(|chr| Sound::Se {
+                    chr,
+                    id: a[0] as i32,
+                }));
+            }
             // FACE_SET: a0 part (1 upper face + eyes, 2 mouth, 3 left hand, 4 right hand), a1 pattern, a2 let the
             // motion's face keys change it again. FUN_0005133c writes parts 1 and 2's flag to the same field
             // (char+0xD4, the upper face's)

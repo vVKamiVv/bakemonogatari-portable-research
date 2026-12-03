@@ -270,6 +270,29 @@ pub struct Setup {
     pub tutorial: bool,
 }
 
+/// The battle's BGM: an entry of registry category 29 (0-30 BGM, 31 + stage the stage ambience). A story battle
+/// (mode 2, FUN_00033520): chapter 0 -> 8, chapters 1-5 by battle (FUN_00034498), else the other battle's
+/// (FUN_00033be0). shortcut: other modes (FUN_00033a28, by a scene-player word not decoded) give none
+pub fn bgm(s: &Setup) -> Option<usize> {
+    const STORY: [[usize; 4]; 5] = [
+        [0x13, 0xF, 0xB, 0x10],
+        [0xB, 0xD, 8, 0x11],
+        [0xD, 0xB, 0xF, 0x13],
+        [9, 0xC, 0xF, 0x12],
+        [0xB, 10, 0xC, 0x14],
+    ];
+    match (s.mode, s.chapter, s.other) {
+        (2, 0, _) => Some(8),
+        (2, 1..=5, _) => STORY[s.chapter as usize - 1]
+            .get(usize::try_from(s.battle).ok()?)
+            .copied(),
+        (2, -1, 0 | 1) => Some(0x13),
+        (2, -1, 2) => Some(0xE),
+        (2, -1, 3) => Some(0x17),
+        _ => None,
+    }
+}
+
 /// EBOOT file offset of an address
 const F: usize = 0xC0;
 

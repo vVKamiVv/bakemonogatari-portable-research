@@ -37,7 +37,7 @@ A line file is a u32 count, then 0x7E-byte records (`FUN_0004adb0`):
 | 0x08 | s16 | text: 1-based index in the text file |
 | 0x20 | s16 | the patch tool calls it the type (paper/rock/scissors); the battle's type matchup uses +0x12 instead ([battle-flow.md](battle-flow.md#the-rules)) |
 | 0x6A, 0x6C | s16 | rows of `RANDOM_MOTION`'s default-category tables ID08180 (side 0) and ID08188 (side 1), −1 none; they become player +0x64 / +0x68 ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)). TUB line 8: (5, −1), read live |
-| 0x6E | s16 | voice: index in the 4,020-entry voice list (EBOOT ID array at 0x168418) |
+| 0x6E | s16 | voice: index in the 4,020-entry voice list, registry category 0 (ID array at address 0x168358, EBOOT file offset 0x168418; [audio-format.md](audio-format.md#the-file-registrys-sound-categories)) |
 | 0x70 | s16 | lip-sync line: index in the speaker's `rom/clipper` list, −1 none ([model-format.md](model-format.md#lip-sync)) |
 | 0x72 | s16 | mouth row of the lip-sync table |
 | 0x74 | s16 | scene id in the speaker's scene table, or −1 |
@@ -75,14 +75,16 @@ CMN 117 on side 0 and 118 on side 1.
 ## Checked
 
 - **Tutorial, live:** Hanekawa's scene 52 ran with player+0x54…0x60 = voice 2427, lip-sync line 4, row 0, movie
-  3. That is TUB line 49: voice 2427 = `B_TUB_052.adx`, scene id 1 → `scene_table_tub` row 1 → scene 52, movie 3
-  = `w02_tub_mouth.pmf`. Its text, 「何でもは知らないわよ　知ってることだけ」, is the subtitle on the game's
-  screen.
+  3. That is TUB line 49: voice 2427 = `B_TUB_004.adx` (the same number as its lip-sync line `B_TUB_004.bip`),
+  scene id 1 → `scene_table_tub` row 1 → scene 52, movie 3 = `w02_tub_mouth.pmf`. Its text,
+  「何でもは知らないわよ　知ってることだけ」, is the subtitle on the game's screen.
 - **Talk database in RAM:** all 11 slots equal their line files byte for byte.
 - **Scene table in RAM:** Hanekawa's table (role 1) holds `{51, −1}, {52, −1}, {53, −1}, …`, the first two
   words of each row of `scene_table_tub.bin`.
-- Most lines' voices are the speaker's (TUB: 393 of 486; KYM: 569 of 670). Each file also has about 50 lines
-  with another character's voice, probably that character's replies. Not checked.
+- Voices, from the files: 3,981 of the 4,255 lines have one, and 3,970 of those are in the speaker's own
+  `rom/sound/voice/<chr>/` folder. The others are KYM lines 43–52 and TUB line 43 (`<CHR>_R_SPRO_001.adx` of
+  HTG, MYO, KAN, NAD and BLK). SNB's 55 lines have no voice. Which file plays was not yet checked live
+  ([audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
 ## Not yet known
 

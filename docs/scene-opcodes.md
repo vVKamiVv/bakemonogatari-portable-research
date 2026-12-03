@@ -20,7 +20,8 @@ Scenes are lists of 0x30-byte commands (layout in [formats.md](formats.md#scene-
 - **Frame rate:** one scene frame per game frame, 30 per second (a 90-frame scene lasted 3 s in-game).
 - **Playing scenes natively:** the PC engine's scene interpreter (`engine/src/scene.rs`, [engine.md](engine.md))
   runs the motion, placement, visibility, camera, preset and random-motion commands, and matches the game frame
-  for frame in Hanekawa's scene 52.
+  for frame in Hanekawa's scene 52. It also collects the sounds `VOICE_START` and `SE_PLAY` start, for
+  `audio.wav` ([audio-format.md](audio-format.md#in-the-engine)).
 - **Durations:** a "dur" argument is a frame count. A value ≤ 0 applies the change at once. A value > 0
   starts a task (linked into `player+0xA8`) that interpolates linearly over that many frames.
 - **Camera cancel:** every camera command first cancels running camera animations (0x28, 0x42).
@@ -91,11 +92,11 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 
 | Op | Uses | Name | Args | Notes | Conf |
 |---|---:|---|---|---|---|
-| 0F | 278 | `VOICE_START` | a1 = −1 disables lip-sync | *side0*; the voice was queued paused by the preload pass, this un-pauses it and starts lip-sync on the mouth slot. Voice, line and mouth row come from the talk line that started the scene (player+0x54/0x58/0x5C, [talk-lines.md](talk-lines.md)), lip-sync: [model-format.md](model-format.md#lip-sync). In-game (TUB 52 @30): `B_TUB_004`, mouth matches the engine | H ✓ |
+| 0F | 278 | `VOICE_START` | a1 = −1 disables lip-sync | *side0*; the voice was queued paused by the preload pass, this un-pauses it and starts lip-sync on the mouth slot. Voice, line and mouth row come from the talk line that started the scene (player+0x54/0x58/0x5C, [talk-lines.md](talk-lines.md)), lip-sync: [model-format.md](model-format.md#lip-sync), the voice files: [audio-format.md](audio-format.md). In-game (TUB 52 @30): `B_TUB_004`, mouth matches the engine | H ✓ |
 | 44 | 12 | `VOICE_START_TABLE` | a0 voice index, a1 lip index (per-character table), a2 mouth variant, a4 = −1 no lip-sync | *side0*; side 1's voice channel | H |
 | 10 / 45 | 0 | `VOICE_STOP` | a0 fade | side 0 / side 1 | M |
 | 34 | 0 | `LIPSYNC_ENABLE` | a0 | | H |
-| 0D | 206 | `SE_PLAY` | a0 sound id, a1 use character's bank | | H |
+| 0D | 206 | `SE_PLAY` | a0 sound id, a1 use character's bank | `FUN_00050fc4`: a0 is a tone of the bank. a1 = 0 plays from bank 1 (`es_s_btl`), else from bank 2 + the command side's battle side (`FUN_0004e670`), that character's `es_s_<chr>` ([audio-format.md](audio-format.md#how-the-game-plays-sound)). Every id in the files is below its bank's tone count | H |
 | 0E | 0 | `SE_STOP` | as 0D | | H |
 | 3A | 16 | `MOVIE_START` | – (args ignored) | *side0*; hides both actors and the stage and un-pauses a movie (CRI Sofdec, PSMF video). The movie is not named in the scene: it comes from the talk line (player+0x60, [talk-lines.md](talk-lines.md); registry category 28 = 180 `.pmf` files) and is opened paused before the scene starts. In-game: TUB scene 52 plays `movie/TUB/w02_tub_mouth.pmf` (a lips close-up) at frame 120 | H ✓ |
 | 43 | 0 | `MOVIE_STOP` | – | stops the movie | M |
