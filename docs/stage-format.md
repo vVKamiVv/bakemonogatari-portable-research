@@ -104,4 +104,4 @@ In the tutorial (stage 1, CLS, PPSSPP, 2026-12-02):
 ## Not yet known
 
 - Modes 1 and 2 (word 2) in detail, and the last word of `stage_data`.
-- The model (`#AMO`), texture (`.amt`) and camera (`.amc`) formats themselves.
+- Models and textures: [model-format.md](model-format.md); camera files: [camera-format.md](camera-format.md).

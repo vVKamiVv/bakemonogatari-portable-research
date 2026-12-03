@@ -81,7 +81,7 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | 27 | 197 | `CAMERA_FOV2` | a0 FOV, a1 relative, a2 dur | arg order differs from 08. In-game (test 1): a0 is the FOV in degrees, stored at camera+0x80 (camera = `*(0x175270)` + 0x10) | H ✓ |
 | 09 0A 0B | 0 | `CAMERA_PITCH/YAW/ROLL` | a0 degrees, a1 dur, a2 relative | | H |
 | 29 2A 2B | 3 | `CAMERA_PITCH/YAW/ROLL_EX` | a0 degrees, a1 relative, a2 dur, a3 negate for role 1 | In-game (2A, NAD 50): +15° over 60 frames keeps Nadeko's face in the shot; +90° swung the camera round to the wall or behind the actors | H ✓ (2A) |
-| 28 | 189 | `CAMERA_ANIM` | a0 camera animation id, a1 alt for role 1, a2 mode, a3 dur (≤0 = until cancelled), a4 start frame | plays a camera path. In-game: id 57 instead of 58 gave the other path's shot | H ✓ |
+| 28 | 189 | `CAMERA_ANIM` | a0 camera animation id ([table](camera-format.md#which-shot-plays)), a1 alt for role 1, a2 mode, a3 dur (≤0 = until cancelled), a4 start frame | plays a camera path. In-game: id 57 instead of 58 gave the other path's shot | H ✓ |
 | 42 | 7 | `CAMERA_ANIM_CHAR` | a0 side, a1 per-character index, a2 alt, a3 mode, a4 dur, a5 start | *side0* | M |
 
 ### Sound

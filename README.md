@@ -18,7 +18,8 @@ scripts here only read files extracted from your copy.
 | Stages (`STAGE_*.amb` + `stage_*.bin`) | Decoded: parts, 40 layouts per stage, scene presets (camera, layout, clear colour, fog); checked against the running game |
 | Models (`#AMO`) and textures (`#AMT`) | Decoded: node tree, meshes, materials, GE vertex data, swappable face/hand parts, swizzled indexed textures; exported characters and the classroom match the game |
 | Motions and CPU skinning | Decoded; matched the running game's skinned mesh exactly ([motion-format.md](docs/motion-format.md)) |
-| Cameras / effects / motion cross-fades | Not yet |
+| Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
+| Effects / motion cross-fades | Not yet |
 
 ## Docs
 
@@ -27,6 +28,7 @@ scripts here only read files extracted from your copy.
 - [docs/scene-opcodes.md](docs/scene-opcodes.md): how scenes run, and what every scene command does.
 - [docs/model-format.md](docs/model-format.md): models (`#AMO`) and textures (`#AMT`).
 - [docs/motion-format.md](docs/motion-format.md): motions (`#AMM`) and CPU skinning.
+- [docs/camera-format.md](docs/camera-format.md): camera shots (`#AMC`) and how they are chosen.
 - [docs/stage-format.md](docs/stage-format.md): stages (battle backgrounds): parts, layouts, scene presets.
 - [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP (also fully headless), with a test log.
 
@@ -40,6 +42,7 @@ scripts here only read files extracted from your copy.
 | `tools/scripts/amb_list.py` | Lists the entries of `#AMB` containers |
 | `tools/scripts/scene_dump.py` | Prints `SCENE_*.amb` scenes as named command lists |
 | `tools/scripts/amo_export.py` | Exports a model and its textures to OBJ + MTL + PNG, in bind pose or posed by a motion (`--motion`, `--frame`); needs `numpy` and `Pillow` |
+| `tools/scripts/amc_dump.py` | Lists a camera file's shots or prints a shot's eye/target/roll/FOV at a frame |
 | `tools/scripts/stage_dump.py` | Prints a stage's parts, camera ranges, scene presets and 40 layouts |
 | `tools/scripts/scene_patch.py` | Changes one argument of matching scene commands (same file size), for testing |
 | `tools/scripts/ppsspp_dbg.py` | Minimal PPSSPP WebSocket-debugger client: screenshots, button presses, raw events |
