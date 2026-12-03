@@ -24,7 +24,7 @@ scripts here only read files extracted from your copy.
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
 | Faces and motion cross-fades | Swappable faces and hands (`FACE_SET` and the motions' face keys) and cross-fades in the engine; Hanekawa's mesh matched the game through a 30-frame fade to 6e-6 ([motion-format.md](docs/motion-format.md#cross-fades)). Lip-sync (`.bip` lines + mouth tables) matches the game frame by frame; which line a scene plays comes from the talk script (given by hand for now) |
 | Talk lines | Decoded: the 11 line files (4,255 lines) with their text, scene tables, voice, lip-sync and movie; the engine plays a line with `--line`. Checked live on the tutorial ([talk-lines.md](docs/talk-lines.md)). How a battle chooses lines: not yet |
-| Battle flow | Decoded: the 28 battle setups in the EBOOT, the deck tables, hands, the scene slots and the turn order (card → reply → gauge), and the rules: type matchup, the bar (its formula matched 20 of 20 exchanges in a whole traced battle), gauge, specials and winning ([battle-flow.md](docs/battle-flow.md)). The special's button steps, shuffling and the CPU's choices: not yet |
+| Battle flow | Decoded: the 28 battle setups in the EBOOT, the deck tables, hands, the scene slots and the turn order (card → reply → gauge), and the rules: type matchup, the bar (its formula matched 20 of 20 exchanges in a whole traced battle), gauge, specials and winning ([battle-flow.md](docs/battle-flow.md)). The engine runs the rules with `--battle`. The special's button steps, shuffling and the CPU's choices: not yet |
 | Effects | Not yet |
 
 ## Docs
@@ -39,7 +39,7 @@ scripts here only read files extracted from your copy.
 - [docs/engine.md](docs/engine.md): the scene viewer, the first piece of the native engine.
 - [docs/lighting.md](docs/lighting.md): how characters are lit (stage ambient colour + shade-map rim pass).
 - [docs/talk-lines.md](docs/talk-lines.md): talk lines: which scene, voice, lip-sync line and movie each battle line plays.
-- [docs/battle-flow.md](docs/battle-flow.md): battles: setups, decks and hands, scene slots, and the order of a turn.
+- [docs/battle-flow.md](docs/battle-flow.md): battles: setups, decks and hands, scene slots, the order of a turn, and the rules.
 - [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP (also fully headless), with a test log.
 
 ## Tools

@@ -16,6 +16,11 @@
 //! default); the tutorial's scene 52 uses --lip 4. --line plays talk line N of a character instead: its scene
 //! and lip-sync line come from the line files (the tutorial: --line TUB:49).
 //! Frames go to DIR/frame_NNNN.png, or to a window with --window.
+//!
+//!   bake_engine --data <BakeData dir> --battle CH:BT | other:N
+//!
+//! --battle plays a battle's decks with the battle rules and prints each card, the bar and the gauges.
+mod battle;
 mod formats;
 mod render;
 mod scene;
@@ -149,6 +154,60 @@ impl Data {
         }
         let lip = (line.lip >= 0).then(|| format!("{}:{}", line.lip, line.row));
         (format!("{table}:{s0}"), lip)
+    }
+
+    /// --battle CH:BT | other:N: plays the battle's two decks with the battle rules and prints every card as
+    /// CHR:LINE (render one with --line CHR:LINE), its type factor, the bar and both gauges.
+    /// port-only: the CPU's AI and the shuffle are not known yet, so both sides play their deck in table order,
+    /// side 1 first (as in the traced battles); specials and the tutorial's lessons are not played.
+    fn battle(&self, arg: &str) {
+        let eb = &self.registry.0;
+        let s = battle::setup(eb, arg);
+        let deck = |side: usize| {
+            let (file, col) = match (side, s.other) {
+                (1, o) if o >= 0 => (battle::OTHER_DECKS[o as usize], 0),
+                (1, _) => battle::story_deck(eb, s.chapter, s.battle).expect("opponent deck"),
+                // chapter 0 deals the next battle's deck to the player; later ones use the save's deck
+                _ if s.chapter == 0 && s.other < 0 => {
+                    battle::story_deck(eb, 0, s.battle + 1).expect("player deck")
+                }
+                _ => panic!("side 0 plays the player's own deck (save data), not known yet"),
+            };
+            let cards = battle::deck(&self.file(file), col);
+            cards.into_iter().filter(|&c| c >= 0).collect::<Vec<_>>()
+        };
+        let decks = [deck(0), deck(1)];
+        let lines = s.chr.map(|c| talk_lines(&self.file(TALK_LINES[c])));
+        let text = s.chr.map(|c| strings(&self.file(TALK_TEXT[c])));
+        let name = s.chr.map(|c| BATTLE[c]);
+        let tutorial = if s.tutorial { ", a tutorial" } else { "" };
+        println!("{} (side 0) vs {} (side 1){tutorial}", name[0], name[1]);
+        let mut b = battle::Battle::new(s.chr);
+        let (mut next, mut side) = ([0, 0], 1);
+        while b.winner().is_none() {
+            if next[0] >= decks[0].len() && next[1] >= decks[1].len() {
+                b.out_of_cards();
+                println!("both out of cards");
+                break;
+            }
+            if let Some(&card) = decks[side].get(next[side]) {
+                next[side] += 1;
+                let n = card as usize + battle::first_card_line(s.chr[side]);
+                let l = &lines[side][n];
+                let f = b.play(side, l);
+                let t = usize::try_from(l.text - 1)
+                    .ok()
+                    .and_then(|t| text[side].get(t))
+                    .map_or(String::new(), |t| t.replace('\n', " "));
+                println!(
+                    "{}:{n:<3} type {} x{f:.1}  bar {:>5}  gauge {:>4} {:>4}  {t}",
+                    name[side], l.kind, b.bar, b.gauge[0], b.gauge[1]
+                );
+            }
+            side ^= 1;
+        }
+        let w = b.winner().unwrap();
+        println!("side {w} ({}) wins", name[w]);
     }
 
     /// Side 0's lip-sync line "ID[:ROW]": ID indexes the character's clipper list (registry categories 0x0C-0x15,
@@ -286,6 +345,7 @@ struct Args {
     role: usize,
     lip: Option<String>,
     line: Option<String>,
+    battle: Option<String>,
     frames: Option<u32>,
     start: f32,
     out: String,
@@ -306,6 +366,7 @@ fn args() -> Args {
         role: 0,
         lip: None,
         line: None,
+        battle: None,
         frames: None,
         start: 0.0,
         out: "frames".into(),
@@ -348,6 +409,7 @@ fn args() -> Args {
             "--role" => a.role = v().parse().unwrap(),
             "--lip" => a.lip = Some(v()),
             "--line" => a.line = Some(v()),
+            "--battle" => a.battle = Some(v()),
             "--frames" => a.frames = Some(v().parse().unwrap()),
             "--start" => a.start = v().parse().unwrap(),
             "--out" => a.out = v(),
@@ -725,6 +787,10 @@ fn gpu() -> (wgpu::Device, wgpu::Queue) {
 fn main() {
     let mut a = args();
     let data = Data::load(&a.data);
+    if let Some(b) = &a.battle {
+        data.battle(b);
+        return;
+    }
     if let Some(l) = a.line.clone() {
         (a.scene, a.lip) = {
             let (scene, lip) = data.talk_line(&l);

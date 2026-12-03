@@ -36,7 +36,8 @@ pub fn amb_entries(d: &[u8]) -> Vec<&[u8]> {
 
 /// The EBOOT's file registry: category -> list of file IDs (FUN_00005fec). Static address 0x174E14, file
 /// offset = static + 0xC0 in the decrypted ELF.
-pub struct Registry(Vec<u8>);
+/// The decrypted EBOOT; its file registry (category, index) -> file ID.
+pub struct Registry(pub Vec<u8>);
 impl Registry {
     pub fn new(eboot: Vec<u8>) -> Self {
         Registry(eboot)
@@ -617,6 +618,7 @@ pub fn bsk_motions(d: &[u8]) -> Vec<Option<(u16, Vec<FaceKey>)>> {
 }
 
 /// One talk line: a 0x7E-byte record of a character's line file (u32 count, then records; FUN_0004adb0).
+#[derive(Default)]
 pub struct TalkLine {
     /// +0x08: 1-based index into the character's text file
     pub text: i16,
@@ -629,7 +631,16 @@ pub struct TalkLine {
     pub common: i16,
     /// +0x78 movie (registry category 28), -1 none
     pub movie: i16,
+    /// battle (docs/battle-flow.md#the-rules): +0x12 type, +0x14 strength (bar), +0x16 power (gauge)
+    pub kind: i16,
+    pub strength: i16,
+    pub power: i16,
+    /// strength in percent against each battle character (FUN_0004d150; index 9 is unused: 100)
+    pub against: [i16; 12],
 }
+
+/// line record offset of the strength percentage against each battle character
+const AGAINST: [usize; 12] = [0x28, 0x2E, 0x34, 0x40, 0x46, 0x3A, 0x4C, 0x5E, 0x64, 0, 0x52, 0x58];
 
 pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
     let s = |r: usize, o: usize| u16_at(d, r + o) as i16;
@@ -643,6 +654,10 @@ pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
             scene: s(r, 0x74),
             common: s(r, 0x76),
             movie: s(r, 0x78),
+            kind: s(r, 0x12),
+            strength: s(r, 0x14),
+            power: s(r, 0x16),
+            against: AGAINST.map(|o| if o == 0 { 100 } else { s(r, o) }),
         })
         .collect()
 }

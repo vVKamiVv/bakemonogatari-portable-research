@@ -213,6 +213,9 @@ played by `battle_trace.py --auto --no-tutorial`. It took 14 rounds and TUB won:
 - **The end:** TUB's next normal card took the bar to −1000. +0x4DC became 1 (side 1 won) and slot 14 played
   TUB's line 18.
 
+The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
+`bake_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
+
 ## Not yet known
 
 - The special's button steps (which buttons, how the game judges them), choices 2 and 5, and the bonus rules in
