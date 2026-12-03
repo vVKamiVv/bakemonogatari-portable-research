@@ -91,6 +91,10 @@ file 2, 40–45 → file 3.
 `SCENE_PRESET` takes its preset number modulo the preset count. −1 = random among the first 40, except the
 first random pick of a battle, which is preset 0.
 
+`RANDOM_MOTION` calls `FUN_0004fc64` with its row's preset (71 in every `random_motion_<chr>.bin`) without the
+modulo ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)). Preset 71 keeps the camera (−1) and sets a
+layout (CLS: layout 9). HAV has only 11 presets; what the game does there is not yet known.
+
 ## Checked in the running game
 
 In the tutorial (stage 1, CLS, PPSSPP, 2026-12-02):

@@ -6,7 +6,8 @@ A camera file holds **shots**: animated eye position, target, roll and field of 
 - `CAM_<STAGE>_{M,P}_{CHR,STG}.amc`: each stage's four files (see the stage's camera ranges in
   [stage-format.md](stage-format.md)).
 - `<CHR>_EX.amc`: per-character shots for `CAMERA_ANIM`.
-- `CHR_RND.amc`: the shots of random motions, placed relative to the character.
+- `CHR_RND.amc`: the shots of random motions (`RANDOM_MOTION`), placed relative to the character. 14 shots:
+  0–3 run 76 frames, 4–7 2, 8–10 6, 11 36, 12 35, 13 20.
 
 `tools/scripts/amc_dump.py CAMERA.amc [SHOT FRAME]` lists the shots or prints one shot's camera at a frame.
 
@@ -42,14 +43,20 @@ Shots run 2–400 frames. FOVs are mostly 20–45° (30° is the most common). 4
   At f ≥ frames − 1 the last key holds, and the FOV is then clamped to 5–175°.
 - The camera object keeps the frame at +0x110 and the speed at +0x10C (1). It samples, then adds the speed. At
   the shot's length (+0x114) it stops on the last frame and flags the shot done (+0x118).
-- **Anchor:** the sampled eye (and target) are multiplied by a base matrix (+0x890). It is identity for scene
-  and stage shots. For random-motion shots it is the character's world matrix: in the tutorial,
-  Hanekawa's was turned 45° and moved to x = −5.
-- **Target lock** (+0x980): when set, the file's target is ignored and the previous target is kept. Random-motion
-  shots set it when the motion's camera entry asks for it.
+- **Anchor:** a base matrix (+0x890). `FUN_0000be58` applies it to the eye and target only when it builds the
+  view (`FUN_0000b744`). It is identity for scene and stage shots. For random-motion shots it is the character's
+  world matrix, copied when the shot starts (`FUN_0000b1ac`): in the tutorial, Hanekawa's was turned 45° and
+  moved to x = −5.
+- **Target lock** (+0x980): when set, the file's target is ignored. Random-motion shots set it when the row's
+  +0x40 is 0; the random-motion task then eases the target towards the character's face, and `FUN_0000b678` sets
+  it and rebuilds the view with the last eye, roll and FOV
+  ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)).
+- **End of a shot:** when the frame reaches the shot's length, `FUN_0000be58` calls `FUN_0000b1ac(cam, 0, …)`,
+  which clears the shot (+0x11C = 0, lock 0, identity anchor); the view holds.
 - The view is a look-at from eye to target, with the roll and FOV converted to degrees. A height offset (+0x884)
-  is added to both y values.
-- Output in the camera object: eye +0x90, target +0xA0, roll +0xC0, FOV +0xC4.
+  is added to both y values. `FUN_0000b744` stores the roll and FOV in degrees at +0x7C / +0x80.
+- Output in the camera object: eye +0x90, target +0xA0 (the raw sample, without the anchor), roll +0xC0,
+  FOV +0xC4.
 - **Timing:** a shot started at scene frame t shows its frame f − t at scene frame f (the frame counter at +0x110
   is advanced after sampling). Live, in Hanekawa's scene 52, the camera at scene frames 15 and 35 equalled the
   decoder at shot frames 15 and 35 to 4 decimals.
@@ -95,8 +102,14 @@ In every sample, the game's eye, roll and FOV equal `amc_dump.sample` at the sto
 after sampling) to 4 decimals. The target matched too when the lock was off. The ID table in RAM had the same
 bytes as ID08072.
 
+PPSSPP, the tutorial match as a normal battle, 2026-12-03 ([testing.md](testing.md), test 27): random-motion rows
+with cameras 151–153 started `CHR_RND.amc` shots 0–2 with lock 1 and anchor translation (−5, 0, 0) (Araragi, in
+the side 0 slot). The eye at +0x90 equalled the shot's unanchored sample in 3 of 3. Rows with cameras 155–157
+(2-frame shots) were already cleared 0.3 s later.
+
 ## Not yet known
 
 - 94 of the 158 files have no name: the three stages missing from the name list, and others.
 - The second camera object at `*(0x175270) + 0x9A0`, and how `CAMERA_ANIM`'s mode and duration end a shot.
+- The flag at camera +0x104 for a random motion's last shot.
 - The exact view matrix (roll direction, the orbit form at +0x70–0x80) beyond "look-at with roll".

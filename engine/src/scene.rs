@@ -34,6 +34,8 @@ pub struct Cast {
     /// per motion number: motion list index and face keys
     pub bsk: Vec<Option<(u16, Vec<FaceKey>)>>,
     pub files: Vec<u32>,
+    /// `random_motion_<chr>.bin` rows (RANDOM_MOTION, docs/scene-opcodes.md#random_motion)
+    pub random: Vec<Vec<i32>>,
 }
 
 impl Cast {
@@ -109,6 +111,10 @@ pub enum Cam {
         t0: i32,
         start: f32,
         still: Option<f32>,
+        /// matrix the shot's eye and target are placed with (camera+0x890; a character's for random motions)
+        anchor: Mat4,
+        /// the side whose face the target follows instead of the file's target (camera+0x980)
+        lock: Option<usize>,
     },
     /// the orbit camera set by the eye/target/FOV commands
     Fixed(CameraState),
@@ -179,6 +185,20 @@ fn mirror(p: Vec3, m: Mat4) -> Vec3 {
     f.transform_point3(l)
 }
 
+/// A running RANDOM_MOTION (the 0x70-byte task, FUN_0005fd3c / FUN_0005fc68): one row of the side's
+/// `random_motion_<chr>.bin`, its motions and camera shots played one after another.
+pub struct Random {
+    pub side: usize,
+    row: Vec<i32>,
+    /// next motion / camera shot of the row (0-4), -1 = done
+    motion: i32,
+    shot: i32,
+    /// scene frame it started
+    pub t0: i32,
+    /// row +0x40 == 0: the camera target follows the face, eased by 1/16 a frame (FUN_0005ff10)
+    pub lock: bool,
+}
+
 /// The talk script's lip-sync line for side 0's `VOICE_START` (player+0x58 clipper id, +0x5C mouth row).
 pub struct Lip {
     pub levels: Vec<(i16, i8)>,
@@ -208,6 +228,13 @@ pub struct Player {
     pub lip: Option<Lip>,
     /// scene frame the voice (and its lip-sync) started
     pub voice_t0: Option<i32>,
+    /// per side: the random number a RANDOM_MOTION row is picked with (player+0x38 / +0x3C)
+    pub rand: [u32; 2],
+    /// RANDOM_MOTION's default category (FUN_0005c564): table ID08180 for side 0, ID08188 for side 1, at the row
+    /// the talk line gives (`random_rows`, player+0x64 / +0x68; -1 = none) and the side's battle character column
+    pub random_cats: [Vec<Vec<i32>>; 2],
+    pub random_rows: [i32; 2],
+    pub random: Option<Random>,
 }
 
 impl Player {
@@ -226,8 +253,55 @@ impl Player {
                 t0,
                 start,
                 still,
-            } => self.cams[&file].sample(shot, still.unwrap_or(start + (f - t0) as f32)),
+                anchor,
+                ..
+            } => {
+                let c = self.cams[&file].sample(shot, still.unwrap_or(start + (f - t0) as f32));
+                CameraState {
+                    eye: anchor.transform_point3(c.eye),
+                    target: anchor.transform_point3(c.target),
+                    ..c
+                }
+            }
         }
+    }
+
+    /// The side whose face the camera target follows, if the playing shot is locked.
+    pub fn locked(&self) -> Option<usize> {
+        match self.cam {
+            Cam::Anim { lock, .. } => lock,
+            Cam::Fixed(_) => None,
+        }
+    }
+
+    /// The characters swap list sides (the next scene's speaker is the other one).
+    pub fn swap(&mut self) {
+        self.actors.swap(0, 1);
+        self.casts.swap(0, 1);
+        if let Cam::Anim { lock, .. } = &mut self.cam {
+            *lock = lock.map(|s| s ^ 1);
+        }
+    }
+
+    /// Starts the next scene's commands where this one ended: whatever plays keeps playing, its frames counted
+    /// from the new scene's frame 0. shortcut: the random-motion task ends with its scene (not yet known whether
+    /// the game keeps it)
+    pub fn next_scene(&mut self, cmds: Vec<Cmd>, by: i32) {
+        self.cmds = cmds;
+        for a in &mut self.actors {
+            let mut p = a.play.as_mut();
+            while let Some(play) = p {
+                play.t0 -= by;
+                p = play.from.as_deref_mut();
+            }
+        }
+        if let Cam::Anim { t0, .. } = &mut self.cam {
+            *t0 -= by;
+        }
+        for t in &mut self.tasks {
+            t.t0 -= by;
+        }
+        (self.voice_t0, self.random) = (None, None);
     }
 
     pub fn start_camera(
@@ -245,7 +319,53 @@ impl Player {
             t0: f,
             start,
             still,
+            anchor: Mat4::IDENTITY,
+            lock: None,
         };
+    }
+
+    /// FUN_0004fc64: a stage preset's layout and camera. shortcut: the number is taken modulo the preset count
+    /// (RANDOM_MOTION passes 71, past HAV's 11 presets)
+    fn set_preset(&mut self, p: i32, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
+        self.preset = p.rem_euclid(self.preset_cams.len() as i32) as usize;
+        if let Some((file, shot, still)) = self.preset_cams[self.preset] {
+            self.start_camera(file, (shot, f, 0.0, still), load);
+        }
+    }
+
+    /// The random-motion task's next motion (FUN_000600f4) or camera shot (FUN_0006024c): row words 6-10 /
+    /// 1-5. A motion plays once, the last one (next word < 0) loops. Shots are `CHR_RND.amc` shots placed with
+    /// the character's matrix at their start.
+    fn random_next(&mut self, motion: bool, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
+        let Some(r) = &mut self.random else { return };
+        let (i, base) = if motion {
+            (&mut r.motion, 6)
+        } else {
+            (&mut r.shot, 1)
+        };
+        // FUN_0005fc68 runs it while 0 <= i < 5; rows are 18 words (int_table)
+        let Some(k) = usize::try_from(*i).ok().filter(|&k| k < 5) else {
+            return;
+        };
+        let v = r.row[base + k];
+        if v < 0 {
+            return;
+        }
+        let last = k + 1 < 5 && r.row[base + k + 1] < 0;
+        *i = if last { -1 } else { *i + 1 };
+        let (s, lock) = (r.side, r.lock);
+        if motion {
+            self.play(s, v, f, (last, 0.0, 0.0), load);
+        } else if let Some(&Some((file, shot))) = self.cam_anims.get(v as usize) {
+            // shortcut: the last shot's flag (camera+0x104) is not decoded; the shot holds its last frame
+            self.start_camera(file, (shot, f, 0.0, None), load);
+            if let Cam::Anim {
+                anchor, lock: l, ..
+            } = &mut self.cam
+            {
+                (*anchor, *l) = (self.actors[s].world, lock.then_some(s));
+            }
+        }
     }
 
     /// Runs scene frame f (-1 = the setup pass): its commands, then the running interpolations.
@@ -253,6 +373,30 @@ impl Player {
         let due: Vec<Cmd> = self.cmds.iter().filter(|c| c.start == f).copied().collect();
         for c in due {
             self.run(c, f, load);
+        }
+        // the random-motion task (FUN_0005fc68): the next motion once the character's has ended
+        // (FUN_000269a0), the next shot once the camera's is done (camera+0x118)
+        if let Some(s) = self.random.as_ref().map(|r| r.side) {
+            let ended = self.actors[s].play.as_ref().is_some_and(|p| {
+                !p.looped && p.frame(f - 1, p.frames) >= p.frames.saturating_sub(1) as f32
+            });
+            let shot_done = match self.cam {
+                Cam::Anim {
+                    file,
+                    shot,
+                    t0,
+                    start,
+                    still: None,
+                    ..
+                } => start + (f - t0) as f32 >= self.cams[&file].frames(shot) as f32,
+                _ => false,
+            };
+            if ended {
+                self.random_next(true, f, load);
+            }
+            if shot_done {
+                self.random_next(false, f, load);
+            }
         }
         // the character update (FUN_0002abec, then FUN_000262d8): face keys of the motion's current frame,
         // then the motion advances
@@ -516,15 +660,57 @@ impl Player {
             }
             // SCENE_PRESET (side 0 only): a0 preset, a1 alt; -1 = random
             0x2E if side == 0 => {
-                let n = self.preset_cams.len() as i32;
-                let mut p = alt(a[0], a[1]) as i32 % n;
+                let mut p = alt(a[0], a[1]) as i32 % self.preset_cams.len() as i32;
                 if p == -1 {
                     p = 0; // shortcut: the game's first random pick is 0; later random picks are not reproduced
                 }
-                self.preset = p as usize;
-                if let Some((file, shot, still)) = self.preset_cams[self.preset] {
-                    self.start_camera(file, (shot, f, 0.0, still), load);
+                self.set_preset(p, f, load);
+            }
+            // RANDOM_MOTION (side 0 only, FUN_000533a4): a0 side (absolute), a1 category (< 0: the default),
+            // a2 keep the other side visible. Picks row rand % n among the side's rows of that category, shows
+            // its face, starts its first motion and shot, then the row's stage preset.
+            // shortcut: the category swap for character model 0x1D (category 3 -> 0xD, else 0xE) is skipped;
+            // the engine draws base models only
+            0x39 if side == 0 => {
+                let s = (a[0] != 0.0) as usize;
+                let Some(cast) = self.casts[s].as_ref() else {
+                    return;
+                };
+                let cat = match a[1] as i32 {
+                    c if c >= 0 => c,
+                    _ => match usize::try_from(self.random_rows[s])
+                        .ok()
+                        .and_then(|r| self.random_cats[s].get(r)?.get(cast.chr))
+                    {
+                        Some(&c) if c >= 0 => c,
+                        _ => return, // the game's "not found random motion category"
+                    },
+                };
+                let rows: Vec<&Vec<i32>> = cast.random.iter().filter(|r| r[0] == cat).collect();
+                if rows.is_empty() {
+                    return;
                 }
+                let row = rows[self.rand[s] as usize % rows.len()].clone();
+                self.actors[s].visible = true;
+                self.actors[s ^ 1].visible = a[2] != 0.0;
+                // FUN_00028198 / FUN_0002822c: the upper face and the mouth
+                for (part, &v) in [2, 3].iter().zip(&row[11..13]) {
+                    if v >= 0 {
+                        self.actors[s].face[*part] = v;
+                    }
+                }
+                let preset = row[17];
+                self.random = Some(Random {
+                    side: s,
+                    lock: row[16] == 0,
+                    row,
+                    motion: 0,
+                    shot: 0,
+                    t0: f.max(0),
+                });
+                self.random_next(true, f.max(0), load);
+                self.random_next(false, f.max(0), load);
+                self.set_preset(preset, f, load);
             }
             _ => {}
         }

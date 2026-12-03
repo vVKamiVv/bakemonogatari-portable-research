@@ -19,8 +19,8 @@ Scenes are lists of 0x30-byte commands (layout in [formats.md](formats.md#scene-
   and moves on; the player does not loop or wait for input. *Checked in-game.*
 - **Frame rate:** one scene frame per game frame, 30 per second (a 90-frame scene lasted 3 s in-game).
 - **Playing scenes natively:** the PC engine's scene interpreter (`engine/src/scene.rs`, [engine.md](engine.md))
-  runs the motion, placement, visibility, camera and preset commands, and matches the game frame for frame in
-  Hanekawa's scene 52.
+  runs the motion, placement, visibility, camera, preset and random-motion commands, and matches the game frame
+  for frame in Hanekawa's scene 52.
 - **Durations:** a "dur" argument is a frame count. A value ≤ 0 applies the change at once. A value > 0
   starts a task (linked into `player+0xA8`) that interpolates linearly over that many frames.
 - **Camera cancel:** every camera command first cancels running camera animations (0x28, 0x42).
@@ -53,7 +53,7 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 | 04 | 105 | `MOTION_PLAY` | a0 motion index, a1 mode, a2 blend frames | mode 0 = play once and hold the last frame, any other value = loop; blend = cross-fade from the previous motion over that many frames (≤ 1 = cut) | H (via 1D ✓) |
 | 1D | 340 | `MOTION_PLAY_EX` | a0 motion, a1 alt motion for role 1 (≥0), a2 blend, a3 mode, a4 start frame | mode/blend as 04. In-game: blend 30 ran a 30-frame cross-fade; mode 0 played frames 0→50 and held 50 | H ✓ |
 | 3C | 113 | `MOTION_PLAY_TABLE` | a0 side (absolute: 0 or 1, not relative to the scene's side), a1 row of the motion table (ID08076), a2 alt row for role 1, a3 blend, a4 mode, a5 start, a6 random start | mode/blend as 04; a6 = 1: start at a random frame. Motion indices → files: [motion-format.md](motion-format.md#which-motion-a-scene-plays) | H ✓ |
-| 39 | 32 | `RANDOM_MOTION` | a0 side, a1 category (<0 = default), a2 keep other actor visible | *side0*; up to 5 motions + face + camera preset; error "not found random motion category" | H |
+| 39 | 32 | `RANDOM_MOTION` | a0 side (absolute), a1 category (<0 = default), a2 keep the other side visible | *side0*; picks a row of the side's `random_motion_<chr>.bin`: face, up to 5 motions and 5 `CHR_RND.amc` shots, then a stage preset; error "not found random motion category". See [below](#random_motion-0x39). In-game: the category and row matched 14 of 14 calls | H ✓ |
 | 02 | 0 | `CHAR_SET_POS` | a0–a2 xyz, a3 dur, a4 relative, a5 other side | | H |
 | 1E | 326 | `CHAR_SET_POS_EX` | a0 target selector, a1–a3 offset, a4 frame, a5 mirror, a6 dur | | H ✓ |
 | 17 | 0 | `CHAR_SET_ROT` | a0–a2 degrees XYZ, a3 other side | absolute | H |
@@ -125,6 +125,62 @@ frame. (Static analysis: high confidence; in-game: consistent, but not a clean A
 | 3B | 1 | `STAGE_ROT_Y` | a0 degrees per frame, a1 frames (≤ 0: a0 is the angle, set at once) | *side0*; turns the stage, actors included, about the vertical axis (stage+0x5A08, added to the stage's Y rotation); back to 0 when done. In-game (MYO 58, overhead shot): 0.25 (31° over 125 frames) vs 1.57 gave clearly different turns | H ✓ |
 | 33 | 0 | `SET_CLEAR_COLOR` | a0–a3 RGBA | | M |
 
+## RANDOM_MOTION (0x39)
+
+Decoded from the EBOOT (module addresses, base 0x08804000); checked live in the tutorial match
+([testing.md](testing.md), test 27).
+
+**Files** `rom/database/random_motion_<chr>.bin`, 11 files: u32 count, then 0x48-byte rows of 18 s32.
+
+| Offset | Meaning |
+|---|---|
+| +0x00 | category |
+| +0x04–0x14 | up to 5 `CAMERA_ANIM` ids (ID08072), −1 = none. All are 151–164: `CHR_RND.amc` shots |
+| +0x18–0x28 | up to 5 motion indices (the same motion numbers as `MOTION_PLAY`) |
+| +0x2C | upper-face pattern, −1 = keep |
+| +0x30 | mouth pattern, −1 = keep |
+| +0x34–0x3C | target offset in the face node's space (0 in every file) |
+| +0x40 | ≠ 0: no target lock (only some KRN rows are 1) |
+| +0x44 | stage preset (71 in every file) |
+
+Rows are sorted by category. The categories are 0–6 (KAN also 13 and 14). `FUN_000656b4` loads the file for each
+battle side (character database row +0x14, database category 7) to `*(0x177B38) + 0x90 + side × 0x3C` (rows
++0x24, count +0x28).
+
+**The command** (`FUN_000533a4`, side 0's list only): a0 side (absolute), a1 category (< 0 = the default), a2
+≠ 0 keeps the other side visible, else it is hidden. The own side is shown.
+
+**Default category** (`FUN_0005c564`): side 0 reads table ID08180 (7 rows) at row player+0x64, side 1 table
+ID08188 (49 rows) at row player+0x68. Both tables are a u32 count and rows of 12 s32; the column is the
+character's battle index (char+0x1C). Row 0 is all −1: the game prints "not found random motion category" and
+nothing plays.
+
+- ID08180 rows 1–6 are categories 0, 1, 2, 4, 5, 6 for every character.
+- ID08188: in the lines seen, row = 1 + speaker × 4 + (side 0's row − 1).
+- The rows come from the talk line: line +0x6A → player +0x64, +0x6C → +0x68 (`FUN_00031a94` → `FUN_00055b10`
+  → scene descriptor words 0xD/0xE → `FUN_0004df48`; [talk-lines.md](talk-lines.md)).
+- With character model 0x1D (char+0x20) the category is swapped: 3 → 0xD, else 0xE.
+
+**Row pick:** index = player+0x38 (side 0) or +0x3C (side 1) modulo the number of rows of that category. The
+preload pass stores it at player+0x980 / +0x984 (float). Where +0x38 / +0x3C come from is not yet known.
+
+**The task** (0x70 bytes; `FUN_0005fb64`, `FUN_0005fd3c`, each frame `FUN_0005fc68`):
+
+- sets the upper face and the mouth;
+- plays the motions in order, the next when the current one has ended (`FUN_000269a0`), with blend 0. The last
+  one (the one before a −1) loops;
+- plays the camera shots in order, the next when the camera's done flag (camera +0x118) is set. Each shot is a
+  `CHR_RND.amc` shot, anchored with the character's matrix copied at its start (`FUN_0000b1ac`). With row +0x40
+  = 0 the target lock (camera +0x980) is set.
+
+The handler then applies the row's stage preset (`FUN_0004fc64`, without the modulo of `SCENE_PRESET`). Preset 71
+keeps the camera (−1) and sets a layout (CLS: layout 9).
+
+**Target lock:** the target starts at the face point (node slot 0 of char+0x38, `FUN_00028638`) plus the row's
+offset (mirrored for side 1). Each frame it moves 1/16 of the way to that point (`FUN_0005ff10`; `DAT_00177810` =
+16.0). `FUN_0000b678` sets the target and rebuilds the view with the last eye, roll and FOV
+([camera-format.md](camera-format.md#playing-a-shot)).
+
 ## Checked in the running game
 
 ✓ in the tables = changed live in PPSSPP, and the result matched. The method and log are in
@@ -133,11 +189,11 @@ files.
 
 All 35 opcodes that the scene files use have run in-game.
 
-- **Effect confirmed (A/B or live state), 16:** 01, 16, 1A, 1D (mode, blend; 04 and 3C call the same motion
-  function), 1E, 1F, 20, 21, 24, 27, 28, 2A, 2E, 3A, 3B, 3C (index).
+- **Effect confirmed (A/B or live state), 17:** 01, 16, 1A, 1D (mode, blend; 04 and 3C call the same motion
+  function), 1E, 1F, 20, 21, 24, 27, 28, 2A, 2E, 39 (category, row, shots; live state), 3A, 3B, 3C (index).
 - **Effect seen with the file's arguments, 3:** 2C (particle cloud), 31 (black silhouette), 40 (stage
   pictures).
-- **Ran with the file's arguments, effect not A/B-tested, 16:** 04, 0D, 0F, 1B, 22, 25, 2D, 30, 32, 39, 3D,
+- **Ran with the file's arguments, effect not A/B-tested, 15:** 04, 0D, 0F, 1B, 22, 25, 2D, 30, 32, 3D,
   3F, 42, 44, and the sprite classes 36/37 (consistent, see above).
 - **Never run:** the opcodes with 0 uses.
 

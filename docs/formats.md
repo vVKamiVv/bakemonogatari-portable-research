@@ -59,6 +59,10 @@ All 1,800 scenes (6,468 commands) in the 12 files fit `size = 4 + count × 0x30`
 - `FUN_000656b4` loads, for each of the two participants, their `SCENE_<chr>.amb`,
   `scene_table_<chr>.bin` and `scene_reaction_table_<chr>.bin`, plus the `CMN` versions.
   They are database categories 7/0–38 in the [file registry](file-system.md#the-file-registry-eboot).
+  It also loads each side's `random_motion_<chr>.bin` (11 files, rows of 18 s32): the rows that
+  `RANDOM_MOTION` (0x39) picks from. Its default categories come from the unnamed files ID08180
+  and ID08188 (u32 count, rows of 12 s32, one column per battle index). Both are in
+  [scene-opcodes.md](scene-opcodes.md#random_motion-0x39).
 - A scene's command list is stored at `player + 0x80 + side × 0x1C` (pointer) and
   `+ 0x84` (count).
 - `FUN_00054b3c` → `FUN_00054bdc` is a **preload pass**: before a scene plays, it walks the

@@ -31,13 +31,15 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--scene CHR:N` | play scene N of `SCENE_<CHR>.amb` as side 0; the first `--char` is side 0, the second side 1 |
 | `--role R` | side 0's role (0 or 1; side 1 gets the other). Role 1 uses the commands' alternate and mirror arguments |
 | `--lip ID[:ROW]` | the lip-sync line of the scene's voice, which the talk line picks (not the scene): index in side 0's `rom/clipper` list and mouth row (default 0). Scene 52 of the tutorial: `--lip 4` |
-| `--line CHR:N` | play talk line N of a character ([talk-lines.md](talk-lines.md)) instead of `--scene`/`--lip`: its scene (own or common) and lip-sync line come from the line files. Prints the line's text, voice and movie. The character must be the first `--char`. The tutorial: `--line TUB:49` |
+| `--line CHR:N` | play talk line N of a character ([talk-lines.md](talk-lines.md)) instead of `--scene`/`--lip`: its scene (own or common) and lip-sync line come from the line files. Prints the line's text, voice and movie, and gives `RANDOM_MOTION` the line's default-category rows (+0x6A / +0x6C). The character must be the first `--char`. The tutorial: `--line TUB:49` |
 | `--camera FILE:SHOT[:N]` | a shot from `rom/camera/FILE.amc`, optionally anchored to character N |
 | `--eye x,y,z --target x,y,z --fov RAD` | a fixed camera instead |
 | `--frames N --start F` | render N frames. With `--scene`: start at scene frame F, and by default run to the scene's END. Otherwise motions start at their frame F |
 | `--out DIR --scale S` | PNG frames `DIR/frame_NNNN.png` (NNNN = scene frame) at S × 480×272 (S even) |
+| `--seed N` | with `--scene` or `--line`: the random numbers `RANDOM_MOTION` picks its row with (player +0x38 = N, +0x3C = N >> 16), not the game's |
 | `--window` | show it in a window and play in real time (30 frames per second) instead of writing PNGs |
-| `--battle CH:BT [--seed N]` | play a story or other battle with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Combo lines are marked `combo`, each followed by its button sequence and whether it landed. Hands are dealt as in the game: the player draws at random (`--seed` is the random state), the CPU plays its deck in order. Draws nothing; render a card with `--line CHR:LINE`. Battles after chapter 0 and the other battles deal the player a new game's deck (the save's deck 0). A battle is played as a best-of-three match: each round restarts the bar and gauges, side 1 attacks first, and the hands carry over (the last lines played are cleared too; not yet tested). The tutorial as a normal battle: `--battle 0:0`; the other battles: `--battle other:N` |
+| `--battle CH:BT [--seed N]` | play a story or other battle with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Combo lines are marked `combo`, each followed by its button sequence and whether it landed. Hands are dealt as in the game: the player draws at random (`--seed` is the random state), the CPU plays its deck in order. Without `--out` it draws nothing; render a card with `--line CHR:LINE`. Battles after chapter 0 and the other battles deal the player a new game's deck (the save's deck 0). A battle is played as a best-of-three match: each round restarts the bar and gauges, side 1 attacks first, and the hands carry over (the last lines played are cleared too; not yet tested). The tutorial as a normal battle: `--battle 0:0`; the other battles: `--battle other:N` |
+| `--battle CH:BT --out DIR [--frames N] [--seed N]` | also render the match's scenes as one sequence, `DIR/frame_NNNNN.png`: the round's start line (slots 17/18), each card's line and the defender's reply (slot 9), each combo line ([battle-flow.md](battle-flow.md#scene-slots)), on the setup's stage. `--frames` caps the total. The speaker is the scene's side 0, with its battle side as role. One scene is kept for the whole match: when the speaker changes, the characters swap list sides; running motions, the camera and interpolations carry over into the next scene. The random-motion task ends with its scene (not yet known whether the game keeps it). Each scene's random numbers for `RANDOM_MOTION` come from `--seed`, not the game's. The specials' and the battle end's lines and the listener's own scene are not drawn |
 
 ## Structure
 
@@ -46,8 +48,9 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
   `tools/scripts` and the format docs. It also does posing and CPU skinning (`Model::pose`).
 - `src/scene.rs`: the scene interpreter. Each frame it runs the commands that start on it, like the game's
   executor, then advances the running interpolations (the "dur" arguments). It keeps each character's world
-  matrix, visibility and motion, the camera (a shot of a camera file, or the orbit camera), and the stage preset.
-  See below for which commands it runs.
+  matrix, visibility and motion, the camera (a shot of a camera file, or the orbit camera), the stage preset, and
+  the random-motion task (a `random_motion_<chr>.bin` row's motions and `CHR_RND.amc` shots, and the target lock
+  that eases the camera target to the `_EYE` node by 1/16 a frame). See below for which commands it runs.
 - `src/render.rs` and `src/shader.wgsl`: draw world-space triangles with texture, vertex colour, alpha test,
   blending (alpha, or additive for blend function `0xA2`: the stages' sunbeams, see
   [lighting.md](lighting.md#stage-sunlight-additive-parts)) and linear fog, using the material flags, plus the
@@ -70,7 +73,7 @@ Implemented, with the semantics in [scene-opcodes.md](scene-opcodes.md):
 
 | Kind | Opcodes |
 |---|---|
-| motions | `MOTION_PLAY` 04, `MOTION_PLAY_EX` 1D, `MOTION_PLAY_TABLE` 3C (index → file: [motion-format.md](motion-format.md#which-motion-a-scene-plays)) |
+| motions | `MOTION_PLAY` 04, `MOTION_PLAY_EX` 1D, `MOTION_PLAY_TABLE` 3C (index → file: [motion-format.md](motion-format.md#which-motion-a-scene-plays)), `RANDOM_MOTION` 39 (face, motions, shots and preset: [scene-opcodes.md](scene-opcodes.md#random_motion-0x39)) |
 | placement | `CHAR_SET_POS_EX` 1E, `CHAR_SET_ROT_EX` 1F, `CHAR_ROTATE_EX` 20, `SET_FORMATION` 32, `CHAR_VISIBLE` 1A |
 | faces | `FACE_SET` 16, the motions' face keys, and lip-sync from `VOICE_START` 0F ([model-format.md](model-format.md#swappable-parts-faces-and-hands)) |
 | camera | `CAMERA_EYE_REL` 21, `CAMERA_TARGET_REL` 24, `CAMERA_FOV2` 27, `CAMERA_ANIM` 28 |
@@ -126,6 +129,10 @@ where she is drawn ([model-format.md](model-format.md#lip-sync)).
 **Faces:** `FACE_SET(1, 13)` at frame 170 closes Hanekawa's eyes in a smile in both. The face nodes the engine
 finds by name are the ones the game uses (char+0x38…0x48 in RAM).
 
+**Random motions** (2026-12-03, [testing.md](testing.md) test 27): the category and row the game picked matched
+the decoding in 14 of 14 calls. The engine's face point for KYM (the `_EYE` node), (−4.87, 15.06, −0.30), lies
+among the game's eased camera targets (x −4.39 to −5.28, y 14.07 to 15.0, z −0.35 to 0.85).
+
 ## Not done yet
 
 - **Stage brightness:** at scene frames 71–120 the classroom wall is still about 7 % brighter in the game (see
@@ -134,6 +141,8 @@ finds by name are the ones the game uses (char+0x38…0x48 in RAM).
   - culling (all faces are drawn);
   - camera-attached stage parts (skies);
   - part animations;
+  - in `--battle --out`: the specials' and the battle end's lines, the listener's own scene, the setup's models
+    (words 4 and 5), and the game's random numbers for each scene;
   - side 1's lip-sync (`VOICE_START_TABLE` 44, 12 uses), side 1's scene of a talk line (one common scene),
     and the game's random swaps of a few common scenes (131 → 130 three times in ten). The automatic blink is
     not needed: no scene switches it on;
@@ -144,5 +153,8 @@ finds by name are the ones the game uses (char+0x38…0x48 in RAM).
   - `CHAR_ROTATE_EX` turning in the character's own space;
   - `CAMERA_ANIM`'s mode and duration arguments (ignored);
   - random presets after the first;
+  - `RANDOM_MOTION`: the category swap for character model 0x1D is skipped (the engine draws base models only);
+    the last shot's flag (camera +0x104) is not decoded, so shots hold their last frame; the row's preset is
+    taken modulo the preset count (HAV has 11 presets);
   - the order of a frame's interpolations relative to its commands.
 - **Window mode:** `--window` builds but is not yet tested; the checks above run without a window.

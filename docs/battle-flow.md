@@ -314,6 +314,9 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 
 Slots in pairs are side 0, side 1. The line numbers are the ones preloaded for KYM and TUB in the tutorial.
 
+`bake_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9 and each combo line (slot 8) in
+turn ([engine.md](engine.md)); the other slots are not drawn.
+
 ## The round
 
 The battle object (`*(*(0x1764B8) + 4)`) runs a state machine in `FUN_00037390`, with the state at +8. It also

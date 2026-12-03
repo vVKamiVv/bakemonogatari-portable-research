@@ -42,6 +42,8 @@ const BATTLE: [&str; 12] = [
 /// Database files without a name in names_rom.csv: CAMERA_ANIM ids and MOTION_PLAY_TABLE rows.
 const CAMERA_ANIM_TABLE: u32 = 8072;
 const MOTION_TABLE: u32 = 8076;
+/// RANDOM_MOTION's default categories for side 0 and side 1 (FUN_0005c564)
+const RANDOM_CATS: [u32; 2] = [8180, 8188];
 /// Light setups (unnamed database file): u32 count 32, records of 0x118 bytes, two per stage; +4 = ambient RGB.
 const LIGHT_TABLE: u32 = 8140;
 /// Talk line files and their text files by battle index. The game loads the line files by raw file ID
@@ -104,10 +106,17 @@ impl Data {
         self.file(self.id(name))
     }
 
+    /// A scene's commands, "CHR:N" = entry N of `SCENE_<CHR>.amb`.
+    fn scene(&self, sc: &str) -> Vec<scene::Cmd> {
+        let (chr, n) = sc.split_once(':').expect("--scene CHR:N");
+        let amb = self.named(&format!("rom/database/SCENE_{}.amb", chr.to_uppercase()));
+        scene::commands(amb_entries(&amb)[n.parse::<usize>().expect("scene number")])
+    }
+
     /// --line CHR:N: what talk line N of the character plays (FUN_00031a94 -> FUN_000569d8): the scene from the
     /// character's scene table, or the common one when +0x74 < 0, and the lip-sync line and mouth row. Prints it.
     /// shortcut: FUN_000569d8's random swaps of a few common scenes (51/52, 119/128, 130/131) are not reproduced
-    fn talk_line(&self, arg: &str) -> (String, Option<String>) {
+    fn talk_line(&self, arg: &str) -> (String, Option<String>, [i32; 2]) {
         let (chr, n) = arg.split_once(':').expect("--line CHR:N");
         let chr = chr.to_uppercase();
         let b = BATTLE
@@ -154,7 +163,11 @@ impl Data {
             println!("  side 1 also plays scene {s1} (not played here)");
         }
         let lip = (line.lip >= 0).then(|| format!("{}:{}", line.lip, line.row));
-        (format!("{table}:{s0}"), lip)
+        (
+            format!("{table}:{s0}"),
+            lip,
+            line.random_rows.map(i32::from),
+        )
     }
 
     /// --battle CH:BT | other:N: plays the battle with the battle rules and prints every card as CHR:LINE (render
@@ -165,7 +178,7 @@ impl Data {
     /// type matchup, starts a special whenever its gauge is full, lands every press and sequence and wins every
     /// 12-press race; the tutorial's lessons are not played. Side 1 starts, as in every story and other battle
     /// (FUN_000353a4).
-    fn battle(&self, arg: &str, seed: u32) {
+    fn battle(&self, arg: &str, seed: u32) -> (battle::Setup, Vec<(usize, usize)>) {
         let eb = &self.registry.0;
         let s = battle::setup(eb, arg);
         assert_eq!(
@@ -213,6 +226,8 @@ impl Data {
         // starts with the bar and both gauges at 0 and side 1 attacking (FUN_000353a4); the hands carry over.
         // shortcut: the last lines played are cleared between rounds too; not checked
         let mut won = [0; 2];
+        // the (side, talk line) of every scene shown, in order, for --out
+        let mut shown = vec![];
         while won.iter().all(|&w| w < 2) {
             // the CPU's AI record follows the score: [its rounds, its opponent's]
             let ai = battle::ai_record(&self.file(14282), s.chapter, s.battle, [won[1], won[0]])
@@ -220,6 +235,8 @@ impl Data {
             let mut b = battle::Battle::new(s.chr);
             let mut side = 1;
             println!("round {}", won[0] + won[1] + 1);
+            // slots 17/18: the first attacker's system line 8
+            shown.push((1, 8));
             while b.winner().is_none() {
                 // shortcut: a later round with both hands still empty ends at once (bar 0, so side 0 wins it); what
                 // the game does then is not checked
@@ -292,6 +309,7 @@ impl Data {
                         let l = line_of(side, card);
                         let f = b.combo_line(side, l);
                         say(side, card, "combo ", f, &b);
+                        shown.push((side, card as usize + battle::first_card_line(s.chr[side])));
                         // shortcut: the combo stops at a win; the game's check there is not read yet
                         if b.winner().is_some() {
                             break;
@@ -337,6 +355,9 @@ impl Data {
                     hands[side].refill(&mut rng);
                     let f = b.play(side, line_of(side, card));
                     say(side, card, "", f, &b);
+                    // slot 9: the defender's reply, its last system line (KYM 53, TUB 44)
+                    shown.push((side, card as usize + battle::first_card_line(s.chr[side])));
+                    shown.push((side ^ 1, battle::first_card_line(s.chr[side ^ 1]) - 1));
                 }
                 side ^= 1;
             }
@@ -351,6 +372,7 @@ impl Data {
             won[w],
             won[w ^ 1]
         );
+        (s, shown)
     }
 
     /// Side 0's lip-sync line "ID[:ROW]": ID indexes the character's clipper list (registry categories 0x0C-0x15,
@@ -389,6 +411,13 @@ impl Data {
             ))),
             files: (0..n).map(|i| self.registry.get(0x29 + b, i)).collect(),
             bsk,
+            random: int_table(
+                &self.named(&format!(
+                    "rom/database/random_motion_{}.bin",
+                    chr.to_lowercase()
+                )),
+                18,
+            ),
         })
     }
 }
@@ -490,9 +519,13 @@ struct Args {
     line: Option<String>,
     battle: Option<String>,
     seed: u32,
+    /// --line: the line's RANDOM_MOTION category rows (scene player +0x64 / +0x68)
+    random_rows: [i32; 2],
     frames: Option<u32>,
     start: f32,
     out: String,
+    /// --out was given: --battle then renders its scenes
+    out_given: bool,
     scale: u32,
     window: bool,
     layout: Option<usize>,
@@ -512,9 +545,11 @@ fn args() -> Args {
         line: None,
         battle: None,
         seed: 1,
+        random_rows: [-1, -1],
         frames: None,
         start: 0.0,
         out: "frames".into(),
+        out_given: false,
         scale: 2,
         window: false,
         layout: None,
@@ -558,7 +593,7 @@ fn args() -> Args {
             "--seed" => a.seed = v().parse().unwrap(),
             "--frames" => a.frames = Some(v().parse().unwrap()),
             "--start" => a.start = v().parse().unwrap(),
-            "--out" => a.out = v(),
+            "--out" => (a.out, a.out_given) = (v(), true),
             "--scale" => a.scale = v().parse().unwrap(),
             "--window" => a.window = true,
             "--layout" => a.layout = Some(v().parse().unwrap()),
@@ -599,6 +634,8 @@ struct Scene {
     /// --camera's anchor character (free view only; scene cameras are never anchored)
     anchor: Mat4,
     raw_cam: Option<CameraState>,
+    /// the camera target a random motion's locked shot eases towards the face (camera+0xA0)
+    target: Option<Vec3>,
     /// last scene frame stepped
     now: i32,
     /// first frame shown
@@ -686,9 +723,7 @@ impl Scene {
         // scene commands, and the tables they index
         let cmds = a.scene.as_ref().map_or(vec![], |sc| {
             assert_eq!(actors.len(), 2, "--scene needs two --char (side 0, side 1)");
-            let (chr, n) = sc.split_once(':').expect("--scene CHR:N");
-            let amb = data.named(&format!("rom/database/SCENE_{}.amb", chr.to_uppercase()));
-            scene::commands(amb_entries(&amb)[n.parse::<usize>().expect("scene number")])
+            data.scene(sc)
         });
         let cam_anims = int_table(&data.file(CAMERA_ANIM_TABLE), 2)
             .iter()
@@ -741,6 +776,10 @@ impl Scene {
                 .as_ref()
                 .map(|l| data.lip(a.chars[0].split(':').next().unwrap(), l)),
             voice_t0: None,
+            rand: [a.seed, a.seed >> 16],
+            random_cats: RANDOM_CATS.map(|id| int_table(&data.file(id), 12)),
+            random_rows: a.random_rows,
+            random: None,
         };
 
         // camera: --camera FILE:SHOT[:anchor], else the preset's stage camera
@@ -779,6 +818,7 @@ impl Scene {
             sdm,
             anchor,
             raw_cam: a.raw_cam,
+            target: None,
             now: -1,
             first,
         }
@@ -794,15 +834,26 @@ impl Scene {
         while self.now < f {
             self.now += 1;
             self.player.step(self.now, &|id| data.file(id));
-        }
-        for a in &self.player.actors {
-            // the playing motion and the ones it is still fading from
-            let mut p = a.play.as_ref();
-            while let Some(play) = p {
-                self.motions
-                    .entry(play.file)
-                    .or_insert_with(|| Motion::parse(&data.file(play.file)));
-                p = play.from.as_deref();
+            for a in &self.player.actors {
+                // the playing motion and the ones it is still fading from
+                let mut p = a.play.as_ref();
+                while let Some(play) = p {
+                    self.motions
+                        .entry(play.file)
+                        .or_insert_with(|| Motion::parse(&data.file(play.file)));
+                    p = play.from.as_deref();
+                }
+            }
+            // FUN_0005ff10: from the face's point at the task's start, the target moves 1/16 of the way a frame
+            // (DAT_00177810 = 16.0). The row's offset (+0x34..+0x3C) is 0 in every file
+            let lock = self.player.random.as_ref().filter(|r| r.lock);
+            if let Some((side, t0)) = lock.map(|r| (r.side, r.t0))
+                && let Some(p) = self.face(side, self.now)
+            {
+                self.target = Some(match self.target {
+                    Some(t) if t0 != self.now => t + (p - t) / 16.0,
+                    _ => p,
+                });
             }
         }
         let l = self.current_layout();
@@ -812,9 +863,31 @@ impl Scene {
         }
     }
 
+    /// Where a character's face is at scene frame f: node slot 0 of char+0x38 (`_EYE`), FUN_00028638.
+    fn face(&self, s: usize, f: i32) -> Option<Vec3> {
+        let (model, state) = (&self.actors[s].model, &self.player.actors[s]);
+        let pose = state
+            .play
+            .as_ref()
+            .map(|p| self.pose(model, p, f))
+            .unwrap_or_default();
+        let node = model.pose(&pose).0[model.parts[0]?];
+        Some(state.world.transform_point3(node.w_axis.truncate()))
+    }
+
+    /// The characters swap list sides, with their models and shade maps.
+    fn swap(&mut self) {
+        self.player.swap();
+        self.actors.swap(0, 1);
+        self.sdm.swap(0, 1);
+    }
+
     fn camera(&self, f: i32) -> CameraState {
         self.raw_cam.unwrap_or_else(|| {
-            let c = self.player.camera(f);
+            let mut c = self.player.camera(f);
+            if let (Some(_), Some(t)) = (self.player.locked(), self.target) {
+                c.target = t;
+            }
             CameraState {
                 eye: self.anchor.transform_point3(c.eye),
                 target: self.anchor.transform_point3(c.target),
@@ -933,13 +1006,17 @@ fn gpu() -> (wgpu::Device, wgpu::Queue) {
 fn main() {
     let mut a = args();
     let data = Data::load(&a.data);
-    if let Some(b) = &a.battle {
-        data.battle(b, a.seed);
+    if let Some(b) = a.battle.clone() {
+        let (setup, shown) = data.battle(&b, a.seed);
+        if a.out_given {
+            render_battle(&mut a, &data, &setup, &shown);
+        }
         return;
     }
     if let Some(l) = a.line.clone() {
         (a.scene, a.lip) = {
-            let (scene, lip) = data.talk_line(&l);
+            let (scene, lip, rows) = data.talk_line(&l);
+            a.random_rows = rows;
             (Some(scene), lip)
         };
     }
@@ -950,26 +1027,88 @@ fn main() {
     let (device, queue) = gpu();
     let mut r = render::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
     let mut scene = Scene::build(&a, &data, &mut r);
+    let frames = a.frames.unwrap_or(if a.scene.is_some() {
+        (scene.player.length() - scene.first + 1).max(1) as u32
+    } else {
+        1
+    });
+    write_frames(&a, &data, &mut r, &mut scene, frames, |f| {
+        format!("frame_{f:04}")
+    });
+    println!("{frames} frames -> {}", a.out);
+}
+
+/// Renders `frames` frames of a scene from its first to `a.out`, each as `name(scene frame)`.png.
+fn write_frames(
+    a: &Args,
+    data: &Data,
+    r: &mut render::Renderer,
+    scene: &mut Scene,
+    frames: u32,
+    name: impl Fn(i32) -> String,
+) {
     std::fs::create_dir_all(&a.out).unwrap();
     let (w, h) = (PSP_W * a.scale, PSP_H * a.scale);
     assert!(
         w * 4 % 256 == 0,
         "--scale must make the width a multiple of 64 (use an even scale)"
     );
-    let frames = a.frames.unwrap_or(if a.scene.is_some() {
-        (scene.player.length() - scene.first + 1).max(1) as u32
-    } else {
-        1
-    });
     for i in 0..frames as i32 {
         let f = scene.first + i;
-        scene.advance_to(&data, f);
+        scene.advance_to(data, f);
         let posed = scene.posed(f);
         let rgba = r.draw_to_image(&scene.frame(f, &posed), w, h);
-        let path = format!("{}/frame_{f:04}.png", a.out);
+        let path = format!("{}/{}.png", a.out, name(f));
         image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
     }
-    println!("{frames} frames -> {}", a.out);
+}
+
+/// --battle with --out: the match's scenes one after another in one frame sequence, as the battle shows them: the
+/// round's start line, each card's line and the defender's reply, each combo line. The speaker is the scene's side 0
+/// with its battle side as role (as the tutorial's TUB line 49 plays). The stage, characters, motions and camera
+/// carry over from one scene to the next, as the common scenes expect (CMN 131 only picks a random motion).
+/// --frames caps the total.
+/// shortcut: the specials' and the battle end's lines are not drawn (which line each character uses there is not
+/// known), nor the listener's own scene (the scene table's side-1 column); models are the base ones, not the
+/// setup's words 4 and 5; each scene's random numbers (player+0x38/+0x3C) come from --seed, not the game's
+fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[(usize, usize)]) {
+    let (device, queue) = gpu();
+    let mut r = render::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
+    let mut rng = battle::Rng(a.seed);
+    let speaker = shown.first().map_or(0, |l| l.0);
+    (a.stage, a.role, a.scene, a.lip) = (s.stage, speaker, None, None);
+    a.chars = vec![
+        BATTLE[s.chr[speaker]].into(),
+        BATTLE[s.chr[speaker ^ 1]].into(),
+    ];
+    let (mut sc, mut speaker, mut n) = (Scene::build(a, data, &mut r), speaker, 0);
+    for &(side, line) in shown {
+        let left = a.frames.map_or(u32::MAX, |f| f.saturating_sub(n));
+        if left == 0 {
+            break;
+        }
+        let me = BATTLE[s.chr[side]];
+        let (scene, lip, rows) = data.talk_line(&format!("{me}:{line}"));
+        let cmds = data.scene(&scene);
+        if side != speaker {
+            sc.swap();
+            speaker = side;
+        }
+        sc.player.next_scene(cmds, sc.now + 1);
+        sc.player.roles = [side, side ^ 1];
+        sc.player.lip = lip.as_ref().map(|l| data.lip(me, l));
+        sc.player.rand = [rng.next(), rng.next()];
+        sc.player.random_rows = rows;
+        sc.now = -1;
+        sc.player.step(-1, &|id| data.file(id));
+        let frames = ((sc.player.length() + 1).max(1) as u32).min(left);
+        let base = n;
+        write_frames(a, data, &mut r, &mut sc, frames, |f| {
+            format!("frame_{:05}", base + f as u32)
+        });
+        n += frames;
+    }
+    println!("{n} frames -> {}", a.out);
 }
 
 mod window {

@@ -36,7 +36,7 @@ A line file is a u32 count, then 0x7E-byte records (`FUN_0004adb0`):
 | 0x04 | 4 × s8 | alphabetical order (the in-game line list; the English patch rewrites it) |
 | 0x08 | s16 | text: 1-based index in the text file |
 | 0x20 | s16 | the patch tool calls it the type (paper/rock/scissors); the battle's type matchup uses +0x12 instead ([battle-flow.md](battle-flow.md#the-rules)) |
-| 0x6A, 0x6C | s16 | copied into the scene request (meaning not known) |
+| 0x6A, 0x6C | s16 | rows of `RANDOM_MOTION`'s default-category tables ID08180 (side 0) and ID08188 (side 1), −1 none; they become player +0x64 / +0x68 ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)). TUB line 8: (5, −1), read live |
 | 0x6E | s16 | voice: index in the 4,020-entry voice list (EBOOT ID array at 0x168418) |
 | 0x70 | s16 | lip-sync line: index in the speaker's `rom/clipper` list, −1 none ([model-format.md](model-format.md#lip-sync)) |
 | 0x72 | s16 | mouth row of the lip-sync table |
@@ -64,7 +64,8 @@ Its table for a role is at `*(0x177B38) + role · 0x3C + 0xC4`.
    common scenes it swaps a few at random: 131 becomes 130 three times in ten; TUK's 51/52 and 119/128 depend
    on other state.
 3. `FUN_00056648` → `FUN_0004df48` start the scene. The scene request's fields go to player+0x50…0x6C: voice
-   +0x54, lip-sync line +0x58, mouth row +0x5C, movie +0x60. `VOICE_START` (0x0F) and `MOVIE_START` (0x3A)
+   +0x54, lip-sync line +0x58, mouth row +0x5C, movie +0x60, and the line's +0x6A / +0x6C at +0x64 / +0x68
+   (scene descriptor words 0xD / 0xE). `VOICE_START` (0x0F), `MOVIE_START` (0x3A) and `RANDOM_MOTION` (0x39)
    use them ([scene-opcodes.md](scene-opcodes.md)).
 
 Most lines use common scenes: 4,107 of 4,255 lines. Common id 30 (scene CMN 131) alone is used by 3,094 lines.

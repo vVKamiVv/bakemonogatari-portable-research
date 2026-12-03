@@ -543,6 +543,10 @@ impl CameraFile {
         CameraFile { shots }
     }
 
+    pub fn frames(&self, shot: usize) -> u32 {
+        self.shots[shot].0
+    }
+
     /// A shot's camera at a frame (FUN_000d5e2c): linear keys; past the end the last key holds, FOV clamped.
     pub fn sample(&self, shot: usize, frame: f32) -> CameraState {
         let (frames, tracks) = &self.shots[shot];
@@ -631,6 +635,9 @@ pub struct TalkLine {
     pub common: i16,
     /// +0x78 movie (registry category 28), -1 none
     pub movie: i16,
+    /// +0x6A / +0x6C: the rows of RANDOM_MOTION's default-category tables for side 0 / side 1 (scene player
+    /// +0x64 / +0x68)
+    pub random_rows: [i16; 2],
     /// battle (docs/battle-flow.md#the-rules): +0x12 type, +0x14 strength (bar), +0x16 power (gauge)
     pub kind: i16,
     pub strength: i16,
@@ -664,6 +671,7 @@ pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
             scene: s(r, 0x74),
             common: s(r, 0x76),
             movie: s(r, 0x78),
+            random_rows: [s(r, 0x6A), s(r, 0x6C)],
             kind: s(r, 0x12),
             strength: s(r, 0x14),
             power: s(r, 0x16),

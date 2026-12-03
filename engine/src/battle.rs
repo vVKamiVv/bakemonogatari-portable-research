@@ -262,6 +262,8 @@ pub struct Setup {
     pub chr: [usize; 2],
     /// words 4 and 5: each side's model; side 1's 29 turns the CPU's specials off (FUN_0003d1ac, player +0x5A8)
     pub models: [i32; 2],
+    /// word 6: the stage (1 = CLS in the tutorial)
+    pub stage: usize,
     pub chapter: i32,
     pub other: i32,
     pub battle: i32,
@@ -285,6 +287,7 @@ pub fn setup(eboot: &[u8], arg: &str) -> Setup {
         mode: w(0),
         chr: [w(2) as usize, w(3) as usize],
         models: [w(4), w(5)],
+        stage: w(6) as usize,
         chapter: w(7),
         other: w(8),
         battle: w(9),
