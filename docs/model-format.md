@@ -4,7 +4,7 @@ Characters (`rom/chara/<chr>/<chr>.amo` + `.amt`) and stage parts (`rom/stage/<s
 `#AMO`, + `rom/stage/<stage>.amt`) use the same formats. 339 models in all.
 
 `tools/scripts/amo_export.py MODEL OUT_DIR --amt TEXTURES [--entry N]` exports one to OBJ + MTL + PNG in its
-bind pose (T-pose for characters).
+bind pose (T-pose for characters); add `--motion AMM --frame F` to pose it.
 
 Decoded from the data and the EBOOT's draw code (`FUN_000e6fdc` → `FUN_000e7488` walks the nodes →
 `FUN_000d7a68` → `FUN_000d8c70` draws one material). All offsets below are byte offsets; "rel X" means relative
@@ -59,9 +59,8 @@ A node's world matrix = parent's world × T(position) × R(quaternion) × S(scal
 **Data block**: `u32 id, u32 material list (rel AMG, 0 = no mesh), u32, u32 skin data (rel AMG), …`.
 
 - Nodes with a mesh (the body, face, eyes, hands, stage parts) have a material list.
-- Bone nodes have skin data instead, starting `u32 groups, u32 group list, …`, a group being
-  `f32 weight, u32 vertex count, s32 base, offsets[count]`. The body's vertices carry no weights in the GPU
-  format, so the game skins them on the CPU from these lists. Not fully decoded (see below).
+- Bone nodes have skin data instead. The body's vertices carry no weights in the GPU format, so the game skins
+  them on the CPU from these lists: see [motion-format.md](motion-format.md#skinning-in-the-amo).
 
 ## Material list and materials
 
@@ -147,8 +146,8 @@ All 1,239 indexed textures are swizzled; the 3 direct-colour ones are not. 4-bit
 
 ## Not yet known
 
-- The CPU skinning data in full (group base and offsets), and the `.bsk` skeleton files.
+- The `.bsk` files (skinning works without them).
 - Material bits 12–13 and 16–17 and the effect callbacks in detail; the flags of texture entries.
 - Which slot `FACE_SET` part numbers 3 and 4 select, and what `L00_THIN` is: a second face mesh on the same
   texture (FACE draws the upper face, THIN the lower face).
-- Motions (`.amm`), cameras (`.amc`), effects.
+- Cameras (`.amc`), effects. Motions: [motion-format.md](motion-format.md).

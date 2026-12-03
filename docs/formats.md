@@ -13,8 +13,8 @@ of that type; "known" means the meaning is understood too.
 | `.amo` | `#AMO` | 3D model (contains bone names such as `BLK_HEAD`) | partly: see coreynguyen/mxs_bakemonogatari_psp |
 | `.amt` | `#AMT` | texture(s) | partly: read by BakeTranslation |
 | `.ama` | `#AMA` | sprite layout | partly: read by BakeTranslation |
-| `.amm` | `#AMM` | motion (skeletal animation) | not decoded |
-| `.bsk` | `#BSK` | skeleton | not decoded |
+| `.amm` | `#AMM` | motion (skeletal animation) | decoded, see [motion-format.md](motion-format.md) |
+| `.bsk` | `#BSK` | skeleton | not decoded (not needed for skinning) |
 | `.amc` | `#AMC` | camera animation | not decoded |
 | `.ame` | `#AME` | particle effect | not decoded |
 | `.amb` | `#AMB` | container ("bundle") | **decoded**, see below |

@@ -1,10 +1,12 @@
-"""Export an #AMO model (and its #AMT textures) to OBJ + MTL + PNG, in its bind pose.
+"""Export an #AMO model (and its #AMT textures) to OBJ + MTL + PNG, in its bind pose or posed by a motion.
 
-  amo_export.py MODEL OUT_DIR [--amt TEXTURES] [--entry N]
+  amo_export.py MODEL OUT_DIR [--amt TEXTURES] [--entry N] [--motion AMM [--frame F]]
 
 MODEL is an .amo file, or an #AMB bundle of #AMO models with --entry N (rom/stage/<stage>.amb). TEXTURES is the
-matching .amt (rom/chara/<chr>/<chr>.amt, rom/stage/<stage>.amt). Swappable parts (eyes, mouth, hands) are
-exported in their default variant. Vertex colours are written as "v x y z r g b". Format: docs/model-format.md.
+matching .amt (rom/chara/<chr>/<chr>.amt, rom/stage/<stage>.amt). AMM is a motion of the same character
+(rom/chara/<chr>/MOTION/*.amm); F is a frame number (fractions interpolate). Swappable parts (eyes, mouth, hands)
+are exported in their default variant. Vertex colours are written as "v x y z r g b".
+Formats: docs/model-format.md, docs/motion-format.md.
 """
 import argparse
 import os
@@ -63,30 +65,81 @@ def mesh(d, L):
     return out
 
 
-def model(d):
-    """#AMO -> list of (node name, world 4x4, material, triangles) for the default variant of every node."""
+def euler_quat(ax, ay, az):
+    """Motion rotation (radians) -> quaternion x, y, z, w; R = Rz Ry Rx (FUN_000e5fd4)."""
+    cx, sx, cy, sy, cz, sz = np.cos(ax / 2), np.sin(ax / 2), np.cos(ay / 2), np.sin(ay / 2), np.cos(az / 2), np.sin(az / 2)
+    return np.array([sx * cy * cz - cx * sy * sz, cx * sy * cz + sx * cy * sz,
+                     cx * cy * sz - sx * sy * cz, cx * cy * cz + sx * sy * sz])
+
+
+def nlerp(a, b, t):
+    b = -b if np.dot(a, b) < 0 else b
+    q = (1 - t) * a + t * b
+    return q / np.linalg.norm(q)
+
+
+def motion(m, frame):
+    """#AMM -> {node index: {0: quaternion, 1: translation, 2: scale}} at a frame (FUN_000e6260). docs/motion-format.md"""
+    assert m[:4] == b"#AMM", "not an #AMM"
+    nodes, (frames, table) = u32(m, 0x18), u32(m, 0x20, 2)
+    out = {}
+    for i in range(nodes):
+        count, tracks = u32(m, table + 8 * i, 2)
+        for t in range(count):
+            kind, wide, keys, times, values = struct.unpack_from("<2H3I", m, tracks + 16 * t)
+            keys &= 0xFFFF  # the game reads a u16; scale tracks have 1 in the high half
+            tt = struct.unpack_from(f"<{keys}{'H' if wide else 'B'}", m, times)
+            vv = [np.array(struct.unpack_from("<3h", m, values + 6 * k)) * np.pi / 32768 if kind == 0
+                  else np.array(struct.unpack_from("<3f", m, values + 12 * k)) for k in range(keys)]
+            k = max([j for j in range(keys) if tt[j] <= frame] or [0])
+            f = min(max((frame - tt[k]) / (tt[k + 1] - tt[k]), 0), 1) if k + 1 < keys else 0
+            k1 = min(k + 1, keys - 1)
+            out.setdefault(i, {})[kind] = (nlerp(euler_quat(*vv[k]), euler_quat(*vv[k1]), f) if kind == 0
+                                           else (1 - f) * vv[k] + f * vv[k1])
+    return out
+
+
+def model(d, pose=None):
+    """#AMO -> list of (node name, world 4x4, material, triangles) for the default variant of every node.
+
+    pose (from motion()) moves the nodes and CPU-skins the body: each skinned vertex belongs to one bone group of
+    weight w, whose matrix uses nlerp(bind rotation, motion rotation, w) and bind position + w x motion offset."""
     assert d[:4] == b"#AMO", "not an #AMO"
+    pose = pose or {}
     nodes, node_tab, n_amg, amg_tab, n_slots, names = u32(d, 0x10, 6)
     names = [d[names + 32 * i:names + 32 * i + 32].split(b"\0")[0].decode() for i in range(nodes)]
     A = u32(d, amg_tab)  # AMG 0: the node tree with the default meshes
     assert d[A:A + 4] == b"#AMG"
     count, rec0 = u32(d, A + 0x10, 2)
-    world, out = {}, []
+    d = bytearray(d)  # skinned vertices are written over the bind-pose ones
+    world, meshes = {}, []
+
+    def local(r, R, w):
+        q0, pos, scale = (np.array(struct.unpack_from(f, d, R + o)) for f, o in (("<4f", 0), ("<3f", 0x10), ("<3f", 0x20)))
+        p = pose.get(r, {})
+        q = nlerp(q0, p[0], w) if 0 in p else q0
+        M = np.eye(4)
+        M[:3, :3] = quat_matrix(*q) * p.get(2, scale)
+        M[:3, 3] = pos + w * p.get(1, 0)
+        return M
+
     for r in range(count):
         R = A + rec0 + 0x50 * r
-        q = struct.unpack_from("<4f", d, R)
-        pos, scale = struct.unpack_from("<3f", d, R + 0x10), struct.unpack_from("<3f", d, R + 0x20)
         _, block, _, _, parent = u32(d, R + 0x30, 5)
-        M = np.eye(4)
-        M[:3, :3] = quat_matrix(*q) * scale
-        M[:3, 3] = pos
-        W = world[A + parent] @ M if parent else M
-        world[R] = W
-        node_id, mats = u32(d, A + block, 2)
+        P = world[A + parent] if parent else np.eye(4)
+        world[R] = P @ local(r, R, 1.0)
+        node_id, mats, _, skin = u32(d, A + block, 4)
+        if skin and pose:
+            for g in struct.unpack_from(f"<{u32(d, A + skin)}I", d, A + skin + 4):
+                w, n = struct.unpack_from("<fI", d, A + g)
+                M = P @ local(r, R, w)
+                for e in struct.unpack_from(f"<{n}I", d, A + g + 12):
+                    pos, nrm = M @ struct.unpack_from("<4f", d, A + e), M[:3, :3] @ struct.unpack_from("<3f", d, A + e + 16)
+                    for dst in struct.unpack_from(f"<{u32(d, A + e + 0x1C)}I", d, A + e + 0x20):
+                        struct.pack_into("<6f", d, A + dst, *nrm, *pos[:3])  # vertex normal, then position
         if mats:
-            for info, tris in mesh(d, A + mats):
-                out.append((names[r] if r < len(names) else str(node_id), W, info, tris))
-    return out
+            meshes.append((names[r] if r < len(names) else str(node_id), R, A + mats))
+    return [(name, world[R], info, tris) for name, R, L in meshes for info, tris in mesh(bytes(d), L)]
 
 
 def textures(d):
@@ -147,6 +200,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model"); ap.add_argument("out_dir")
     ap.add_argument("--amt"); ap.add_argument("--entry", type=int)
+    ap.add_argument("--motion"); ap.add_argument("--frame", type=float, default=0)
     a = ap.parse_args()
     d = open(a.model, "rb").read()
     name = os.path.splitext(os.path.basename(a.model))[0]
@@ -154,7 +208,8 @@ def main():
         _, off, size, _, _ = list(entries(d))[a.entry]
         d, name = d[off:off + size], f"{name}_{a.entry}"
     texs = textures(open(a.amt, "rb").read()) if a.amt else {}
-    print(f"{name}: {export(model(d), texs, a.out_dir, name)} triangles, {len(texs)} textures")
+    pose = motion(open(a.motion, "rb").read(), a.frame) if a.motion else None
+    print(f"{name}: {export(model(d, pose), texs, a.out_dir, name)} triangles, {len(texs)} textures")
 
 
 if __name__ == "__main__":
