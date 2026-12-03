@@ -165,18 +165,51 @@ In RAM: Hanekawa 24, 25, 26, 31, 36; Araragi 24, 23, 25, 35, 30.
 
 FUN_00028198 (`_FACE`, then `_EYE` through FUN_00028110), FUN_0002822c (`_THIN`), FUN_000282b4 and
 FUN_0002833c (hands) set the slot if it is below the model's slot count. Four things drive them: `FACE_SET`,
-the motions' face keys ([motion-format.md](motion-format.md#face-keys-and-other-motion-events)), an eye
-animation (char+0x204, run by the character update FUN_0002950c: a loaded file of 0x10-byte `{…, pattern}`
-records stepped through with random waits, blinking) and lip-sync (char+0x208: a per-character mouth table;
-FUN_000283c4 sets `_THIN` from a level and a vowel through FUN_00063d40, fed per frame by the voice task
-FUN_0005f86c, probably from the voice line's `.bip`). The last two are not decoded yet.
+the motions' face keys ([motion-format.md](motion-format.md#face-keys-and-other-motion-events)), the automatic
+blink and lip-sync (below).
+
+### Automatic blink: unused
+
+The character has an eye animation object (char+0x204). Its file is registry category 2 at the character
+database row (`*(0x23D330) + char · 0x38 + 0x20`): 0x10-byte records `{u32 animation id, u32 wait min, u32 wait
+max, u32 pattern}`, an animation being the run of records with the same id. Each frame (FUN_0002950c) a counter
+rises; when it reaches the wait, the record's pattern goes to the upper face (FUN_00028198), the next record
+(wrapping to the first of the animation) is taken, and its wait is drawn at random between min and max. It only
+runs when switched on (object +0x20), and only `AUTO_BLINK` (scene opcode 0x38: a0 on, a1 animation id,
+FUN_00053338) switches it on. No scene uses 0x38. In the scenes, blinks are written out with `FACE_SET`
+(KAN scene 101: eye patterns 0→1→2→1→0 over frames 5–12).
+
+### Lip-sync
+
+When a scene's `VOICE_START` (0x0F) plays the voice with lip-sync, a voice task (FUN_0005f950, updated by
+FUN_0005f86c) sets side 0's `_THIN` every frame from the voice's lip-sync line:
+
+- **Line:** `rom/clipper/<chr>/*.bip`, u32 count, then one 12-byte entry per frame `{u16 frame, u16, s16 level,
+  s8 vowel 0–5, u8, u32}` (FUN_00061b30); level −96 = silence. 3,816 files. The character's lines are a
+  registry category, one per character: 0x0C KYM, 0x0D HTG, 0x0E MYO, 0x0F KAN, 0x10 NAD, 0x11 TUB, 0x12 BLK,
+  0x13 KRN, 0x14 TUK, 0x15 MEM. The id the game uses is the index in that list (`B_<CHR>_nnn` first, then
+  `S_<CHR>_…`).
+- **Which line:** the talk script decides, not the scene: player+0x54 voice, +0x58 line id, +0x5C mouth row.
+  The game looks the id up in its table of loaded lines (static 0x177A28: per role `{…, records, count}`,
+  0x14-byte records `{id, −1, entry count, entries, …}`). In the tutorial, scene 52 plays `B_TUB_004` with row 0.
+- **Mouth table:** `rom/database/model_clipper_<chr>.bin` (char+0x208). From +4: one word, three level
+  thresholds (+8, +0xC, +0x10; Hanekawa −17, −10, −8), then rows of four patterns from +0x14, six rows (one
+  per vowel) per mouth row. The pattern is column 0 for a level at or below the first threshold, and one column
+  further per threshold the level is above (FUN_00063d40).
+- **Timing:** the task's counter is 1 in the frame the voice starts and rises by 1 a frame, indexing the line.
+  When the task ends with the voice, the mouth gets level 0, vowel 0 (FUN_0005f7e8), the closed mouth in the
+  first row.
+- It needs player+0x97c (set by `VOICE_START`), and ignores the face-key flags.
 
 **Checked:** in the tutorial (TUB scene 52) `FACE_SET(1, 13)` at frame 170 gives the closed smiling eyes in
-the game and in the engine. In RAM at frames 35 and 71, Hanekawa's `_THIN` slot was 10 and 12 while she spoke,
-from lip-sync, since her motions there have no face keys.
+the game and in the engine. Lip-sync, live (2026-12-03): the voice task in RAM had `B_TUB_004`, row 0, counter
+6 at frame 35 and 42 at frame 71 (`VOICE_START` at frame 30). Hanekawa's `_THIN` slot read at every frame from
+28 to 140 equals the engine at 92 of the 93 frames where she is drawn (frame 70 showed the previous entry's
+value, probably read before that frame's lip update). Both include the mouth closing at frame 122, when the line ends.
 
 ## Not yet known
 
 - Material bits 12–13 and 16–17 and the effect callbacks in detail; the flags of texture entries.
-- The eye animation and lip-sync data (see above).
+- How the talk script picks a scene's voice and lip-sync line (player+0x54…0x5C); `VOICE_START_TABLE`'s
+  table (static 0x23D480) for side 1's voice.
 - Effects. Motions: [motion-format.md](motion-format.md); cameras: [camera-format.md](camera-format.md).

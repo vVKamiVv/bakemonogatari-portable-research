@@ -66,7 +66,7 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 | 30 | 151 | `LOOK_AT` | a0 mode (0 off, 1 other's bone, 2 direction, 3 camera), a1 bone or numpad direction, a2 weight, a3 other side | | M |
 | 16 | 560 | `FACE_SET` | a0 part (1 upper face + eyes, 2 mouth, 3 left hand, 4 right hand), a1 pattern, a2 let the motion's face keys change it again | swaps the part's mesh for variant (slot) a1 ([model-format.md](model-format.md#swappable-parts-faces-and-hands)); e.g. KAN scene 101 sets eye pattern 0→1→2→1→0 over frames 5–12, a blink. a2 goes to the part's key flag; parts 1 and 2 both write the upper face's (char+0xD4). In-game: Hanekawa's eye pattern 13 = closed smile, 0 = open | H ✓ (parts 3/4: H) |
 | 3D | 19 | `FACE_SET_TABLE` | a0 side, a1 part, a2 table index, a3 flag | | H |
-| 38 | 0 | `AUTO_BLINK` | a0 enable, a1 pattern set | | H |
+| 38 | 0 | `AUTO_BLINK` | a0 enable, a1 animation id | switches the character's automatic blink on or off (FUN_00053338); the only thing that does ([model-format.md](model-format.md#automatic-blink-unused)) | H |
 
 ### Camera
 
@@ -91,7 +91,7 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 
 | Op | Uses | Name | Args | Notes | Conf |
 |---|---:|---|---|---|---|
-| 0F | 278 | `VOICE_START` | a1 = −1 disables lip-sync | *side0*; the voice was queued paused by the preload pass, this un-pauses it and starts lip-sync on the mouth slot | H |
+| 0F | 278 | `VOICE_START` | a1 = −1 disables lip-sync | *side0*; the voice was queued paused by the preload pass, this un-pauses it and starts lip-sync on the mouth slot. Voice, line and mouth row come from the talk script (player+0x54/0x58/0x5C), [model-format.md](model-format.md#lip-sync). In-game (TUB 52 @30): `B_TUB_004`, mouth matches the engine | H ✓ |
 | 44 | 12 | `VOICE_START_TABLE` | a0 voice index, a1 lip index (per-character table), a2 mouth variant, a4 = −1 no lip-sync | *side0*; side 1's voice channel | H |
 | 10 / 45 | 0 | `VOICE_STOP` | a0 fade | side 0 / side 1 | M |
 | 34 | 0 | `LIPSYNC_ENABLE` | a0 | | H |

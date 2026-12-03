@@ -10,7 +10,7 @@ Play Hanekawa's scene 52 from the tutorial (Hanekawa is side 0 with role 1, as i
 ```
 cd engine
 cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS \
-    --char TUB --char KYM --scene TUB:52 --role 1 --out frames
+    --char TUB --char KYM --scene TUB:52 --role 1 --lip 4 --out frames
 ```
 
 Or set a view up by hand:
@@ -29,6 +29,7 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--char CHR[:MOTION[:x,z,yaw]]` | a character, optionally with a motion from `rom/chara/<CHR>/MOTION` (default: its standing motion, motion number 0) and a place (default: the battle formation, x = −5 / +5 turned 45° towards each other, read from the running game) |
 | `--scene CHR:N` | play scene N of `SCENE_<CHR>.amb` as side 0; the first `--char` is side 0, the second side 1 |
 | `--role R` | side 0's role (0 or 1; side 1 gets the other). Role 1 uses the commands' alternate and mirror arguments |
+| `--lip ID[:ROW]` | the lip-sync line of the scene's voice, which the talk script picks (not the scene): index in side 0's `rom/clipper` list and mouth row (default 0). Scene 52 of the tutorial: `--lip 4` |
 | `--camera FILE:SHOT[:N]` | a shot from `rom/camera/FILE.amc`, optionally anchored to character N |
 | `--eye x,y,z --target x,y,z --fov RAD` | a fixed camera instead |
 | `--frames N --start F` | render N frames. With `--scene`: start at scene frame F, and by default run to the scene's END. Otherwise motions start at their frame F |
@@ -61,7 +62,7 @@ Implemented, with the semantics in [scene-opcodes.md](scene-opcodes.md):
 |---|---|
 | motions | `MOTION_PLAY` 04, `MOTION_PLAY_EX` 1D, `MOTION_PLAY_TABLE` 3C (index → file: [motion-format.md](motion-format.md#which-motion-a-scene-plays)) |
 | placement | `CHAR_SET_POS_EX` 1E, `CHAR_SET_ROT_EX` 1F, `CHAR_ROTATE_EX` 20, `SET_FORMATION` 32, `CHAR_VISIBLE` 1A |
-| faces | `FACE_SET` 16, and the motions' face keys ([model-format.md](model-format.md#swappable-parts-faces-and-hands)) |
+| faces | `FACE_SET` 16, the motions' face keys, and lip-sync from `VOICE_START` 0F ([model-format.md](model-format.md#swappable-parts-faces-and-hands)) |
 | camera | `CAMERA_EYE_REL` 21, `CAMERA_TARGET_REL` 24, `CAMERA_FOV2` 27, `CAMERA_ANIM` 28 |
 | stage | `SCENE_PRESET` 2E (layout, clear colour, fog, preset camera) |
 | flow | `END` 01 (scene length) |
@@ -109,6 +110,9 @@ scene frames 15, 35, 60, 71, 75, 120 and 185:
 skinned mesh in the game matched the engine to 6e-6 at every checked frame of the fade (71–99). Without the fade
 it was up to 4.5 units off ([motion-format.md](motion-format.md#cross-fades)).
 
+**Lip-sync:** with `--lip 4`, Hanekawa's mouth in scene 52 equals the game's at 92 of the 93 frames from 28 to 140
+where she is drawn ([model-format.md](model-format.md#lip-sync)).
+
 **Faces:** `FACE_SET(1, 13)` at frame 170 closes Hanekawa's eyes in a smile in both. The face nodes the engine
 finds by name are the ones the game uses (char+0x38…0x48 in RAM).
 
@@ -120,7 +124,8 @@ finds by name are the ones the game uses (char+0x38…0x48 in RAM).
   - culling (all faces are drawn);
   - camera-attached stage parts (skies);
   - part animations;
-  - blinking and lip-sync (the eye animation and the voices' `.bip` data, [model-format.md](model-format.md#swappable-parts-faces-and-hands));
+  - side 1's lip-sync (`VOICE_START_TABLE` 44, 12 uses) and choosing a scene's voice line without `--lip` (the
+    talk script). The automatic blink is not needed: no scene switches it on;
   - the motions' type-7 events (sounds, node switches);
   - the skipped scene commands above.
 - **Interpreter details still assumed:**

@@ -612,6 +612,47 @@ pub fn bsk_motions(d: &[u8]) -> Vec<Option<(u16, Vec<FaceKey>)>> {
         .collect()
 }
 
+/// Lip-sync line `rom/clipper/<chr>/*.bip`: u32 count, then one 12-byte entry per frame {u16 frame, u16, s16 level,
+/// s8 vowel 0-5, ...} (FUN_00061b30) -> (level, vowel). Level -96 = silence.
+pub fn bip(d: &[u8]) -> Vec<(i16, i8)> {
+    (0..u32_at(d, 0) as usize)
+        .map(|i| 4 + 12 * i)
+        .map(|e| (u16_at(d, e + 4) as i16, d[e + 6] as i8))
+        .collect()
+}
+
+/// `rom/database/model_clipper_<chr>.bin` (char+0x208): the mouth pattern for a lip-sync level and vowel
+/// (FUN_00063d40). After a u32, three level thresholds at +8, +0xC, +0x10, then rows of 4 patterns from +0x14,
+/// 6 per mouth row (one per vowel); a level above threshold i picks column i + 1.
+pub struct MouthTable {
+    thresholds: [i32; 3],
+    rows: Vec<[i32; 4]>,
+}
+
+impl MouthTable {
+    pub fn parse(d: &[u8]) -> MouthTable {
+        MouthTable {
+            thresholds: std::array::from_fn(|i| i32_at(d, 8 + 4 * i)),
+            rows: (0x14..d.len().saturating_sub(15))
+                .step_by(16)
+                .map(|o| std::array::from_fn(|i| i32_at(d, o + 4 * i)))
+                .collect(),
+        }
+    }
+    pub fn pattern(&self, row: i32, level: i16, vowel: i8) -> Option<i32> {
+        let r = self
+            .rows
+            .get(usize::try_from(row * 6 + vowel as i32).ok()?)?;
+        Some(
+            r[self
+                .thresholds
+                .iter()
+                .filter(|&&t| level as i32 > t)
+                .count()],
+        )
+    }
+}
+
 /// Database table: u32 count, then rows of `cols` i32. ID08072 = CAMERA_ANIM's {slot, shot} (2 columns),
 /// ID08076 = MOTION_PLAY_TABLE's motion indices, one column per battle character (12).
 pub fn int_table(d: &[u8], cols: usize) -> Vec<Vec<i32>> {
@@ -727,5 +768,23 @@ mod tests {
         assert_eq!(find(&[0, 10, 20], 15.0), (1, 2, 0.5));
         assert_eq!(find(&[0, 10, 20], 25.0), (2, 2, 0.0));
         assert_eq!(find(&[0, 10], 0.0), (0, 0, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod lip_tests {
+    use super::*;
+
+    #[test]
+    fn mouth_table_matches_game() {
+        // the start of model_clipper_tub.bin; live (TUB scene 52) B_TUB_004 entry 6 (level -15, vowel 1) showed
+        // mouth 10 and entry 42 (level -21, vowel 3) mouth 12
+        let ints = [19, -20, -17, -10, -8, 0, 0, 0, 0, 10, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12];
+        let d: Vec<u8> = ints.iter().flat_map(|i: &i32| i.to_le_bytes()).collect();
+        let t = MouthTable::parse(&d);
+        assert_eq!(t.pattern(0, -15, 1), Some(10));
+        assert_eq!(t.pattern(0, -21, 3), Some(12));
+        assert_eq!(t.pattern(0, -96, 0), Some(0));
+        assert_eq!(t.pattern(0, 0, 5), None); // past the table
     }
 }

@@ -1,7 +1,7 @@
 //! Scene interpreter: plays one scene of a `SCENE_<CHR>.amb` file frame by frame, as the game's executor
 //! FUN_0004f674 does (docs/scene-opcodes.md). It runs the commands that place and animate the characters,
-//! move the camera, switch stage presets and faces. Sound, sprites, particles, look-at and bone cameras are
-//! skipped.
+//! move the camera, switch stage presets and faces, and lip-sync side 0's voice. Sound, sprites, particles,
+//! look-at and bone cameras are skipped.
 use crate::formats::*;
 use glam::{Mat4, Vec3, Vec4Swizzles};
 use std::collections::HashMap;
@@ -179,6 +179,13 @@ fn mirror(p: Vec3, m: Mat4) -> Vec3 {
     f.transform_point3(l)
 }
 
+/// The talk script's lip-sync line for side 0's `VOICE_START` (player+0x58 clipper id, +0x5C mouth row).
+pub struct Lip {
+    pub levels: Vec<(i16, i8)>,
+    pub row: i32,
+    pub table: MouthTable,
+}
+
 pub struct Player {
     pub cmds: Vec<Cmd>,
     /// the side whose command list this is
@@ -198,6 +205,9 @@ pub struct Player {
     pub motion_table: Vec<Vec<i32>>,
     pub cams: HashMap<u32, CameraFile>,
     pub tasks: Vec<Task>,
+    pub lip: Option<Lip>,
+    /// scene frame the voice (and its lip-sync) started
+    pub voice_t0: Option<i32>,
 }
 
 impl Player {
@@ -252,6 +262,22 @@ impl Player {
                     let now = p.frame(f - 1, p.frames);
                     self.face_keys(s, p.number, |k| k as f32 == now);
                 }
+            }
+        }
+        // the lip-sync task (FUN_0005f86c): its counter is 1 in the frame the voice starts and indexes the line;
+        // the mouth follows it whatever the face-key flags say (FUN_000283c4)
+        if let (Some(t0), Some(lip)) = (self.voice_t0, &self.lip) {
+            let k = (f - t0 + 1) as usize;
+            // shortcut: the task ends with the voice; taken as the line's length (its entries cover the voice).
+            // Ending resets the mouth to level 0, vowel 0 (FUN_0005f7e8)
+            let entry = match lip.levels.get(k) {
+                Some(&e) => Some(e),
+                None => (k == lip.levels.len()).then_some((0, 0)),
+            };
+            if let Some(m) =
+                entry.and_then(|(level, vowel)| lip.table.pattern(lip.row, level, vowel))
+            {
+                self.actors[0].face[3] = m;
             }
         }
         let mut tasks = std::mem::take(&mut self.tasks);
@@ -402,6 +428,9 @@ impl Player {
                     .unwrap_or(-1);
                 self.play(s, idx, f, (a[4] != 0.0, a[5], a[3]), load);
             }
+            // VOICE_START (side 0 only): a1 = -1 plays the voice without lip-sync. The voice and its lip-sync line
+            // come from the talk script, not the scene (FUN_0005109c)
+            0x0F if side == 0 && a[1] != -1.0 => self.voice_t0 = Some(f.max(0)),
             // FACE_SET: a0 part (1 upper face + eyes, 2 mouth, 3 left hand, 4 right hand), a1 pattern, a2 let the
             // motion's face keys change it again. FUN_0005133c writes parts 1 and 2's flag to the same field
             // (char+0xD4, the upper face's)

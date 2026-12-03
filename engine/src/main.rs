@@ -3,7 +3,7 @@
 //!
 //!   bake_engine --data <BakeData dir> [--stage CLS] [--preset N]
 //!               [--char CHR[:MOTION[:x,z,yaw]]]... [--camera FILE:SHOT[:anchor char]]
-//!               [--scene CHR:N [--role R]]
+//!               [--scene CHR:N [--role R] [--lip ID[:ROW]]]
 //!               [--frames N] [--start F] [--out DIR] [--scale S] [--window]
 //!               [--layout N] [--eye x,y,z --target x,y,z --fov RAD]   (override the preset / camera)
 //!
@@ -12,6 +12,8 @@
 //! turned 45 degrees towards each other, as read from the running game) playing their standing motion.
 //! Without --camera the preset's stage camera is used. --scene plays scene N of SCENE_<CHR>.amb as side 0
 //! with role R (the first --char is side 0, the second side 1); --start is then the first frame written.
+//! --lip is the talk script's lip-sync line for the scene's voice (side 0's clipper file ID, mouth row 0 by
+//! default); the tutorial's scene 52 uses --lip 4.
 //! Frames go to DIR/frame_NNNN.png, or to a window with --window.
 mod formats;
 mod render;
@@ -85,6 +87,24 @@ impl Data {
     }
     fn named(&self, name: &str) -> Vec<u8> {
         self.file(self.id(name))
+    }
+
+    /// Side 0's lip-sync line "ID[:ROW]": ID indexes the character's clipper list (registry categories 0x0C-0x15,
+    /// one per character, found by their first file `B_<CHR>_000.bip`).
+    fn lip(&self, chr: &str, arg: &str) -> scene::Lip {
+        let (id, row) = arg.split_once(':').unwrap_or((arg, "0"));
+        let (lower, first) = (chr.to_lowercase(), format!("B_{chr}_000.bip"));
+        let list = self.id(&format!("rom/clipper/{lower}/{first}"));
+        let cat = (0x0C..=0x15)
+            .find(|&c| self.registry.get(c, 0) == list)
+            .expect("clipper list");
+        scene::Lip {
+            levels: bip(&self.file(self.registry.get(cat, id.parse().expect("--lip ID")))),
+            row: row.parse().expect("--lip ROW"),
+            table: MouthTable::parse(
+                &self.named(&format!("rom/database/model_clipper_{lower}.bin")),
+            ),
+        }
     }
 
     /// A battle character's motion tables (`motion_no_<chr>.bin`, `.bsk`, motion list); None for others.
@@ -202,6 +222,7 @@ struct Args {
     camera: Option<String>,
     scene: Option<String>,
     role: usize,
+    lip: Option<String>,
     frames: Option<u32>,
     start: f32,
     out: String,
@@ -220,6 +241,7 @@ fn args() -> Args {
         camera: None,
         scene: None,
         role: 0,
+        lip: None,
         frames: None,
         start: 0.0,
         out: "frames".into(),
@@ -260,6 +282,7 @@ fn args() -> Args {
             "--camera" => a.camera = Some(v()),
             "--scene" => a.scene = Some(v()),
             "--role" => a.role = v().parse().unwrap(),
+            "--lip" => a.lip = Some(v()),
             "--frames" => a.frames = Some(v().parse().unwrap()),
             "--start" => a.start = v().parse().unwrap(),
             "--out" => a.out = v(),
@@ -440,6 +463,11 @@ impl Scene {
             motion_table: int_table(&data.file(MOTION_TABLE), 12),
             cams: HashMap::new(),
             tasks: vec![],
+            lip: a
+                .lip
+                .as_ref()
+                .map(|l| data.lip(a.chars[0].split(':').next().unwrap(), l)),
+            voice_t0: None,
         };
 
         // camera: --camera FILE:SHOT[:anchor], else the preset's stage camera
