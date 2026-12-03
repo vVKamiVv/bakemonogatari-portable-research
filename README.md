@@ -3,6 +3,10 @@
 Notes and tools for understanding how *Bakemonogatari Portable* (PSP, 2012) works,
 with the long-term goal of a native PC reimplementation of its engine.
 
+> **Work in progress.** This is research, not a playable port yet. The engine can render the game's
+> battle scenes, with their sound, to image and audio files, but there is no window, input, battle screen,
+> menus or story mode yet. See [Status](#status).
+
 **No game data is in this repository.** You need your own dump of the game. The
 scripts here only read files extracted from your copy.
 
@@ -82,3 +86,8 @@ and for the EBOOT work Ghidra 12.2 with [ghidra-allegrex](https://github.com/kot
 Running Ghidra headless from a packaged Windows app:
 set `APPDATA` and `LOCALAPPDATA` to a normal folder first, or its OSGi framework fails
 with "The data file must be inside the data dir".
+
+## License
+
+The code and documentation here are under the [MIT License](LICENSE). *Bakemonogatari Portable* and
+its data belong to their owners and are not part of this repository.
