@@ -637,6 +637,14 @@ pub struct TalkLine {
     pub power: i16,
     /// strength in percent against each battle character (FUN_0004d150; index 9 is unused: 100)
     pub against: [i16; 12],
+    /// a combo line's extra percent against each battle character (the against column + 4)
+    pub combo_pct: [i16; 12],
+    /// combos (docs/battle-flow.md#combos): +0x1A gauge needed to start, +0x1C combo id (0 = none), +0x1D step,
+    /// +0x1E button class
+    pub cost: i16,
+    pub combo: u8,
+    pub step: i8,
+    pub class: u8,
 }
 
 /// line record offset of the strength percentage against each battle character
@@ -660,6 +668,11 @@ pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
             strength: s(r, 0x14),
             power: s(r, 0x16),
             against: AGAINST.map(|o| if o == 0 { 100 } else { s(r, o) }),
+            combo_pct: AGAINST.map(|o| if o == 0 { 100 } else { s(r, o + 4) }),
+            cost: s(r, 0x1A),
+            combo: d[r + 0x1C],
+            step: d[r + 0x1D] as i8,
+            class: d[r + 0x1E],
         })
         .collect()
 }

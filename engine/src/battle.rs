@@ -1,5 +1,5 @@
 //! Battle rules (docs/battle-flow.md#the-rules): type matchups, the bar, the gauges and winning.
-//! Pure state, no I/O. Specials, bonus rules and the tutorial's ±999 stop are not modelled.
+//! Pure state, no I/O. The bonus rules (FUN_0003e610) and the tutorial's ±999 stop are not modelled.
 
 use crate::formats::{TalkLine, i32_at};
 
@@ -40,11 +40,27 @@ impl Battle {
     /// A normal card (choice 1): the bar moves by int(strength × against% / 100 × factor) towards the other
     /// side's end, and the gauge gains int(power × factor). Returns the factor.
     pub fn play(&mut self, side: usize, line: &TalkLine) -> f32 {
-        let f = factor(line.kind, self.last[side ^ 1]);
-        let pct = line.against[self.chr[side ^ 1]] as i32;
-        let push = ((line.strength as i32 * pct / 100) as f32 * f) as i32;
-        self.bar = (self.bar + if side == 0 { push } else { -push }).clamp(-END, END);
+        let f = self.push(side, line, false);
         self.gauge[side] = (self.gauge[side] + (line.power as f32 * f) as i32).clamp(0, FULL);
+        f
+    }
+
+    /// A combo's line (choice 2): the push also takes the line's combo% against the defender; no gauge is gained.
+    /// The defender's last line stays the one the whole combo is matched against. Returns the factor.
+    pub fn combo_line(&mut self, side: usize, line: &TalkLine) -> f32 {
+        self.push(side, line, true)
+    }
+
+    /// FUN_0003a7e0 -> FUN_0004d150: int(strength × against% / 100), for a combo line × combo% / 100, then × the
+    /// type factor against the defender's last line.
+    fn push(&mut self, side: usize, line: &TalkLine, combo: bool) -> f32 {
+        let (f, o) = (factor(line.kind, self.last[side ^ 1]), self.chr[side ^ 1]);
+        let mut base = line.strength as i32 * line.against[o] as i32 / 100;
+        if combo {
+            base = base * line.combo_pct[o] as i32 / 100;
+        }
+        let push = (base as f32 * f) as i32;
+        self.bar = (self.bar + if side == 0 { push } else { -push }).clamp(-END, END);
         self.last[side] = Some(line.kind);
         f
     }
@@ -100,6 +116,8 @@ impl Rng {
 pub struct Hand {
     pub deck: Vec<i32>,
     dealt: Vec<bool>,
+    /// deck entry +0xC: played as a combo's later line, so never dealt
+    used: Vec<bool>,
     next: usize,
     pub slots: [Option<usize>; 3],
     /// player +0x5CC: draw a random undealt card (every player, FUN_0003c048) instead of the next one (the CPU
@@ -111,6 +129,7 @@ impl Hand {
     pub fn new(deck: Vec<i32>, random: bool) -> Hand {
         Hand {
             dealt: vec![false; deck.len()],
+            used: vec![false; deck.len()],
             deck,
             next: 0,
             slots: [None; 3],
@@ -125,10 +144,10 @@ impl Hand {
                 continue;
             }
             let pos = if self.random {
-                let left: Vec<usize> = (0..self.deck.len()).filter(|&p| !self.dealt[p]).collect();
+                let left: Vec<usize> = (0..self.deck.len()).filter(|&p| self.open(p)).collect();
                 (!left.is_empty()).then(|| left[rng.next() as usize % left.len()])
             } else {
-                let p = (self.next..self.deck.len()).find(|&p| !self.dealt[p]);
+                let p = (self.next..self.deck.len()).find(|&p| self.open(p));
                 self.next = p.map_or(self.deck.len(), |p| p + 1);
                 p
             };
@@ -137,6 +156,39 @@ impl Hand {
             }
             self.slots[i] = pos;
         }
+    }
+
+    fn open(&self, pos: usize) -> bool {
+        !self.dealt[pos] && !self.used[pos]
+    }
+
+    /// FUN_00040494: the deck position of the line after `line` in a combo. It needs a gauge of 100. Of the open
+    /// positions from +0x30C that hold a combo line not yet in this combo (`done`, player +0x438): the same combo
+    /// with the smallest higher step (the first on a tie), else the first line of any combo past step 1.
+    pub fn next_line<'a>(
+        &self,
+        line: &TalkLine,
+        gauge: i32,
+        done: &[i32],
+        line_of: impl Fn(i32) -> &'a TalkLine,
+    ) -> Option<usize> {
+        if gauge < 100 {
+            return None;
+        }
+        let open = (self.next..self.deck.len()).filter(|&p| {
+            self.open(p) && line_of(self.deck[p]).combo != 0 && !done.contains(&self.deck[p])
+        });
+        let step = |p: usize| line_of(self.deck[p]).step;
+        open.clone()
+            .filter(|&p| line_of(self.deck[p]).combo == line.combo && step(p) > line.step)
+            .min_by_key(|&p| step(p))
+            .or_else(|| open.clone().find(|&p| step(p) > 1))
+    }
+
+    /// The combo's next line is played from the deck (entry +0xC).
+    pub fn use_line(&mut self, pos: usize) -> i32 {
+        self.used[pos] = true;
+        self.deck[pos]
     }
 
     /// The card in a slot; the slot is left empty.
@@ -149,7 +201,7 @@ impl Hand {
     }
 
     /// FUN_000407b4, a story battle's CPU (player +0x5A4): the slot holding the earliest deck position, so the
-    /// deck plays in order. Its combo branch (AI record +0x14) runs first in the game and is not modelled.
+    /// deck plays in order. Its combo roll (AI record +0x14) comes first.
     pub fn oldest(&self) -> Option<usize> {
         (0..3)
             .filter(|&i| self.slots[i].is_some())
@@ -165,6 +217,10 @@ pub struct Ai {
     pub special: i16,
     /// +8, +0xA, +0xC: land the special's timed press 1, 2, 3 (FUN_00030efc)
     pub press: [i16; 3],
+    /// +0x14: start a combo when a hand card can (FUN_000407b4)
+    pub combo: i16,
+    /// +0x16, +0x18, +0x1A: land a combo's button sequence with 0, 1, 2 or more lines queued (FUN_00030c88)
+    pub sequence: [i16; 3],
 }
 
 /// FUN_0004cdf4 -> FUN_0004d818, a story battle: of the five records from 0x10 + (chapter − 1) × 0x14 +
@@ -183,6 +239,8 @@ pub fn story_ai(table: &[u8], chapter: i32, battle: i32) -> Option<Ai> {
         counter: s(r, 2),
         special: s(r, 6),
         press: [s(r, 8), s(r, 0xA), s(r, 0xC)],
+        combo: s(r, 0x14),
+        sequence: [s(r, 0x16), s(r, 0x18), s(r, 0x1A)],
     })
 }
 
@@ -259,6 +317,25 @@ pub fn deck(table: &[u8], col: usize) -> Vec<i32> {
                 - 1
         })
         .collect()
+}
+
+/// FUN_0004b2ac: a line that starts a combo (+0x1C set, step 1) with the gauge at its cost (+0x1A) or more. The
+/// cost is only a threshold.
+pub fn starts_combo(line: &TalkLine, gauge: i32) -> bool {
+    line.combo != 0 && line.step == 1 && line.cost as i32 <= gauge
+}
+
+/// FUN_000301f8: a combo's button sequence: 2 + (line +0x1E: up to 2 → 0, 3 → 1, 4 → 2, more → 3) buttons, each
+/// one random number & 3 (△ ○ ✕ □).
+pub fn sequence(class: u8, rng: &mut Rng) -> Vec<u32> {
+    // the game reads +0x1E as a signed char
+    let n = 2 + match class as i8 {
+        ..=2 => 0,
+        3 => 1,
+        4 => 2,
+        _ => 3,
+    };
+    (0..n).map(|_| rng.next() & 3).collect()
 }
 
 /// FUN_0004d0cc: system lines before the first deck line of a battle character (KYM 54, KAN 47, others 45).
@@ -357,6 +434,42 @@ mod tests {
             }
         }
         assert_eq!(played, deck);
+    }
+
+    /// The live combo (docs/battle-flow.md#combos): KYM's lines 96 → 97 → 98 (combo 3, types 0, 1, 2) against TUB,
+    /// whose last line was type 1. Bar −970 → −706 → −486 → −334; the gauge only lost 100 per landed sequence.
+    #[test]
+    fn traced_combo() {
+        let combo = |kind, strength, step, cost| {
+            let mut l = line(kind, strength, 150, 4, 100);
+            (l.combo_pct[4], l.combo, l.step, l.cost) = (100, 3, step, cost);
+            l
+        };
+        let lines = [combo(0, 220, 1, 500), combo(1, 220, 2, 0), combo(2, 190, 3, 0)];
+        let mut b = Battle::new([0, 4]);
+        (b.bar, b.gauge, b.last[1]) = (-970, [600, 1000], Some(1));
+        assert!(starts_combo(&lines[0], 600) && !starts_combo(&lines[0], 499) && !starts_combo(&lines[1], 600));
+        let mut h = Hand::new(vec![96, 0, 97, 98], true);
+        let line_of = |c: i32| &lines[(c - 96).clamp(0, 2) as usize];
+        let mut bars = vec![];
+        let mut card = 96;
+        let mut done = vec![];
+        loop {
+            b.combo_line(0, line_of(card));
+            bars.push(b.bar);
+            let Some(p) = h.next_line(line_of(card), b.gauge[0], &done, line_of) else { break };
+            card = h.use_line(p);
+            done.push(card);
+            b.gauge[0] -= 100;
+        }
+        assert_eq!(bars, [-706, -486, -334]);
+        assert_eq!(b.gauge, [400, 1000]);
+        // used lines are never dealt, and the next line needs a gauge of 100
+        h.refill(&mut Rng(1));
+        let mut dealt: Vec<i32> = h.slots.iter().flatten().map(|&p| h.deck[p]).collect();
+        dealt.sort();
+        assert_eq!(dealt, [0, 96]);
+        assert_eq!(Hand::new(vec![97], true).next_line(&lines[0], 99, &[], line_of), None);
     }
 
     /// A random draw deals every deck position once.

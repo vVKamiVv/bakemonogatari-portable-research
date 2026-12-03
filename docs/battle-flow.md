@@ -79,18 +79,17 @@ In addition to the fields in [talk-lines.md](talk-lines.md#the-files):
 | 0x12 | s16 | **type** for the rock-paper-scissors matchup: 0, 1, 2 (3 = always a draw); also shown when played |
 | 0x14 | s16 | strength: how far the line pushes the bar |
 | 0x16 | s16 | power: what the line adds to the gauge |
-| 0x1A | s16 | gauge cost for a line with +0x1F set (10000 = never) |
+| 0x1A | s16 | gauge a combo's first line or a line with +0x1F set needs (10000 = never); a threshold, not paid |
 | 0x1C | u8 | combo group (0 = not part of a combo) |
 | 0x1D | u8 | combo step |
-| 0x1E | u8 | kind of special line (3, 4 change how it plays; `FUN_0003829c`) |
+| 0x1E | u8 | a combo's button class (see [Combos](#combos)); 3 and 4 also change how the line plays (`FUN_0003829c`) |
 | 0x1F | u8 | gauge line: playable only with gauge ≥ cost (`FUN_0004b3b0`) |
 | 0x20 | s16 | the patch tool calls it the type (paper / rock / scissors), but the matchup uses +0x12. The bar code only checks whether it is 0: a special's +0x22 bonus applies when the defender's last line has 0 here |
 | 0x22 | s16 | a special's strength bonus, in percent |
 | 0x24, 0x25, 0x26 | u8, u8, s16 | bonus rule and its arguments (`FUN_0003e610`, see below) |
-| 0x28 … 0x68 | s16 pairs | strength in percent against each opponent (see below) |
+| 0x28 … 0x68 | s16 × 3 per opponent | strength in percent against each opponent (see below); +4 the combo percent (see [Combos](#combos)); +2 not yet known |
 
-**Combos** (`FUN_00040494`): with at least 100 gauge, the next card is a deck line of the same combo group with
-the smallest higher step that has not been played yet. Playing it costs 100 gauge (`FUN_0003d3fc`).
+Combos chain deck lines of one combo group: see [Combos](#combos).
 
 ## The rules
 
@@ -106,11 +105,11 @@ a draw (the same type, or the defender's type is 3) 1.0. If the defender has pla
 
 - strength is +0x14 (× +0x22 / 100 for a special when the defender's last line has +0x20 = 0);
 - opponent% is the s16 in the attacker's line record for the defender's character: KYM +0x28, HTG +0x2E,
-  MYO +0x34, NAD +0x40, TUB +0x46, KAN +0x3A, BLK +0x4C, MEM +0x5E, SNB +0x64, KRN +0x52, TUK +0x58; the s16 four
-  bytes later instead when the player's choice is 2;
+  MYO +0x34, NAD +0x40, TUB +0x46, KAN +0x3A, BLK +0x4C, MEM +0x5E, SNB +0x64, KRN +0x52, TUK +0x58; a combo
+  line (choice 2) is also multiplied by the s16 four bytes later / 100 (see [Combos](#combos));
 - bonus rules (`FUN_0003e610`, line +0x24 with +0x25/+0x26) can multiply it: ×2, ×3 or ×10 (rules 1–3, when an
-  earlier line matches), ×1.2, ×1.5 or ×2 (rules 4–6, repeated lines), or set it to 4000 (rules 7–12: a chain or
-  enough lines of a set; this wins outright). Not seen in the trace.
+  earlier line matches), ×1.2, ×1.5 or ×2 (rules 4–6, repeated lines), or set it to 4000 (rules 9–12: a chain of
+  rule 7 and 8 lines or enough lines of a set; this wins outright). Not seen in the trace.
 
 The bar moves over 30 frames (`FUN_00037114`). In the tutorial it stops at ±999.
 
@@ -168,6 +167,54 @@ wins, minus side 1. Battle +0x4DC becomes the winner (it starts at 3 = none) and
 was won (8 by a finished special, 9 by choice 5, 7 otherwise). If both players have run out of cards, the bar is
 set to ±1000 by its sign (a tie goes to side 0). The ending plays the event line in slot 14 (TUB: line 18).
 
+## Combos
+
+A combo (choice 2) plays its first line from the hand, then further lines straight from the deck.
+
+**Starting** (`FUN_0004b2ac`): a hand line with +0x1C set, +0x1D = 1 and the gauge at its cost (+0x1A) or more.
+The cost is not paid. A next line must also exist (below).
+
+- The player presses □ (`FUN_0003f0b8` sends the cursor's slot and event 0x16; `FUN_0003f5e8`). On a card that
+  can't start a combo, □ plays a counter-capable card (+0x1F set, mode 4) or does nothing.
+- A CPU rolls its AI record's odds +0x14 at every card choice (`FUN_000407b4`, one random number). If the roll passes
+  and a hand card can start a combo, a second random number picks among those cards.
+
+**The next line** (`FUN_00040494`, called from `FUN_0003e22c`): it needs a gauge of 100. The search runs over deck
+positions from +0x30C whose entries have +8, +0xC and +0x10 all 0 and whose line has a combo group. Lines already
+queued in this combo (player +0x438, count +0x434) are skipped. It takes the same group's smallest higher step (the
+first position on a tie). If there is none, it takes the first line of any group with a step above 1. The found
+entry gets +0xC = 1 at once. The draw (`FUN_00040050`) skips entries with +8, +0xC, +0x10 or +0x14 set, so that line
+is never dealt.
+
+**Each line** (`FUN_00038634`, `FUN_0003a7e0`): the push is int(int(strength × against% / 100) × combo% / 100)
+(`FUN_0004d150`; combo% is the against column + 4), then the bonus rule (`FUN_0003e610`, below), then × the type
+factor against the defender's last line. The defender plays nothing, so every line of the combo is matched
+against the same defender line. No gauge is gained (`FUN_0003af30` is skipped for choice 2). The attacker's +0x324
+follows each line.
+
+**The button sequence** (`FUN_000301f8`), when a next line was found: 2 buttons for +0x1E up to 2, 3 for 3, 4 for 4,
+5 for 5 or above. Each button is one random number & 3: △ ○ ✕ □ (input codes 8–11). `FUN_00030c88` checks it:
+
+- The player must press the buttons in order; a wrong button misses.
+- A CPU rolls once, with AI odds +0x16, +0x18 or +0x1A for +0x434 = 0, 1, or 2 and more lines queued. The first
+  sequence runs with +0x434 = 1.
+
+A landed sequence takes 100 gauge and plays the next line. A missed one ends the combo.
+
+**Bonus rules** (`FUN_0003e610`, line +0x24 = rule, +0x25 a condition for `FUN_00040e14`, +0x26 a line + 1). They
+apply to every push, not only combos. Not yet tested in play:
+
+| Rule | Effect |
+|---|---|
+| 1, 2, 3 | ×2, ×3, ×10 when `FUN_0004cc5c` matches line +0x26 − 1 against the opponent (not read in detail) |
+| 4, 5, 6 | ×1.2, ×1.5, ×2 for each earlier entry of the same line in the list at +0x52C (count +0x4B0) whose deck entry +0x14 is set |
+| 9 | 4000 when a chain of rule 7 and 8 lines linked by +0x26 ends in a rule 7 line |
+| 10, 11, 12 | 4000 when the same line is in that list more than 8, 6, 4 times |
+
+KYM's tutorial combo (group 3): cards 96 (line 150: step 1, cost 500, type 0, strength 220), 97 (line 151: step 2,
+type 1, 220) and 98 (line 152: step 3, type 2, 190). 96 and 97 carry rule 3. Against TUB both percents (+0x46,
++0x4A) are 100 on all three.
+
 ## Drawing and the CPU's choice
 
 Decks are never shuffled. They are copied in table order (`FUN_0003c048`); what varies is how cards are drawn.
@@ -187,8 +234,8 @@ card's slot is refilled in place; the other cards stay where they are.
 **The CPU's card** (`FUN_000407b4`) uses the AI record from `FUN_0004cdf4` (story battles: `FUN_0004d818`, by
 chapter and battle):
 
-1. Combos: with odds +0x14, a random hand card that can start a combo (line +0x1C set, +0x1D = 1, cost +0x1A ≤
-   gauge, `FUN_00040494`).
+1. Combos: one random number against odds +0x14 at every choice, then a random hand card that can start a combo
+   (see [Combos](#combos)).
 2. Story battles (player +0x5A4, set with +0x5CC = 0): the hand card with the lowest deck position, so the deck
    plays in table order.
 3. Other battles: with odds +0x1C, only cards that win the type matchup (`FUN_0004b5dc`) count, unless none
@@ -210,13 +257,16 @@ Two per battle, at battle +0x10 (side 0) and +0x14 (side 1).
 | +0x08 | battle character |
 | +0x10 | gauge, 0–1000 (`FUN_0003d490` clamps it) |
 | +0x24 | step of a running special (0–4; 5 = none) |
+| +0x2C | mode: 2 choosing a card, 3 a combo's button sequence, 4 defending with a counter possible |
 | +0x30 | what the player chose: 1 normal card, 2, 3, 4 = special started with a full gauge (`FUN_0003c970`) |
 | +0x3C | the deck: 30 × 0x18 bytes, `{line, …, played flags at +8, +0xC, +0x10}` |
 | +0x30C | next deck position to draw from (in-order draw) |
 | +0x310 | the hand: 3 deck positions (−1 = empty) |
 | +0x31C | chosen hand card (3 = none), +0x320 its deck position |
 | +0x324 | deck position of the last line played (the one the opponent's next card is matched against) |
+| +0x330 | 1 while a combo runs; +0x338 the next line, +0x33C its deck position |
 | +0x344 | the combo queue (up to 30 lines) |
+| +0x434 | lines queued in this combo, +0x438 those lines |
 | +0x34 | 1 = tutorial: fixed hand |
 | +0x5A4 | CPU plays its oldest card (story battles) |
 | +0x5CC | 1 = random draw, 0 = in order |
@@ -311,14 +361,24 @@ Draws, live (PPSSPP, 2026-12-03, the same match again with `battle_trace.py --au
 The save's decks, live (PPSSPP, 2026-12-03, a save with only the tutorial played): all 33 decks (11 characters ×
 3) in RAM equal the new-game decks computed from the table at 0x150B80, and every current deck number is 0.
 
+A combo, live (PPSSPP, 2026-12-03, the same match; during TUB's turn cards 96, 97 and 98 were written into KYM's
+RAM deck at positions 1, 28 and 29, card 96 into every hand slot and the gauge set to 600; then □, and each
+sequence button as it was shown):
+
+- □ started the combo: choice 2, next line 97, +0x434 = 1. The sequences were ✕□ and △✕ (2 buttons each, class 0).
+- The bar went −970 → −706 → −486 → −334: 220 × 1.2, 220 × 1.0 and 190 × 0.8 against TUB's last line (type 1).
+  Rule 3 did not fire. Both percent columns are 100 here, so the combo% step is not yet tested.
+- KYM's gauge went 600 → 500 → 400 (−100 per landed sequence, nothing gained). TUB's stayed at 1000.
+- Line 98 found no next line, so no sequence followed. The hand slot refilled when the combo ended.
+
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
 `bake_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
 
 ## Not yet known
 
-- The timed press's exact window edges and the wide window, the counter and the 12-press race in play, choices 2 and 5,
-  and the bonus rules in practice.
-- How the AI record is picked outside story battles (`FUN_0004cdb0`, `FUN_0004ced0`, `FUN_0004cf7c`), the combo
-  rules, and the system lines' meanings (only their slots are known).
+- The timed press's exact window edges and the wide window, the counter and the 12-press race in play, choice 5,
+  the bonus rules in practice, a missed combo sequence, a combo percent other than 100 and a CPU's combo in play.
+- How the AI record is picked outside story battles (`FUN_0004cdb0`, `FUN_0004ced0`, `FUN_0004cf7c`), and the
+  system lines' meanings (only their slots are known).
 - Who attacks first: side 1 did in every traced battle (`FUN_000353a4`).
 - Setup words 4–6 beyond the tutorial, and how `SDGAME.BIN` is encrypted and laid out.
