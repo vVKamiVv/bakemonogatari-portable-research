@@ -292,6 +292,13 @@ played by `battle_trace.py --auto --no-tutorial`. It took 14 rounds and TUB won:
 - **Specials:** KYM's (the autoplay pressed ○ every 1.5 s) missed press 1 and did not move the bar. TUB's landed
   press 1, which pushed the bar from −858 to −999 (667, stopped at −999), then missed press 2. The second run
   (`--draws`) went the same way: −818 to −999, and KYM's gauge rose from 150 to 275 (+125).
+
+A timed press, live (PPSSPP, 2026-12-03, the same match; a breakpoint on `FUN_00030efc` read the press's frame
+counter and sent ○ at chosen frames):
+
+- KYM's press 1 (○, frame 240, width 8): ○ sent at t = 236 registered about two frames later and landed (+0x5C = 1).
+  The bar moved from −657 to +10 (667) and TUB's gauge from 846 to 971 (+125).
+- Press 2 (○, frame 124): ○ sent at t = 104, 20 frames early, missed (+0x5C = 2), and the special ended.
 - **The end:** TUB's next normal card took the bar to −1000. +0x4DC became 1 (side 1 won) and slot 14 played
   TUB's line 18.
 
@@ -309,7 +316,7 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 
 ## Not yet known
 
-- A timed press checked live at the frame level, the counter and the 12-press race in play, choices 2 and 5,
+- The timed press's exact window edges and the wide window, the counter and the 12-press race in play, choices 2 and 5,
   and the bonus rules in practice.
 - How the AI record is picked outside story battles (`FUN_0004cdb0`, `FUN_0004ced0`, `FUN_0004cf7c`), the combo
   rules, and the system lines' meanings (only their slots are known).

@@ -331,6 +331,10 @@ mod tests {
         (b.bar, b.gauge) = (-818, [150, 1000]);
         assert_eq!(b.special(1, |press| press == 1), 1);
         assert_eq!((b.bar, b.gauge), (-999, [275, 0]));
+        // the live press test: KYM landed press 1 (○ inside its window) and missed press 2 (○ 20 frames early)
+        (b.bar, b.gauge) = (-657, [1000, 846]);
+        assert_eq!(b.special(0, |press| press == 1), 1);
+        assert_eq!((b.bar, b.gauge), (10, [0, 971]));
         b.bar = 0;
         assert_eq!(b.special(0, |_| true), 3);
         assert_eq!(b.winner(), Some(0));
