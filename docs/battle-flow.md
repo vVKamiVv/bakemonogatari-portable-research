@@ -45,8 +45,10 @@ position and one column per battle. A value is the card number + 1, and 0 means 
 
 | Talk db slot | File | Used for |
 |---|---|---|
-| 11–17 | ID14293, ID14284, ID14299, ID14302, ID14309, ID14287, ID14280 | story battles |
-| 18–21 | ID14290, ID14312, ID14296, ID14305 | the other battles (column 0) |
+| 11–17 | ID14293, ID14284, ID14299, ID14302, ID14309, ID14287, ID14280 | story battles; KYM, HTG, MYO, NAD, TUB, KAN, BLK |
+| 18–21 | ID14290, ID14312, ID14296, ID14305 | the other battles (column 0); KRN, TUK, MEM, SNB |
+
+Each table belongs to one character (the second list), whose own decks it also holds.
 
 The EBOOT's map at 0x176DEC gives, for chapter c and battle b, the table (0–6 → slot 11–17) and column:
 `{file, column}` at index c · 4 + b (`FUN_0004c988`).
@@ -59,6 +61,14 @@ Who gets which deck (`FUN_000170f8`):
   own deck for that character from the save (`FUN_0002ece0`, the deck editor).
 
 The 30 numbers are copied into the setup and then into each player (`FUN_0003c048`).
+
+**The save's decks:** the save data in RAM (`*(0x176320)`) holds one record of 0x16C bytes per battle
+character at +0xC0 + character × 0x16C: the current deck number (0–2), then three decks of 30 s32 cards
+(`FUN_0002ec48`, `FUN_0002ed18`). A battle deals the current deck. A new game (`FUN_0002e944`) sets the current
+deck to 0 and fills deck n with column table[character × 18 + n] of the character's deck table. The table is 12 ×
+18 s32 at 0x150B80. Its columns 3–16 are preset decks offered with the player's three (`FUN_000139ac`,
+`FUN_0004c5d4`). The save file (`SDGAME.BIN`) is encrypted, so decks edited in the game can only be read from RAM
+for now.
 
 ## Line fields used in battle
 
@@ -249,6 +259,9 @@ Draws, live (PPSSPP, 2026-12-03, the same match again with `battle_trace.py --au
   logged random state and undealt list.
 - TUB (in-order draw) played 0, 416, 4, 6, 8, 10, 5, 3, 7, 8, 9, 10, 11, 12: its deck table in order.
 
+The save's decks, live (PPSSPP, 2026-12-03, a save with only the tutorial played): all 33 decks (11 characters ×
+3) in RAM equal the new-game decks computed from the table at 0x150B80, and every current deck number is 0.
+
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
 `bake_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
 
@@ -259,4 +272,4 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 - How the AI record is picked outside story battles (`FUN_0004cdb0`, `FUN_0004ced0`, `FUN_0004cf7c`), the combo
   rules, and the system lines' meanings (only their slots are known).
 - Who attacks first: side 1 did in every traced battle (`FUN_000353a4`).
-- Setup words 4–6 beyond the tutorial, and the save's deck layout.
+- Setup words 4–6 beyond the tutorial, and how `SDGAME.BIN` is encrypted and laid out.

@@ -178,6 +178,19 @@ pub const STORY_DECKS: [u32; 7] = [14293, 14284, 14299, 14302, 14309, 14287, 142
 /// Opponent decks of the other battles (talk db slots 18-21).
 pub const OTHER_DECKS: [u32; 4] = [14290, 14312, 14296, 14305];
 
+/// Deck table file of each battle character (talk db slots 11-21, FUN_0004c5d4's switch); 9 is unused.
+const CHR_DECKS: [u32; 12] = [
+    14293, 14284, 14299, 14302, 14309, 14287, 14280, 14296, 14305, 0, 14290, 14312,
+];
+
+/// FUN_0002e944 (new game) -> FUN_0004c5d4: the character's deck `n` (0-2) in a new save as (deck file, column),
+/// from the table of 12 × 18 columns at 0x150B80. The save keeps three decks per character
+/// (`*(0x176320) + 0xC0 + chr × 0x16C`: the current deck number, then 3 × 30 cards) and a battle deals the current one.
+pub fn new_game_deck(eboot: &[u8], chr: usize, n: usize) -> Option<(u32, usize)> {
+    let col = i32_at(eboot, 0x150B80 + F + 4 * (chr * 18 + n));
+    (col >= 0 && CHR_DECKS[chr] != 0).then(|| (CHR_DECKS[chr], col as usize))
+}
+
 /// FUN_0004c988: the story deck of chapter `ch`, battle `bt` as (deck file, column), from the map at 0x176DEC.
 pub fn story_deck(eboot: &[u8], ch: i32, bt: i32) -> Option<(u32, usize)> {
     let o = 0x176DEC + F + 8 * (ch * 4 + bt) as usize;

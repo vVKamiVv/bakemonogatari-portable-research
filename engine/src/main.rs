@@ -177,7 +177,8 @@ impl Data {
                 _ if s.chapter == 0 && s.other < 0 => {
                     battle::story_deck(eb, 0, s.battle + 1).expect("player deck")
                 }
-                _ => panic!("side 0 plays the player's own deck (save data), not known yet"),
+                // shortcut: a new game's deck 0; decks edited in the game are in the (encrypted) save file
+                _ => battle::new_game_deck(eb, s.chr[0], 0).expect("player deck"),
             };
             // shortcut: empty deck rows (-1) are dropped; the game would deal them
             let cards = battle::deck(&self.file(file), col);
