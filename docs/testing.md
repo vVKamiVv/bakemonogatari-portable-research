@@ -15,6 +15,12 @@ To check what a scene command really does: change it, rebuild the game, and watc
   RemoteDebuggerLocal = True
   ```
 
+  When its web server starts, PPSSPP registers the PC's local IP address and port with `report.ppsspp.org`. The
+  test copy's exe has that host name (one string, also used by crash reporting) replaced with `report.invalid`,
+  padded with zero bytes, so the address goes nowhere. The original exe is kept as `PPSSPPWindows64.exe.orig`.
+  Checked 2026-12-03: the patched copy boots the game, the debugger answers, and its only socket is the listening
+  debugger port. The ini also has `CheckForNewVersion = False` and achievements off.
+
 ## The loop
 
 1. **Patch.** Write modified scene files into `BakeData/replace_CPK/` under their ID names. The 12 scene files are
