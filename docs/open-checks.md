@@ -5,10 +5,11 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 
 ## Sound
 
-- **How the window's sound sounds.** Tests 41 and 42 ran `--window` at volume 0 (`--background`), so the voices,
-  sound effects, BGM and prompt tones have only been checked as data, not heard. Check: play a match at full
-  volume and listen for clipping, gaps, stutter and level. A short stall when a sound effect starts should be gone
-  since the banks are kept in memory (not yet heard either).
+- **How the window's sound sounds.** Test 46 recorded what the window handed the sound device (`--sound-tap`)
+  through a whole match: no gaps, so no stutter from the device side, but clipping in 204 of 402 seconds, worst
+  during the specials. The clipping comes from every sound playing at full volume (see "Volume and pan"). Not yet
+  checked: how it sounds to a listener at full volume (level, the clipping heard, a short stall when a sound effect
+  starts). Check: play a match at full volume and listen.
 - **The prompt tones against the game's own sound.** Test 42 checked that the engine plays the tones the code names
   (`es_s_btl` 5/6/7, 23, 8, 24, 25, 46, 47) on the right keys and frames. It did not compare them with what the
   game plays. Check: record the game's sound during a special and a combo in the test PPSSPP (sound on) and
@@ -18,7 +19,7 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   drops them with the scene; whether the game carries them into the next scene is not yet known. Check: in the
   test PPSSPP, enter a combo's last button in its scene's last frames and watch the next scene.
 - **Volume and pan.** Every sound plays at full volume, centred ([audio-format.md](audio-format.md#in-the-engine)).
-  The game's tone volumes and pans and its BGM volume option are not applied.
+  The game's tone volumes and pans and its BGM volume option are not applied, so loud passages clip (test 46).
 
 ## Start screen and match end
 
@@ -26,8 +27,11 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   Esc goes back to the start screen were not heard. Check: play to a match's end at full volume, press Z, listen.
 - **Leaving a match during a press scene.** Test 45 left matches during their first scenes and started new ones;
   leaving while a timed press or a combo's buttons wait is not yet tried.
-- **A double-click start.** Tests 44 and 45 started the program with options, in the background. Check: double-click
-  the unzipped program with the two files beside it.
+- **A double-click start.** Test 47 started the unzipped program as a double-click does (no options, its own
+  folder, Explorer's environment) on a desktop of its own and without a console window: it showed the start screen
+  and Esc ended it with exit code 0. Not covered: the console window a real double-click opens (on the test machine
+  Windows hands it to Windows Terminal, test 47), and whether the program's window then takes focus. Check:
+  double-click the unzipped program with the two files beside it.
 
 ## Battle screen
 

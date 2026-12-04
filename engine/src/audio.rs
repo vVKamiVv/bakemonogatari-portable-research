@@ -175,15 +175,63 @@ pub fn mix(sounds: &[(f64, Pcm)], secs: f64) -> Vec<i16> {
         .collect()
 }
 
+/// What the sound device was handed (--sound-tap): the stereo mix before the volume, so a silent test still
+/// gets it, and how the device callbacks kept up.
+#[derive(Default)]
+pub struct Tap {
+    pub rate: u32,
+    pub samples: Vec<i16>,
+    pub callbacks: usize,
+    /// times the device had played everything handed to it before the next callback came: it played silence
+    pub gaps: usize,
+    /// the longest such silence, in seconds
+    pub longest_gap: f64,
+    /// the longest a callback took to mix, in seconds
+    pub slowest: f64,
+    /// samples louder than full scale, cut to it
+    pub clipped: usize,
+    /// first callback's time, and the silences counted so far (seconds)
+    start: Option<(std::time::Instant, f64)>,
+    frames: usize,
+}
+
+impl Tap {
+    /// Counts a callback that started at `now`, before it adds its frames: past the frames handed over so far,
+    /// beyond `SLACK`, the device ran dry.
+    fn callback(&mut self, now: std::time::Instant) {
+        // the device starts playing a little after the first callback, and its clock drifts from the PC's
+        const SLACK: f64 = 0.02;
+        self.callbacks += 1;
+        let (t0, lost) = self.start.get_or_insert((now, 0.0));
+        let short = (now - *t0).as_secs_f64() - *lost - self.frames as f64 / self.rate as f64;
+        if short > SLACK {
+            self.gaps += 1;
+            self.longest_gap = self.longest_gap.max(short);
+            *lost += short;
+        }
+    }
+
+    /// Adds a mixed frame (16-bit scale, before clamping).
+    fn frame(&mut self, acc: [f64; 2]) {
+        self.frames += 1;
+        for a in acc {
+            self.clipped += (a.abs() > 32767.0) as usize;
+            self.samples.push(a.clamp(-32768.0, 32767.0) as i16);
+        }
+    }
+}
+
 /// The sound device's output: the voices playing, mixed in its callback. `volume` 0 keeps it silent (tests).
 pub struct Output {
     voices: std::sync::Arc<std::sync::Mutex<Vec<Voice<Pcm>>>>,
+    tap: Option<std::sync::Arc<std::sync::Mutex<Tap>>>,
     _stream: cpal::Stream,
 }
 
 impl Output {
     /// The default output device, or None (with the reason printed) when there is none that takes f32 samples.
-    pub fn new(volume: f32) -> Option<Output> {
+    /// `tap` keeps what it is handed (see [`Tap`]).
+    pub fn new(volume: f32, tap: bool) -> Option<Output> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let fail = |e: &dyn std::fmt::Display| println!("no sound: {e}");
         let device = cpal::default_host().default_output_device();
@@ -199,11 +247,25 @@ impl Output {
         let (rate, channels) = (config.sample_rate() as f64, config.channels() as usize);
         let voices = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Voice<Pcm>>::new()));
         let mixing = voices.clone();
+        let tap = tap.then(|| {
+            std::sync::Arc::new(std::sync::Mutex::new(Tap {
+                rate: rate as u32,
+                // shortcut: 10 minutes reserved so growing does not copy inside the callback (a slow callback it would count), record in chunks for longer runs
+                samples: Vec::with_capacity(rate as usize * 2 * 600),
+                ..Tap::default()
+            }))
+        });
+        let tapping = tap.clone();
         let stream = device
             .build_output_stream::<f32, _, _>(
                 config.config(),
                 move |out, _| {
+                    let now = std::time::Instant::now();
                     let mut vs = mixing.lock().unwrap();
+                    let mut tap = tapping.as_ref().map(|t| t.lock().unwrap());
+                    if let Some(t) = &mut tap {
+                        t.callback(now);
+                    }
                     for frame in out.chunks_mut(channels) {
                         let mut acc = [0.0; 2];
                         vs.retain_mut(|v| {
@@ -211,6 +273,9 @@ impl Output {
                                 .map(|f| (acc[0] += f[0], acc[1] += f[1]))
                                 .is_some()
                         });
+                        if let Some(t) = &mut tap {
+                            t.frame(acc);
+                        }
                         // a mono device gets both sides
                         if channels == 1 {
                             acc[0] = (acc[0] + acc[1]) / 2.0;
@@ -220,6 +285,9 @@ impl Output {
                                 .get(k)
                                 .map_or(0.0, |&a| (a / 32768.0).clamp(-1.0, 1.0) as f32 * volume);
                         }
+                    }
+                    if let Some(t) = &mut tap {
+                        t.slowest = t.slowest.max(now.elapsed().as_secs_f64());
                     }
                 },
                 |e| println!("sound: {e}"),
@@ -231,8 +299,17 @@ impl Output {
         println!("sound: {} Hz, {channels} channels", rate);
         Some(Output {
             voices,
+            tap,
             _stream: stream,
         })
+    }
+
+    /// What the tap kept so far (empty without one).
+    pub fn take_tap(&self) -> Tap {
+        self.tap
+            .as_ref()
+            .map(|t| std::mem::take(&mut *t.lock().unwrap()))
+            .unwrap_or_default()
     }
 
     /// Starts a sound now.
@@ -248,6 +325,9 @@ impl Output {
 
 /// 16-bit PCM WAV file.
 pub fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
+    // RIFF sizes are u32: a longer recording is cut to whole frames under 4 GiB
+    let max = (u32::MAX as usize - 36) / 2 / channels as usize * channels as usize;
+    let samples = &samples[..samples.len().min(max)];
     let bytes = (samples.len() * 2) as u32;
     let mut w = Vec::with_capacity(44 + bytes as usize);
     w.extend_from_slice(b"RIFF");
@@ -287,6 +367,29 @@ mod tests {
         let mut v = Voice::new(pcm(22050, None));
         let left: Vec<f64> = std::iter::from_fn(|| v.next(44100.0).map(|f| f[1])).collect();
         assert_eq!(left, [0.0, 50.0, 100.0, 150.0, 200.0, 250.0]);
+    }
+
+    /// A callback that comes after the frames handed over have run out counts one gap, once; louder than full
+    /// scale counts as clipped.
+    #[test]
+    fn tap_counts_gaps_and_clipping() {
+        use std::time::{Duration, Instant};
+        let mut t = Tap {
+            rate: 1000,
+            ..Tap::default()
+        };
+        let t0 = Instant::now();
+        t.callback(t0);
+        (0..100).for_each(|_| t.frame([0.0, 40000.0]));
+        t.callback(t0 + Duration::from_millis(110)); // 100 frames last 0.1 s: within the slack
+        (0..100).for_each(|_| t.frame([-40000.0, 1.0]));
+        assert_eq!(t.gaps, 0);
+        t.callback(t0 + Duration::from_millis(300)); // 0.1 s short
+        (0..100).for_each(|_| t.frame([0.0, 0.0]));
+        t.callback(t0 + Duration::from_millis(400)); // on time again after the gap
+        assert_eq!((t.callbacks, t.gaps, t.clipped), (4, 1, 200));
+        assert!((t.longest_gap - 0.1).abs() < 1e-6);
+        assert_eq!(&t.samples[198..202], &[0, 32767, -32768, 1]);
     }
 
     #[test]

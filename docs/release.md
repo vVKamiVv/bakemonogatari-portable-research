@@ -29,6 +29,6 @@ so the engine reads either.
 | Name the files from the EBOOT (as `tools/scripts/name_map.py` does) | done (`names.rs`, about 1 s at start): the same 12,383 names as `names_rom.csv` (test 43) |
 | Start screen | done (`--menu`, or no option): the battles over the chosen one's stage; the engine's own screen (test 44) |
 | Match end | done: 勝利 or 敗北 and the rounds won, then Z goes back to the start screen and stops the match's sounds (the stop not yet tested: test 44 ran at volume 0); Esc leaves a match (test 44) |
-| Windows build | `python tools/scripts/package.py` builds `dist/kamimashita-engine-<version>-windows.zip`: the program, the player's read-me (`engine/README.txt`) and the license (test 45) |
+| Windows build | `python tools/scripts/package.py` builds `dist/kamimashita-engine-<version>-windows.zip`: the program, the player's read-me (`engine/README.txt`) and the license (test 45). Started as a double-click does, it shows the start screen and Esc ends it (test 47) |
 
 Unchecked items, such as how the sound sounds, are listed in [open-checks.md](open-checks.md).

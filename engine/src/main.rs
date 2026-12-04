@@ -25,6 +25,10 @@
 //! starting state of the game's random numbers (which cards side 0 draws). --picks are side 0's first choices:
 //! a hand slot's card (1-3), a combo from a slot (c1-c3) or a special (s); the engine's own rule plays the rest.
 //! --out renders the match's scenes; --window plays it, with side 0's choices from the keys.
+//!
+//! Tests: --sound-tap FILE writes what the window handed the sound device (before the volume) to a WAV and
+//! prints how the device kept up. With the environment variable KAMIMASHITA_STATUS set to a file, the program
+//! appends "first frame" to it when the window first draws, and an error that stops it.
 mod audio;
 mod battle;
 mod disc;
@@ -715,6 +719,8 @@ struct Args {
     seeded: bool,
     /// --background: the window opens without focus, left of every monitor (for tests that must not take the desktop)
     background: bool,
+    /// --sound-tap: the WAV file for what the sound device was handed
+    sound_tap: Option<String>,
     layout: Option<usize>,
     raw_cam: Option<CameraState>,
 }
@@ -745,6 +751,7 @@ fn args() -> Args {
         menu: false,
         seeded: false,
         background: false,
+        sound_tap: None,
         layout: None,
         raw_cam: None,
     };
@@ -793,6 +800,7 @@ fn args() -> Args {
             "--scale" => a.scale = v().parse().unwrap(),
             "--window" => a.window = true,
             "--background" => (a.window, a.background) = (true, true),
+            "--sound-tap" => a.sound_tap = Some(v()),
             "--layout" => a.layout = Some(v().parse().unwrap()),
             "--eye" => (raw.eye, a.raw_cam) = (vec(v()), Some(raw)),
             "--target" => raw.target = vec(v()),
@@ -1477,12 +1485,29 @@ fn gpu() -> (wgpu::Device, wgpu::Queue) {
         .expect("no GPU device")
 }
 
+/// Appends a line to the file KAMIMASHITA_STATUS names, if set: the start test reads it, as it cannot read the
+/// console of a program started like a double-click.
+fn status(line: &str) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("KAMIMASHITA_STATUS") else {
+        return;
+    };
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path);
+    if let Ok(mut f) = f {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 fn main() {
     if std::env::args().len() == 1 {
         // started with no options (double-clicked): keep an error on screen until Enter
         let report = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             report(info);
+            status(&format!("error: {info}"));
             if std::thread::current().name() == Some("main") {
                 eprintln!("Press Enter to close.");
                 let _ = std::io::stdin().read_line(&mut String::new());
@@ -2276,6 +2301,8 @@ mod window {
                 px.height,
             );
             r.queue.present(frame);
+            static FIRST: std::sync::Once = std::sync::Once::new();
+            FIRST.call_once(|| super::status("first frame"));
             win.request_redraw();
         }
     }
@@ -2337,7 +2364,8 @@ mod window {
                 },
             );
             let mut r = render::Renderer::new(device, queue, format);
-            self.sound = audio::Output::new(if self.args.background { 0.0 } else { 1.0 });
+            let volume = if self.args.background { 0.0 } else { 1.0 };
+            self.sound = audio::Output::new(volume, self.args.sound_tap.is_some());
             let scene = self.scene(&mut r);
             self.bgm();
             // the clock starts after the device and the BGM are ready, so no frames are skipped for them
@@ -2370,15 +2398,35 @@ mod window {
     pub fn run(args: Args, data: &'static Data, live: Option<Live>) {
         let menu = (args.menu || live.is_some()).then(|| Menu::new(data));
         let el = EventLoop::new().unwrap();
-        el.run_app(&mut App {
+        let mut app = App {
             args,
             data,
             live,
             menu,
             sound: None,
             state: None,
-        })
-        .unwrap();
+        };
+        el.run_app(&mut app).unwrap();
+        if let (Some(path), Some(o)) = (&app.args.sound_tap, &app.sound) {
+            let t = o.take_tap();
+            std::fs::write(path, audio::wav(t.rate, 2, &t.samples)).unwrap();
+            let peak = t
+                .samples
+                .iter()
+                .map(|s| s.unsigned_abs())
+                .max()
+                .unwrap_or(0);
+            println!(
+                "sound tap: {:.1} s at {} Hz, {} callbacks, {} gaps (longest {:.1} ms), slowest callback {:.2} ms, {} clipped, peak {peak}",
+                t.samples.len() as f64 / 2.0 / t.rate.max(1) as f64,
+                t.rate,
+                t.callbacks,
+                t.gaps,
+                t.longest_gap * 1e3,
+                t.slowest * 1e3,
+                t.clipped,
+            );
+        }
         // the window has closed; a battle thread may still wait for a choice
         std::process::exit(0);
     }

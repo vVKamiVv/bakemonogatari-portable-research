@@ -124,13 +124,15 @@ With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) besid
 - with `--battle`, the battle's BGM from frame 0, looped.
 
 `--window` plays the same sounds on the default sound device (`audio::Output`), each as the window draws its
-frame. How it sounds is not yet tested: test 41 ran it at volume 0 ([testing.md](testing.md)).
+frame. `--sound-tap FILE` writes what the device was handed to a WAV (test 46: a whole match without gaps, but
+clipping in 204 of 402 seconds; [testing.md](testing.md)). How it sounds to a listener is not yet tested.
 
 Sounds are placed at 30 frames per second and resampled linearly. Each bank's `.phd` and `.pbd` are read once
 and kept; a tone is decoded each time it plays. Shortcuts:
 
 - every sound plays at full volume, centred: the tones' volume and pan, the BGM volume option and the queue's
-  0x7F / 0x40 are not applied. Loud passages clip (0.1 % of the samples in a 900-frame render of the tutorial);
+  0x7F / 0x40 are not applied. Loud passages clip (0.1 % of the samples in a 900-frame render of the tutorial; in
+  110 of 199 seconds of `--battle 0:0 --seed 1 --out`'s WAV, test 46);
 - `VOICE_START_TABLE` (0x44), `VOICE_STOP` and `SE_STOP` are not played;
 - no stage ambience;
 - in `--window` a sound starts when the window draws its frame, so up to a frame late.
