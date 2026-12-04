@@ -1,12 +1,14 @@
 //! The battle screen (docs/battle-screen.md): the bar, both gauges, the bar-tip icon and side 0's hand, as sprite
 //! animations of the game's own HUD files at the frames the HUD widgets set. Side 0 is the player's side.
-//! shortcut: the card text, the subtitle, the round titles, the button prompts, the matchup banner and the name
-//! plates are not drawn; values jump to their new value at a scene's start instead of easing in
+//! shortcut: the card text, the round titles, the button prompts, the matchup banner and the name plates are not
+//! drawn; values jump to their new value at a scene's start instead of easing in
 
 /// The bar strip and combo counter (ID13707), the gauges (ID13713), the hand cards (ID13711).
 const BAR: u32 = 13707;
 const GAUGES: u32 = 13713;
 const CARDS: u32 = 13711;
+/// Not a file: where the subtitle (the playing line's text) is drawn among the sprites.
+pub const SUBTITLE: u32 = 0;
 /// The bar-tip icon file by the player side's battle character (FUN_0006a3a0, HUD +0x64).
 const ICONS: [u32; 12] = [
     13691, 13685, 13695, 13697, 13701, 13687, 13683, 13693, 13699, 0, 13689, 13703,
@@ -25,6 +27,8 @@ pub struct View {
     pub meters: Meters,
     pub chr: usize,
     pub hand: Option<([Option<i16>; 3], usize)>,
+    /// whether a line's text is shown
+    pub subtitle: bool,
     pub t: f32,
 }
 
@@ -85,6 +89,9 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32) -> [f32; 2]) -> Vec<Item
     let bar = ((v.meters.bar.clamp(-1000, 1000) + 1000) / 10) as f32;
     out.push(item(BAR, 0, 0.0));
     out.push(item(BAR, 1, bar));
+    if v.subtitle {
+        out.push(item(SUBTITLE, 0, 0.0));
+    }
     // the hand while choosing: the stack (anim 0's idle loop 10..19), the cursor and the front card's type icon
     if let Some((kinds, cursor)) = v.hand {
         out.push(item(CARDS, 0, looped(v.t, 10.0, 20.0)));
@@ -115,6 +122,7 @@ mod tests {
             meters: Meters { bar, gauge },
             chr: 0,
             hand: None,
+            subtitle: false,
             t: 0.0,
         };
         let it = items(&view(0, [104, 500]), |_, _, _| [240.0, 15.0]);

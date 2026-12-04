@@ -21,6 +21,7 @@ of that type; "known" means the meaning is understood too.
 | `.amb` | `#AMB` | container ("bundle") | **decoded**, see below |
 | `.bin` | (none) | tables, name lists; talk lines and their text ([talk-lines.md](talk-lines.md)), deck tables ([battle-flow.md](battle-flow.md)) | per file |
 | `.bip` | (none) | lip-sync line, one level and vowel per frame (`rom/clipper/`) | decoded, see [model-format.md](model-format.md#lip-sync) |
+| `.pgf` | `PGF0` at 0x04 | PSP font: the game's text font `rom/font/ESC_HGPMB.pgf`, outside the CPKs | decoded, see [font-format.md](font-format.md) |
 
 ## `#AMB` container
 

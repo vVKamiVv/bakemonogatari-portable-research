@@ -28,6 +28,7 @@ mod audio;
 mod battle;
 mod formats;
 mod hud;
+mod pgf;
 mod render;
 mod scene;
 mod sprite;
@@ -65,6 +66,8 @@ const PSP_H: u32 = 272;
 
 struct Data {
     rom: PathBuf,
+    /// the game's text font (outside the CPK archives, in the disc's file system)
+    font: PathBuf,
     names: HashMap<String, u32>,
     registry: Registry,
 }
@@ -86,6 +89,7 @@ impl Data {
         let eboot = std::fs::read(dir.join("work/EBOOT_dec.BIN")).expect("work/EBOOT_dec.BIN");
         Data {
             rom: dir.join("extract_CPK/rom"),
+            font: dir.join("extract/PSP_GAME/USRDIR/rom/font/ESC_HGPMB.pgf"),
             names,
             registry: Registry::new(eboot),
         }
@@ -424,6 +428,17 @@ impl Data {
             won[w ^ 1]
         );
         s
+    }
+
+    /// The text of battle character `chr`'s talk line `line` (line +0x08: a string of its text file, from 1).
+    fn line_text(&self, chr: usize, line: usize) -> String {
+        let lines = talk_lines(&self.file(TALK_LINES[chr]));
+        let n = lines.get(line).map_or(0, |l| l.text);
+        let text = strings(&self.file(TALK_TEXT[chr]));
+        usize::try_from(n - 1)
+            .ok()
+            .and_then(|t| text.get(t))
+            .map_or(String::new(), |t| t.replace('\n', " "))
     }
 
     /// Side 0's lip-sync line "ID[:ROW]": ID indexes the character's clipper list (registry categories 0x0C-0x15,
@@ -1172,15 +1187,24 @@ fn sprite_draws(
     }
 }
 
-/// The battle screen's sprite files, loaded the first time they show.
+/// The battle screen's sprite files, loaded the first time they show, and the text font with each text's texture.
 #[derive(Default)]
 struct Hud {
     files: HashMap<u32, SpriteFile>,
+    font: Option<pgf::Font>,
+    /// per text: its texture set, size and baseline row
+    texts: HashMap<String, (usize, usize, usize, usize)>,
 }
 
-/// Draw priority of the battle screen (FUN_00006d2c), and its texture sets: this + the `.ama` file ID.
+/// Draw priority of the battle screen (FUN_00006d2c), and its texture sets: this + the `.ama` file ID; texts get
+/// TEXT_SET + n.
 const HUD_LAYER: i32 = 13;
 const HUD_SET: usize = 100_000;
+const TEXT_SET: usize = 200_000;
+/// The subtitle (FUN_00037264): size 20, centred at x 240, its line box's bottom at y 268. Text is drawn at size / 24
+/// of the font's pixels (fitted to a game frame: 0.83).
+const SUBTITLE_SIZE: f32 = 20.0;
+const SUBTITLE_AT: [f32; 2] = [240.0, 268.0];
 
 impl Hud {
     fn load(&mut self, data: &Data, r: &mut render::Renderer, id: u32) {
@@ -1192,7 +1216,54 @@ impl Hud {
         });
     }
 
-    fn draws(&mut self, data: &Data, r: &mut render::Renderer, v: &hud::View) -> Vec<SpriteDraw> {
+    /// A text's quad: white with a black outline, `size` high, centred on x, its line box's bottom at y.
+    fn text(
+        &mut self,
+        data: &Data,
+        r: &mut render::Renderer,
+        text: &str,
+        size: f32,
+        at: [f32; 2],
+        out: &mut Vec<SpriteDraw>,
+    ) {
+        let font = self
+            .font
+            .get_or_insert_with(|| pgf::Font::parse(std::fs::read(&data.font).expect("the font")));
+        let n = self.texts.len();
+        let &mut (set, w, h, base) = self.texts.entry(text.to_string()).or_insert_with(|| {
+            let (rgba, w, h, base) = font.line(text);
+            let texs = HashMap::from([(0, (w as u32, h as u32, rgba))]);
+            r.add_sprite_textures(TEXT_SET + n, &texs);
+            (TEXT_SET + n, w, h, base)
+        });
+        let s = size / 24.0;
+        let baseline = at[1] - size + font.ascender as f32 / 64.0 * s;
+        let (x0, y0) = (at[0] - w as f32 * s / 2.0, baseline - base as f32 * s);
+        let (x1, y1) = (x0 + w as f32 * s, y0 + h as f32 * s);
+        let vert = |x: f32, y: f32, u: f32, v: f32| Vertex {
+            pos: [x / 240.0 - 1.0, 1.0 - y / 136.0, 0.0],
+            nrm: [0.0; 3],
+            uv: [u, v],
+            col: [1.0; 4],
+        };
+        let q = [
+            vert(x0, y0, 0.0, 0.0),
+            vert(x0, y1, 0.0, 1.0),
+            vert(x1, y0, 1.0, 0.0),
+            vert(x1, y1, 1.0, 1.0),
+        ];
+        let v = [0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec();
+        out.push((v, Some((set, 0)), false, HUD_LAYER, [0.0; 4]));
+    }
+
+    /// The battle screen's sprites, with `subtitle` as the playing line's text.
+    fn draws(
+        &mut self,
+        data: &Data,
+        r: &mut render::Renderer,
+        v: &hud::View,
+        subtitle: &str,
+    ) -> Vec<SpriteDraw> {
         // the anchors' files first, so the anchor lookup only reads
         for id in hud::anchors(v) {
             self.load(data, r, id);
@@ -1200,6 +1271,10 @@ impl Hud {
         let items = hud::items(v, |id, anim, t| self.files[&id].0.root_pos(anim, t));
         let mut out = vec![];
         for it in items {
+            if it.file == hud::SUBTITLE {
+                self.text(data, r, subtitle, SUBTITLE_SIZE, SUBTITLE_AT, &mut out);
+                continue;
+            }
             self.load(data, r, it.file);
             let (ama, sizes) = &self.files[&it.file];
             let set = HUD_SET + it.file as usize;
@@ -1348,6 +1423,7 @@ fn render_battle(
         if left == 0 {
             break;
         }
+        let subtitle = data.line_text(s.chr[side], line);
         let frames = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line).min(left);
         let base = n;
         let name = |f| format!("frame_{:05}", base + f as u32);
@@ -1358,9 +1434,10 @@ fn render_battle(
                 meters,
                 chr: s.chr[0],
                 hand: None,
+                subtitle: !subtitle.is_empty(),
                 t,
             };
-            hud.draws(data, r, &v)
+            hud.draws(data, r, &v, &subtitle)
         };
         let h = write_frames(a, data, &mut r, &mut sc, frames, name, &mut overlay);
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
@@ -1468,6 +1545,8 @@ mod window {
         hud: Hud,
         meters: hud::Meters,
         shown: Instant,
+        /// the playing line's text
+        subtitle: String,
     }
 
     impl Live {
@@ -1479,6 +1558,7 @@ mod window {
                 match self.ev.try_recv() {
                     Ok(Ev::Show(side, line, meters)) => {
                         self.meters = meters;
+                        self.subtitle = data.line_text(self.setup.chr[side], line);
                         // end the last line on its last frame, as --out does, whichever frames were drawn
                         sc.advance_to(data, self.len - 1);
                         sc.now = self.len - 1;
@@ -1507,9 +1587,10 @@ mod window {
                 meters: self.meters,
                 chr: self.setup.chr[0],
                 hand,
+                subtitle: !self.subtitle.is_empty(),
                 t: self.shown.elapsed().as_secs_f32() * 30.0,
             };
-            self.hud.draws(data, r, &v)
+            self.hud.draws(data, r, &v, &self.subtitle)
         }
 
         fn key(&mut self, k: KeyCode) {
@@ -1710,6 +1791,7 @@ mod window {
             hud: Hud::default(),
             meters: hud::Meters::default(),
             shown: Instant::now(),
+            subtitle: String::new(),
         };
         let seed = args.seed;
         std::thread::scope(|s| {

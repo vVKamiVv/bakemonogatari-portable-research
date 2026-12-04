@@ -2,10 +2,11 @@
 
 The battle screen is drawn from sprite files in the [`#AMA` format](sprite-format.md). They are unnamed files of
 the `menu` group. A HUD manager plays their animations and sets their frames from the battle's values. The engine
-draws the bar, the gauges, the bar-tip icon and the hand (`engine/src/hud.rs`).
+draws the bar, the gauges, the bar-tip icon and the hand (`engine/src/hud.rs`), and the subtitle with the game's
+font ([font-format.md](font-format.md), checked in test 31).
 
 Found from the EBOOT (module addresses, base 0x08804000 at run time). Marks: **checked** = compared with a frame
-of the running game ([testing.md](testing.md), test 30, 2026-12-04); **read** = read in the decompiled code, not yet
+of the running game ([testing.md](testing.md), tests 30 and 31, 2026-12-04); **read** = read in the decompiled code, not yet
 checked in the game.
 
 ## Files
@@ -102,7 +103,8 @@ The cards are a tall strip at the left of the screen. The 3D view and the subtit
 **Card text** (read): a text list of 34 entries. Entries 0–29 are the player's 30 deck positions, with the card's
 line text from the character's text file. Entries 30–33 are "……" for empty slots. The text is white, size 13, at
 the card's node − (0, 100). In the game it is written vertically (**checked**). Text is drawn with the game's
-font `rom/font/ESC_HGPMB.pgf` (a PSP PGF font, `FUN_0000162c`).
+font `rom/font/ESC_HGPMB.pgf` (a PSP PGF font, `FUN_0000162c`; see [font-format.md](font-format.md)). The engine does
+not yet draw the card text: the font has no vertical forms, and how the game sets "……" upright is not yet known.
 
 **Buttons while choosing** (read): ←/→ rotate the hand, L toggles the spread view, ○ plays the front card, □ plays
 it as a combo (or a counter-capable card), ✕ puts the front card back and draws a new one, ending the turn with no
@@ -125,7 +127,11 @@ The other side's card uses anims 54–61 and icons 14 / 20 / 26 (`FUN_00075f50`)
   a hit shows anim 19 (20). A combo's button sequence uses slots 22–26 and icons 27–31; 成功 / 失敗 are anims 47 / 48.
   The 12-press race uses anims 51–73.
 - **Subtitle**: the played line's text at (240, 268), size 20, white with a black outline, typed out at line +0x0A
-  frames per character (12 when 0 or less) (`FUN_00037264`, `FUN_0003736c`).
+  frames per character (12 when 0 or less) (`FUN_00037264`, `FUN_0003736c`). (240, 268) is the centre of the line
+  box's bottom edge. Drawn at size / 24 of the font's pixels: a scale of 0.83 matches a game frame (**checked**,
+  test 31). The engine draws it in `--battle --out` and `--battle --window` over each scene whose line has text (the
+  round-start line and some replies have none). It shows the whole text from the scene's start; the typewriter
+  effect is not yet drawn.
 - **Match end** (`FUN_00035a84`): 壹 / 貳 or 敵 by the winner, with 勝者.
 
 ## Not yet known
