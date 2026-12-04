@@ -52,6 +52,7 @@ scripts here only read files extracted from your copy.
 - [docs/talk-lines.md](docs/talk-lines.md): talk lines: which scene, voice, lip-sync line and movie each battle line plays.
 - [docs/battle-flow.md](docs/battle-flow.md): battles: setups, decks and hands, scene slots, the order of a turn, and the rules.
 - [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP (also fully headless), with a test log.
+- [docs/open-checks.md](docs/open-checks.md): what the engine does that is not yet checked, and how to check it.
 
 ## Tools
 

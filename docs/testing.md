@@ -128,6 +128,8 @@ it. Starting the window hidden with `STARTUPINFO` (as for PPSSPP) does not work:
 
 ## Test log
 
+What is still unchecked is listed in [open-checks.md](open-checks.md).
+
 | # | Change | Expected if the docs are right | Result |
 |---|---|---|---|
 | 1 | Every `CAMERA_FOV2` (0x27) FOV → 10, all 12 scene files (197 commands) | Most talk scenes cut to a heavy zoom where they normally set the field of view | **Confirmed** (2026-12-02, headless). In the tutorial, the handler ran for a command with `start` 50, `a0` = 10.0, `a1` = `a2` = 0; the camera FOV went from 35.0 to 10.0. On the same frame, the picture showed Hanekawa filling the screen, and writing 35.0 back into `camera+0x90` showed the whole classroom with her small. So `a0` is the camera's field of view in degrees, applied at once when `a2` (dur) is 0. |
