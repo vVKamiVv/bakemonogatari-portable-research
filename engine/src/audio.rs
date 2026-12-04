@@ -112,46 +112,133 @@ pub fn tone(phd: &[u8], t: usize) -> Option<(usize, usize, u32)> {
     (off != u32::MAX).then_some((off as usize, size as usize, rate))
 }
 
-/// Mixes sounds started at the given times (seconds) into `secs` seconds of 44,100 Hz stereo, resampling linearly.
-/// shortcut: every sound at full volume, centred (the game's per-sound volume and pan are not used)
+/// One sound playing: its samples and the position in them, in source sample frames.
+pub struct Voice<P> {
+    pub pcm: P,
+    x: f64,
+}
+
+impl<P: std::borrow::Borrow<Pcm>> Voice<P> {
+    pub fn new(pcm: P) -> Voice<P> {
+        Voice { pcm, x: 0.0 }
+    }
+
+    /// The next stereo frame at `rate` Hz, resampled linearly, or None once the sound has ended.
+    /// shortcut: every sound at full volume, centred (the game's per-sound volume and pan are not used)
+    pub fn next(&mut self, rate: f64) -> Option<[f64; 2]> {
+        let p = self.pcm.borrow();
+        let len = p.samples.len() / p.channels.max(1);
+        // the loop's end is the stream's end (every BGM): the last sample is followed by the loop start
+        let ls = p.loop_start.filter(|&ls| ls < len);
+        let mut x = self.x;
+        if let Some(ls) = ls
+            && x >= len as f64
+        {
+            x = ls as f64 + (x - ls as f64) % (len - ls) as f64;
+        }
+        let j = x as usize;
+        let next = match ls {
+            Some(ls) if j + 1 == len => ls,
+            _ => j + 1,
+        };
+        if next >= len {
+            return None;
+        }
+        self.x = x + p.rate as f64 / rate;
+        Some([0, 1].map(|ch| {
+            let c = ch.min(p.channels - 1);
+            let (a, b) = (
+                p.samples[j * p.channels + c] as f64,
+                p.samples[next * p.channels + c] as f64,
+            );
+            a + (b - a) * x.fract()
+        }))
+    }
+}
+
+/// Mixes sounds started at the given times (seconds) into `secs` seconds of 44,100 Hz stereo.
 pub fn mix(sounds: &[(f64, Pcm)], secs: f64) -> Vec<i16> {
     const RATE: f64 = 44100.0;
     let n = (secs * RATE) as usize;
     let mut acc = vec![0i32; n * 2];
     for (t, p) in sounds {
-        let len = p.samples.len() / p.channels.max(1);
-        // the loop's end is the stream's end (every BGM): the last sample is followed by the loop start
-        let ls = p.loop_start.filter(|&ls| ls < len);
-        let step = p.rate as f64 / RATE;
-        let start = (t * RATE) as usize;
-        for i in 0..n.saturating_sub(start) {
-            let mut x = i as f64 * step;
-            if let Some(ls) = ls
-                && x >= len as f64
-            {
-                x = ls as f64 + (x - ls as f64) % (len - ls) as f64;
-            }
-            let j = x as usize;
-            let next = match ls {
-                Some(ls) if j + 1 == len => ls,
-                _ => j + 1,
-            };
-            if next >= len {
-                break;
-            }
+        let mut v = Voice::new(p);
+        for i in (t * RATE) as usize..n {
+            let Some(f) = v.next(RATE) else { break };
             for ch in 0..2 {
-                let c = ch.min(p.channels - 1);
-                let (a, b) = (
-                    p.samples[j * p.channels + c] as f64,
-                    p.samples[next * p.channels + c] as f64,
-                );
-                acc[(start + i) * 2 + ch] += (a + (b - a) * x.fract()) as i32;
+                acc[i * 2 + ch] += f[ch] as i32;
             }
         }
     }
     acc.into_iter()
         .map(|s| s.clamp(-32768, 32767) as i16)
         .collect()
+}
+
+/// The sound device's output: the voices playing, mixed in its callback. `volume` 0 keeps it silent (tests).
+pub struct Output {
+    voices: std::sync::Arc<std::sync::Mutex<Vec<Voice<Pcm>>>>,
+    _stream: cpal::Stream,
+}
+
+impl Output {
+    /// The default output device, or None (with the reason printed) when there is none that takes f32 samples.
+    pub fn new(volume: f32) -> Option<Output> {
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+        let fail = |e: &dyn std::fmt::Display| println!("no sound: {e}");
+        let device = cpal::default_host().default_output_device();
+        let Some(device) = device else {
+            fail(&"no output device");
+            return None;
+        };
+        let config = device.default_output_config().map_err(|e| fail(&e)).ok()?;
+        if config.sample_format() != cpal::SampleFormat::F32 {
+            fail(&format!("sample format {}", config.sample_format()));
+            return None;
+        }
+        let (rate, channels) = (config.sample_rate() as f64, config.channels() as usize);
+        let voices = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Voice<Pcm>>::new()));
+        let mixing = voices.clone();
+        let stream = device
+            .build_output_stream::<f32, _, _>(
+                config.config(),
+                move |out, _| {
+                    let mut vs = mixing.lock().unwrap();
+                    for frame in out.chunks_mut(channels) {
+                        let mut acc = [0.0; 2];
+                        vs.retain_mut(|v| {
+                            v.next(rate)
+                                .map(|f| (acc[0] += f[0], acc[1] += f[1]))
+                                .is_some()
+                        });
+                        // a mono device gets both sides
+                        if channels == 1 {
+                            acc[0] = (acc[0] + acc[1]) / 2.0;
+                        }
+                        for (k, o) in frame.iter_mut().enumerate() {
+                            *o = acc
+                                .get(k)
+                                .map_or(0.0, |&a| (a / 32768.0).clamp(-1.0, 1.0) as f32 * volume);
+                        }
+                    }
+                },
+                |e| println!("sound: {e}"),
+                None,
+            )
+            .map_err(|e| fail(&e))
+            .ok()?;
+        stream.play().map_err(|e| fail(&e)).ok()?;
+        println!("sound: {} Hz, {channels} channels", rate);
+        Some(Output {
+            voices,
+            _stream: stream,
+        })
+    }
+
+    /// Starts a sound now.
+    pub fn play(&self, pcm: Pcm) {
+        self.voices.lock().unwrap().push(Voice::new(pcm));
+    }
 }
 
 /// 16-bit PCM WAV file.
@@ -179,6 +266,23 @@ pub fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A looping sound plays on from its loop start after the last sample; a half-rate one is interpolated.
+    #[test]
+    fn voice_loops_and_resamples() {
+        let pcm = |rate, loop_start| Pcm {
+            rate,
+            channels: 1,
+            samples: vec![0, 100, 200, 300],
+            loop_start,
+        };
+        let mut v = Voice::new(pcm(44100, Some(1)));
+        let left: Vec<f64> = (0..6).map(|_| v.next(44100.0).unwrap()[0]).collect();
+        assert_eq!(left, [0.0, 100.0, 200.0, 300.0, 100.0, 200.0]);
+        let mut v = Voice::new(pcm(22050, None));
+        let left: Vec<f64> = std::iter::from_fn(|| v.next(44100.0).map(|f| f[1])).collect();
+        assert_eq!(left, [0.0, 50.0, 100.0, 150.0, 200.0, 250.0]);
+    }
 
     #[test]
     fn adx_first_frame_is_delta_times_scale() {

@@ -1866,6 +1866,8 @@ mod window {
         args: Args,
         data: &'a Data,
         live: Option<Live>,
+        /// the sound device; silent with --background
+        sound: Option<audio::Output>,
         state: Option<(
             Arc<Window>,
             wgpu::Surface<'static>,
@@ -1936,6 +1938,17 @@ mod window {
                 Some(l) => battle_scene(&mut self.args, self.data, &l.setup, l.speaker, &mut r),
                 None => Scene::build(&self.args, self.data, &mut r),
             };
+            self.sound = audio::Output::new(if self.args.background { 0.0 } else { 1.0 });
+            // a battle's BGM from its first frame, looped, as --out mixes it
+            let bgm = self.live.as_ref().and_then(|l| battle::bgm(&l.setup));
+            let bgm = bgm.and_then(|i| {
+                self.data
+                    .sound(&scene::Sound::File(self.data.registry.get(29, i)))
+            });
+            if let (Some(o), Some(p)) = (&self.sound, bgm) {
+                o.play(p);
+            }
+            // the clock starts after the device and the BGM are ready, so no frames are skipped for them
             self.state = Some((win.clone(), surface, r, scene, Instant::now()));
             win.request_redraw();
         }
@@ -1971,8 +1984,12 @@ mod window {
                         return;
                     };
                     scene.advance_to(self.data, f);
-                    // shortcut: no sound in the window yet; the scene's sounds are dropped
-                    scene.player.sounds.clear();
+                    // shortcut: a sound starts when the window draws its frame, so up to a frame late
+                    for s in scene.player.sounds.drain(..) {
+                        if let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
+                            o.play(p);
+                        }
+                    }
                     let px = win.inner_size();
                     let posed = scene.posed(f);
                     let mut sprites = scene.sprites(self.data, r, f);
@@ -1999,6 +2016,7 @@ mod window {
             args,
             data,
             live,
+            sound: None,
             state: None,
         })
         .unwrap();
