@@ -68,11 +68,11 @@ impl Battle {
     /// A special (FUN_000394d4, FUN_0003a7e0): the gauge empties, then up to three timed presses (ID14307). Each
     /// landed press pushes the bar toward the other side's end: 667 for presses 1 and 2 (stopping at ±999), 2000
     /// for press 3 (a win). Each push gives the defender 125 gauge. The first missed press ends it. Returns the
-    /// presses landed.
-    pub fn special(&mut self, side: usize, mut hit: impl FnMut(usize) -> bool) -> usize {
+    /// presses landed. `hit` is asked for each press with the battle as it stands before the press.
+    pub fn special(&mut self, side: usize, mut hit: impl FnMut(usize, &Battle) -> bool) -> usize {
         self.gauge[side] = 0;
         for press in 1..=3 {
-            if !hit(press) {
+            if !hit(press, self) {
                 return press - 1;
             }
             let push = if press == 3 { 2000 } else { 667 };
@@ -374,6 +374,77 @@ pub fn sequence(class: u8, rng: &mut Rng) -> Vec<u32> {
     (0..n).map(|_| rng.next() & 3).collect()
 }
 
+/// A special's timed press (docs/battle-flow.md): the button (its key is button % 7: △ ○ ✕ □ L R L+R; 7 and up
+/// is the wide window), the frame it is due on, counted from the press scene's start, and the window's width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Press {
+    pub button: i32,
+    pub frame: i32,
+    pub width: i32,
+}
+
+impl Press {
+    pub fn wide(&self) -> bool {
+        self.button >= 7
+    }
+    pub fn key(&self) -> i32 {
+        self.button % 7
+    }
+    /// FUN_0003075c: frame − width < t < frame + 2, or frame − 39 < t < frame + width for the wide window.
+    pub fn open(&self, t: i32) -> bool {
+        if self.wide() {
+            self.frame - 39 < t && t < self.frame + self.width
+        } else {
+            self.frame - self.width < t && t < self.frame + 2
+        }
+    }
+    /// The first frame after the window: a press not made by then is missed.
+    pub fn end(&self) -> i32 {
+        self.frame + if self.wide() { self.width } else { 2 }
+    }
+    /// A key pressed at frame t: inside the window the right key lands and a wrong one misses; outside it the right
+    /// key misses and a wrong one does nothing (None).
+    pub fn judge(&self, key: i32, t: i32) -> Option<bool> {
+        let right = key == self.key();
+        if self.open(t) {
+            Some(right)
+        } else {
+            right.then_some(false)
+        }
+    }
+}
+
+/// ID14307's record of each battle character: the talk db order (KYM HTG MYO KAN NAD TUB BLK KRN TUK MEM SNB).
+const PRESS_RECORD: [usize; 12] = [0, 1, 2, 4, 5, 3, 6, 9, 10, 0, 7, 8];
+
+/// The three timed presses of battle character `chr`'s special: ID14307 is a u32 count, then 36-byte records of
+/// three `{button, frame, width}` s32 triples.
+pub fn presses(table: &[u8], chr: usize) -> [Press; 3] {
+    let w = |i: usize| i32_at(table, 4 + PRESS_RECORD[chr] * 36 + 4 * i);
+    [0, 1, 2].map(|p| Press {
+        button: w(3 * p),
+        frame: w(3 * p + 1),
+        width: w(3 * p + 2),
+    })
+}
+
+/// FUN_0004b6a4: the talk line a special starts with: 36 for side 0, 37 for a side 1 played by hand, 38 for a CPU.
+/// The press scenes are lines 0, 1 and 2, and line 3 ends a special whose three presses landed.
+pub fn special_line(side: usize, cpu: bool) -> usize {
+    match (side, cpu) {
+        (_, true) => 38,
+        (0, _) => 36,
+        _ => 37,
+    }
+}
+
+/// What side 0 is asked to press during a scene: a special's timed press, or a combo's buttons (△ ○ ✕ □ as 0-3).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    Press(Press),
+    Sequence(Vec<u32>),
+}
+
 /// A hand card as side 0 sees it: its talk line, type, type factor against the opponent's last line, and text.
 #[derive(Clone)]
 pub struct Card {
@@ -402,9 +473,13 @@ pub fn allowed(c: Choice, hand: &[Option<Card>; 3], combos: &[usize], full: bool
 }
 
 /// Side 0's decisions. `combos` are the slots that can start a combo; `full`: the gauge is full.
-/// shortcut: side 0 lands every special press and combo sequence; timed presses are not asked for yet
 pub trait Me {
     fn choose(&mut self, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> Choice;
+    /// Whether side 0 landed `input`, asked once its scene has been shown.
+    /// shortcut: the engine's own side 0 (Auto) lands every press and sequence
+    fn landed(&mut self, _input: &Input) -> bool {
+        true
+    }
 }
 
 /// The engine's own side 0: a special whenever it can, else the first combo, else the card with the best type factor
@@ -516,18 +591,79 @@ mod tests {
     fn traced_specials() {
         let mut b = Battle::new([0, 4]);
         (b.bar, b.gauge) = (-657, [1000, 846]);
-        assert_eq!(b.special(0, |_| false), 0);
+        assert_eq!(b.special(0, |_, _| false), 0);
         assert_eq!((b.bar, b.gauge), (-657, [0, 846]));
         (b.bar, b.gauge) = (-818, [150, 1000]);
-        assert_eq!(b.special(1, |press| press == 1), 1);
+        assert_eq!(b.special(1, |press, _| press == 1), 1);
         assert_eq!((b.bar, b.gauge), (-999, [275, 0]));
         // the live press test: KYM landed press 1 (○ inside its window) and missed press 2 (○ 20 frames early)
         (b.bar, b.gauge) = (-657, [1000, 846]);
-        assert_eq!(b.special(0, |press| press == 1), 1);
+        assert_eq!(b.special(0, |press, _| press == 1), 1);
         assert_eq!((b.bar, b.gauge), (10, [0, 971]));
         b.bar = 0;
-        assert_eq!(b.special(0, |_| true), 3);
+        // each press sees the bar its scene starts with
+        let mut bars = vec![];
+        assert_eq!(
+            b.special(0, |_, b| {
+                bars.push(b.bar);
+                true
+            }),
+            3
+        );
+        assert_eq!(bars, [0, 667, 999]);
         assert_eq!(b.winner(), Some(0));
+    }
+
+    /// KYM's press 1, ○ due on 240 (width 8), and press 3, ○ in the wide window due on 139 (width 70).
+    #[test]
+    fn press_windows() {
+        let p = Press {
+            button: 1,
+            frame: 240,
+            width: 8,
+        };
+        assert_eq!(
+            (
+                p.judge(1, 232),
+                p.judge(1, 233),
+                p.judge(1, 241),
+                p.judge(1, 242)
+            ),
+            (Some(false), Some(true), Some(true), Some(false))
+        );
+        // a wrong key misses inside the window and does nothing outside it
+        assert_eq!((p.judge(0, 236), p.judge(0, 200)), (Some(false), None));
+        assert_eq!(p.end(), 242);
+        let w = Press {
+            button: 8,
+            frame: 139,
+            width: 70,
+        };
+        assert_eq!((w.key(), w.wide(), w.end()), (1, true, 209));
+        assert_eq!(
+            (
+                w.judge(1, 100),
+                w.judge(1, 101),
+                w.judge(1, 208),
+                w.judge(1, 209)
+            ),
+            (Some(false), Some(true), Some(true), Some(false))
+        );
+        assert_eq!(special_line(0, false), 36);
+        assert_eq!(special_line(1, true), 38);
+        // TUB (battle character 4) reads record 5
+        let mut t = vec![0u8; 4 + 11 * 36];
+        for (i, v) in [1, 100, 8, 1, 223, 8, 1, 327, 8].iter().enumerate() {
+            t[4 + 5 * 36 + 4 * i..][..4].copy_from_slice(&(*v as i32).to_le_bytes());
+        }
+        assert_eq!(
+            presses(&t, 4)[2],
+            Press {
+                button: 1,
+                frame: 327,
+                width: 8
+            }
+        );
     }
 
     /// TUB's hands in the same trace: a story CPU draws in order and plays its oldest card.

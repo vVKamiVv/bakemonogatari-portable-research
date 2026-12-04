@@ -124,12 +124,16 @@ the timed presses, counters and pushes.
 A special is a chain of steps (player +0x24 = 0 … 4, then 5 = over). `FUN_000368dc` plays each step's scene and
 advances the step (`FUN_0003cdc0`); the battle runs states 9–0xB meanwhile (`FUN_00035e7c`, `FUN_000394d4`).
 
-1. Step 0: system line 36 (TUB: 38) plays and the gauge empties.
-2. Presses 1–3: during each of the next three scenes (system line 0, then lines 1 and 2 from slot 10) the attacker
+1. Step 0: the start line plays (`FUN_0004b6a4`: system line 36 for side 0, 37 for a side 1 played by hand, 38 for
+   a CPU) and the gauge empties.
+2. Presses 1–3: during each of the next three scenes (system lines 0, 1 and 2) the attacker
    gets one **timed press** (`FUN_000307c8`, `FUN_00030efc`). When the scene ends, a landed press pushes the bar
    (`FUN_0003a7e0`): 667 toward the opponent after presses 1 and 2, stopping at ±999, and 2000 after press 3, which
    wins. Each push adds 125 to the defender's gauge (`FUN_0003d490`). A missed press ends the special (state 0xB).
-3. After press 3, line 3 plays and the special is over. The turn passes either way.
+3. After press 3, system line 3 plays and the special is over. The turn passes either way.
+
+The press scenes fit their presses: KYM's lines 0–2 run 241, 125 and 211 frames, for presses due on frame 240, 124
+and 139 + 70 (the engine's `--out`).
 
 **The timed press** comes from ID14307 (talk db slot 34): u32 count 11, then per character (talk db order: KYM,
 HTG, MYO, KAN, NAD, TUB, BLK, KRN, TUK, MEM, SNB) three `{button, frame, width}` triples of s32, one per press. t
@@ -140,7 +144,10 @@ counts frames from the start of the press (+0x54):
 | 0–6 | △, ○, ✕, □, L, R, L + R (input codes 8, 9, 10, 11, 14, 15, 16) | frame − width < t < frame + 2 |
 | 7–13 | the same buttons, the wide window | frame − 39 < t < frame + width |
 
-The right button outside the window, or a wrong button inside it, misses (+0x5C = 2). For example, KYM's presses
+The right button outside the window, or a wrong button inside it, misses (+0x5C = 2); a wrong button outside it does
+nothing. A press not made stays undecided (+0x5C = 0) and does not land. In the wide window (shown as 連打, "mash")
+the first right press lands; each further right press only plays the hit again (`FUN_00030efc` state 2, which also
+calls `FUN_000561e0`, not yet known). For example, KYM's presses
 are ○ at frames 240 and 124 (width 8), then ○ in the wide window at 139 (width 70). The input codes come from the
 hand-card buttons (`FUN_0003d6c4`: 8 = △, `FUN_0003d6f0`: 9 = ○, `FUN_0003d71c`: 10 = ✕, `FUN_0003d748`: 11 = □).
 Codes 14 and 15 are taken as L and R, since 16 also counts when both are held; which is which is not checked.
@@ -314,11 +321,14 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 
 Slots in pairs are side 0, side 1. The line numbers are the ones preloaded for KYM and TUB in the tutorial.
 
-`kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9 and each combo line (slot 8) in
-turn ([engine.md](engine.md)); the other slots are not drawn. `kamimashita_engine --battle … --window` plays the same
-scenes in a window and asks for side 0's choice on its turn: ←/→ move the cursor over the hand, Z plays the cursor's
-card (○), X starts a combo with it (□) and C a special (△). The battle screen and side 0's hand are drawn over the scenes
-([battle-screen.md](battle-screen.md)); the hand's details are also printed, and side 0 lands every press and sequence. Not yet tested by running it.
+`kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9, each combo line (slot 8) and
+each special's lines (start, press scenes, line 3) in turn ([engine.md](engine.md)); the battle end's slots are not
+drawn. `kamimashita_engine --battle … --window` plays the same scenes in a window and asks for side 0's choice on its
+turn: ←/→ move the cursor over the hand, Z plays the cursor's card (○), X starts a combo with it (□) and C a special
+(△). During side 0's press scenes and combo lines it takes the presses and button sequences from the keys (Z ○, X □,
+C △, V ✕, A L, S R, A and S together L + R) and judges them by the rules above. The battle screen, side 0's hand and
+its button prompts are drawn over the scenes ([battle-screen.md](battle-screen.md)); the hand's details are also
+printed. A whole match was played this way in [testing.md](testing.md) test 40.
 
 ## The round
 
@@ -419,7 +429,7 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 
 ## Not yet known
 
-- The timed press's exact window edges and the wide window, the counter and the 12-press race in play, choice 5,
+- Whether a timed press's t is its scene's frame or one more (the press scenes' lengths suggest one more), the counter and the 12-press race in play, choice 5,
   the bonus rules in practice, a missed combo sequence, a combo percent other than 100 and a CPU's combo in play.
 - The system lines' meanings (only their slots are known).
 - A whole round 3 and a match's end, live. Whether a new round keeps each side's last line for the type matchup

@@ -2,7 +2,8 @@
 
 The battle screen is drawn from sprite files in the [`#AMA` format](sprite-format.md). They are unnamed files of
 the `menu` group. A HUD manager plays their animations and sets their frames from the battle's values. The engine
-draws the bar, the gauges, the bar-tip icon, the hand, the round title and the matchup banner (`engine/src/hud.rs`),
+draws the bar, the gauges, the bar-tip icon, the hand, the round title, the matchup banner, the combo counter and the
+button prompts (`engine/src/hud.rs`),
 and the subtitle and the front card's text with the game's font ([font-format.md](font-format.md), checked in tests
 31–33).
 
@@ -178,10 +179,33 @@ banners are hidden is not yet known.
   vtable +0x34; a widget draws only while its word +0 is set and +4 is clear, `FUN_0006b40c`), and no code shows
   it again. **Checked** (test 38): in the tutorial the widget runs its 90 frames with +0 = 0 and nothing is drawn.
   The engine does not draw them.
-- **Button prompts** (ID13659, `FUN_0007203c`): a timed press shows its button 39 frames ahead (code 0 △ anim 6,
-  1 ○ 4, 2 ✕ 5, 3 □ 7, 4–6 L / R / L+R 8–10) and its timing rings 14 + 15 at 22 frames (21 for the wide window);
-  a hit shows anim 19 (20). A combo's button sequence uses slots 22–26 and icons 27–31; 成功 / 失敗 are anims 47 / 48.
-  The 12-press race uses anims 51–73.
+- **Button prompts** (ID13659, HUD widget +0x3C; the engine draws them for side 0). The game starts them only for
+  the side the player holds (`FUN_000307c8`: `FUN_00069f1c` when the press's side is the local one). The widget
+  runs a mode at +0x10: 1 a combo's sequence, 2 a timed press, 3 the 12-press race (anims 51–73, not drawn by the
+  engine). Anim 49 is 割込 (a counter; seen in a render of the file, its use not yet read).
+  - *Timed press* (`FUN_0007203c` with the key 0–6, the press's frame and the wide flag; update `FUN_000729bc`). A
+    timer counts down from the press's frame. At 39 the button shows (`FUN_00072ea4`: key 0 △ anim 6, 1 ○ 4, 2 ✕ 5,
+    3 □ 7, 4 L 8, 5 R 9, 6 L+R 10) with its backing (11 for a face button, 12 for L or R, 13 for L+R). At 22 the
+    rings show (`FUN_00072690`: 14 and 15, a ring closing in over 22 frames; the wide window's 21 instead, a red
+    ring of 連打, "mash"). The result (`FUN_00072088`): a landed press plays 19 (the wide window's 20, 打) and
+    flashes 16 (17 for L or R, 18 for L+R) for 3 frames (`FUN_0007276c`), with sound effect 5 / 6 / 7 by the press
+    (0x17 for the wide window); a missed one plays sound effect 8. Either result hides the button and backing,
+    except in the wide window. In the wide window each further right press after the landing one plays 20 again
+    (`FUN_00030efc` state 2). `FUN_000721f0` later hides all but 19 and 20; when it runs is not yet known, and the
+    engine hides the rest when the press is decided or the window closes.
+  - *Sequence* (`FUN_00071dc8` with n = 0–3 and the buttons; `FUN_00072c60` lays it out). Its n + 2 buttons move
+    left by 90 / 60 / 30 / 0 pixels for n = 0–3 (anims 22–46). Slots 22 to 23 + n play frames 0–38, icons 30 − n
+    to 31 a button's range (△ 50–73, ○ 0–23, ✕ 75–98, □ 25–48), each fading in. Button k is i = 3 − n + k: landed
+    (`FUN_00071e50`), its icon 27 + i gives way to 32 + i (a burst) and 37 + i (a small 成功 mark), with sound effect
+    0x18; missed, 42 + i shows, with 0x19. 15 frames after the last button or the miss (`FUN_000727ec`), 成功 (47)
+    or 失敗 (48) plays frames 0–34 (sound effect 0x2E / 0x2F), the slots play 40–49 and the icons hide; when 47 or
+    48 ends, all of it hides. When the game starts the sequence within the line's scene is not yet known; the engine
+    shows it from the scene's first frame.
+
+  **Checked** (test 39): live, KYM's timed presses show the button, the closing ring and the wide window's 連打 ring
+  as the engine draws them at the same scene frames; the live combo's sequence (test 37's shots) shows its slots,
+  bursts and 成功 where the engine draws them. Whether the press frame t is the scene's frame or one more is not
+  yet settled.
 - **Subtitle**: the played line's text at (240, 268), size 20, white with a black outline (`FUN_00037264`,
   `FUN_0006d880`). (240, 268) is the centre of the line box's bottom edge. Drawn at size / 24 of the font's pixels:
   a scale of 0.83 matches a game frame (**checked**, test 31). It is not typed out. The text keeps its line breaks:

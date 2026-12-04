@@ -1,10 +1,14 @@
 //! The battle screen (docs/battle-screen.md): the bar, both gauges, the bar-tip icon and side 0's hand, as sprite
 //! animations of the game's own HUD files at the frames the HUD widgets set. Side 0 is the player's side.
-//! shortcut: the button prompts are not drawn (they need the timed presses). The name plates never show in the game
-//! (FUN_000698c0 hides them) and rock-paper-scissors belongs to free battles, which the engine does not play.
+//! The name plates never show in the game (FUN_000698c0 hides them) and rock-paper-scissors belongs to free battles,
+//! which the engine does not play.
 
-/// The bar strip and combo counter (ID13707), the gauges (ID13713), the hand cards (ID13711).
+use crate::battle::Input;
+
+/// The bar strip and combo counter (ID13707), the gauges (ID13713), the hand cards (ID13711), the button prompts
+/// (ID13659).
 const BAR: u32 = 13707;
+const PROMPT: u32 = 13659;
 const GAUGES: u32 = 13713;
 const CARDS: u32 = 13711;
 /// The round titles (ID13709): anim 0 "×", 1–3 壹/貳/參試合目, 4 開始, 5 the letterbox.
@@ -110,6 +114,90 @@ pub struct Banner {
     pub combo: usize,
 }
 
+/// Side 0's button prompt (HUD +0x3C) during a scene: what it is asked to press, the frames of the buttons it
+/// landed and the frame it missed, from the scene's start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prompt {
+    pub input: Input,
+    pub hits: Vec<f32>,
+    pub miss: Option<f32>,
+}
+
+impl Prompt {
+    pub fn new(input: Input) -> Prompt {
+        Prompt {
+            input,
+            hits: vec![],
+            miss: None,
+        }
+    }
+
+    /// As the engine's own side 0 plays it (battle::Auto lands everything): a press on its frame, a sequence's
+    /// buttons 10 frames apart from frame 30, once its icons have faded in.
+    pub fn landed(input: Input) -> Prompt {
+        let mut p = Prompt::new(input);
+        match p.input.clone() {
+            Input::Press(press) => p.key(press.key(), press.frame as f32),
+            Input::Sequence(b) => {
+                (0..b.len()).for_each(|k| p.key(b[k] as i32, (30 + 10 * k) as f32))
+            }
+        }
+        p
+    }
+
+    /// Whether it landed, once decided.
+    pub fn result(&self) -> Option<bool> {
+        let landed = match &self.input {
+            Input::Press(_) => !self.hits.is_empty(),
+            Input::Sequence(b) => self.hits.len() == b.len(),
+        };
+        if self.miss.is_some() {
+            Some(false)
+        } else {
+            landed.then_some(true)
+        }
+    }
+
+    /// Key `key` (△ ○ ✕ □ L R L+R as 0–6) pressed at frame t (FUN_00030efc). A sequence takes its buttons in
+    /// order; a wrong one misses at once (FUN_00071e50). A wide window (連打, mash) lands on its first right press;
+    /// each further one plays the hit again (state 2).
+    /// shortcut: a lone L or R is ignored while L+R is asked, as keys are not pressed on the same frame; mashing is
+    /// taken until the window closes, while the game's state 2 ends at a point not yet known
+    pub fn key(&mut self, key: i32, t: f32) {
+        if let (Input::Press(p), Some(true)) = (&self.input, self.result())
+            && p.wide()
+            && key == p.key()
+            && (t as i32) < p.end()
+        {
+            self.hits.push(t);
+        }
+        if self.result().is_some() {
+            return;
+        }
+        let hit = match &self.input {
+            Input::Press(p) if p.key() == 6 && (4..6).contains(&key) => return,
+            Input::Press(p) => match p.judge(key, t as i32) {
+                Some(hit) => hit,
+                None => return,
+            },
+            Input::Sequence(b) if key < 4 => b[self.hits.len()] as i32 == key,
+            Input::Sequence(_) => return,
+        };
+        if hit {
+            self.hits.push(t);
+        } else {
+            self.miss = Some(t);
+        }
+    }
+
+    /// The scene is over at frame t: a press or sequence not made by then has missed.
+    pub fn over(&mut self, t: f32) {
+        if self.result().is_none() {
+            self.miss = Some(t);
+        }
+    }
+}
+
 /// What the screen shows: the meters, side 0's battle character, side 0's hand while it chooses (each card's
 /// type and the cursor), and `t`, frames since the HUD appeared (for its looping animations).
 pub struct View {
@@ -124,6 +212,8 @@ pub struct View {
     pub round: Option<(usize, f32)>,
     /// the playing card's banner and frames since the card
     pub banner: Option<(Banner, f32)>,
+    /// side 0's button prompt and frames since its scene started
+    pub prompt: Option<(Prompt, f32)>,
     pub t: f32,
 }
 
@@ -300,12 +390,127 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             ..item(icon, 1, looped(v.t, 0.0, 16.0))
         });
     }
+    if let Some((p, t)) = &v.prompt {
+        let mut items = prompt_items(p, *t);
+        // the widget draws its anims in order
+        items.sort_by_key(|i| i.anim);
+        out.extend(items);
+    }
     // FUN_000710c0 (story battles): the round's title for 30 frames, then 開始 for 30, over the letterbox; shown,
     // not played, so each stays on frame 0 (FUN_00070e94). A free battle opens with "×" first (not reachable here)
     if let Some((round, t)) = v.round.filter(|r| r.1 < 60.0) {
         let anim = if t < 30.0 { round.min(2) + 1 } else { 4 };
         out.push(item(ROUND, anim, 0.0));
         out.push(item(ROUND, 5, 0.0));
+    }
+    out
+}
+
+/// The prompt widget's anims (ID13659) `t` frames into its scene.
+///
+/// A timed press (mode 2, FUN_000729bc): the button (anims 4–10 for △ ○ ✕ □ L R L+R) and its backing (11 face,
+/// 12 L or R, 13 L+R) from 39 frames before the press is due (FUN_00072ea4), the rings (14 and 15, the wide
+/// window's 21) from 22 before (FUN_00072690). A landed press plays the hit (19, the wide window's 20,
+/// FUN_00072088) and flashes 16 / 17 / 18 for 3 frames (FUN_0007276c); a decided press hides the button.
+/// shortcut: the rings, and a wide window's button, hide when the press is decided or the window closes; the
+/// game hides them later (FUN_000721f0), at a point not yet known
+///
+/// A combo's sequence (mode 1, FUN_00071dc8, FUN_00072c60), its n + 2 buttons moved left by 90 / 60 / 30 / 0 for
+/// n = 0–3: slots (anims 22 to 23 + n, frames 0–38) and icons (30 − n to 31, by button: △ 50–73, ○ 0–23, ✕ 75–98,
+/// □ 25–48). Button k is i = 3 − n + k: landed, its icon (27 + i) gives way to 32 + i and 37 + i; missed, 42 + i
+/// shows (FUN_00071e50). 15 frames after the last button or the miss, 成功 (47) or 失敗 (48) plays over frames
+/// 0–34 while the slots play out (40–49) and the icons hide (FUN_000727ec); then all of it hides.
+/// shortcut: the prompt shows from the scene's first frame; when the game starts it within the scene is not yet known
+fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
+    let mut out = vec![];
+    let mut push = |anim: usize, frame: f32, x: f32| {
+        out.push(Item {
+            at: [x, 0.0],
+            ..item(PROMPT, anim, frame.max(0.0))
+        })
+    };
+    match &p.input {
+        Input::Press(press) => {
+            let (due, key, wide) = (press.frame as f32, press.key() as usize, press.wide());
+            let decided = p.hits.first().or(p.miss.as_ref()).copied();
+            let gone = match (wide, decided) {
+                (false, Some(d)) => d,
+                _ => press.end() as f32,
+            };
+            if t < gone && t >= due - 39.0 {
+                push([6, 4, 5, 7, 8, 9, 10][key], t - (due - 39.0), 0.0);
+                push(
+                    match key {
+                        4 | 5 => 12,
+                        6 => 13,
+                        _ => 11,
+                    },
+                    t - (due - 39.0),
+                    0.0,
+                );
+            }
+            if t < gone && t >= due - 22.0 {
+                for a in if wide { &[21][..] } else { &[14, 15] } {
+                    push(*a, t - (due - 22.0), 0.0);
+                }
+            }
+            for &h in p.hits.iter().filter(|&&h| t >= h) {
+                let (anim, len) = if wide { (20, 22.0) } else { (19, 52.0) };
+                if t < h + len {
+                    push(anim, t - h, 0.0);
+                }
+                if t < h + 3.0 {
+                    push(
+                        match key {
+                            4 | 5 => 17,
+                            6 => 18,
+                            _ => 16,
+                        },
+                        t - h,
+                        0.0,
+                    );
+                }
+            }
+        }
+        Input::Sequence(buttons) => {
+            let n = buttons.len().clamp(2, 5) - 2;
+            let x = [-90.0, -60.0, -30.0, 0.0][n];
+            let close = p
+                .result()
+                .map(|_| p.miss.or(p.hits.last().copied()).unwrap() + 15.0);
+            let after = close.map_or(-1.0, |c| t - c);
+            if after >= 35.0 {
+                return out;
+            }
+            for a in 22..=23 + n {
+                push(
+                    a,
+                    if after < 0.0 {
+                        t.min(38.0)
+                    } else {
+                        (40.0 + after).min(49.0)
+                    },
+                    x,
+                );
+            }
+            for (k, &b) in buttons.iter().enumerate() {
+                let i = 3 - n + k;
+                if after < 0.0 && p.hits.get(k).is_none_or(|&h| t < h) {
+                    let s = [50.0, 0.0, 75.0, 25.0][b as usize & 3];
+                    push(27 + i, (s + t).min(s + 23.0), x);
+                }
+                if let Some(&h) = p.hits.get(k).filter(|&&h| t >= h) {
+                    push(32 + i, t - h, x);
+                    push(37 + i, t - h, x);
+                }
+            }
+            if let Some(m) = p.miss.filter(|&m| t >= m) {
+                push(42 + 3 - n + p.hits.len(), t - m, x);
+            }
+            if after >= 0.0 {
+                push(if p.miss.is_some() { 48 } else { 47 }, after.min(34.0), 0.0);
+            }
+        }
     }
     out
 }
@@ -401,6 +606,7 @@ mod tests {
             subtitle: false,
             round: None,
             banner: None,
+            prompt: None,
             t: 0.0,
         };
         let it = items(&view(0, [104, 500]), |_, _, _, _| [240.0, 15.0]);
@@ -426,6 +632,7 @@ mod tests {
             subtitle: false,
             round: None,
             banner: None,
+            prompt: None,
             t: 0.0,
         };
         let it = items(&v, |id, _, _, node| match (id, node) {
@@ -454,6 +661,7 @@ mod tests {
                 subtitle: false,
                 round: None,
                 banner: Some((b, t)),
+                prompt: None,
                 t: 0.0,
             };
             let it = items(&v, |_, _, _, _| [0.0; 2]);
@@ -496,5 +704,103 @@ mod tests {
                 (15, 0.0, 0.0)
             ]
         );
+    }
+
+    #[test]
+    fn prompts() {
+        use crate::battle::Press;
+        let anims = |p: &Prompt, t| {
+            let mut a: Vec<(usize, f32)> = prompt_items(p, t)
+                .iter()
+                .map(|i| (i.anim, i.frame))
+                .collect();
+            a.sort_by_key(|i| i.0);
+            a
+        };
+        // KYM's ○ due on 240: the button from 201, the rings from 218; landed on 238, the hit and a 3-frame flash
+        let mut p = Prompt::new(Input::Press(Press {
+            button: 1,
+            frame: 240,
+            width: 8,
+        }));
+        assert!(anims(&p, 200.0).is_empty());
+        assert_eq!(anims(&p, 201.0), [(4, 0.0), (11, 0.0)]);
+        assert_eq!(
+            anims(&p, 220.0),
+            [(4, 19.0), (11, 19.0), (14, 2.0), (15, 2.0)]
+        );
+        p.key(0, 236.0); // a wrong key inside the window (233-241) misses
+        assert_eq!(p.result(), Some(false));
+        let mut p = Prompt::new(p.input);
+        p.key(0, 200.0); // outside the window a wrong key does nothing
+        p.key(1, 238.0);
+        assert_eq!(p.result(), Some(true));
+        assert_eq!(anims(&p, 240.0), [(16, 2.0), (19, 2.0)]);
+        assert_eq!(anims(&p, 241.0), [(19, 3.0)]);
+        // no press by the scene's end misses; the right key after the window misses
+        let mut q = Prompt::new(p.input.clone());
+        q.over(241.0);
+        assert_eq!(q.result(), Some(false));
+        let mut q = Prompt::new(p.input.clone());
+        q.key(1, 242.0);
+        assert_eq!(q.result(), Some(false));
+        // the wide window: mashing after the landing press plays the hit (anim 20) again
+        let mut w = Prompt::new(Input::Press(Press {
+            button: 8,
+            frame: 139,
+            width: 70,
+        }));
+        w.key(1, 150.0);
+        w.key(0, 151.0);
+        w.key(1, 160.0);
+        w.key(1, 209.0);
+        assert_eq!((w.result(), &w.hits[..]), (Some(true), &[150.0, 160.0][..]));
+        assert_eq!(
+            anims(&w, 161.0),
+            [
+                (4, 61.0),
+                (11, 61.0),
+                (16, 1.0),
+                (20, 11.0),
+                (20, 1.0),
+                (21, 44.0)
+            ]
+        );
+        // a sequence of 3 (n = 1, moved left 60): ○ landed on 5, then ✕ asked and □ pressed on 9
+        let mut s = Prompt::new(Input::Sequence(vec![1, 2, 0]));
+        s.key(1, 5.0);
+        assert_eq!(s.result(), None);
+        s.key(3, 9.0);
+        assert_eq!(s.result(), Some(false));
+        let it = prompt_items(&s, 10.0);
+        assert!(it.iter().all(|i| i.at[0] == -60.0));
+        assert_eq!(
+            anims(&s, 10.0),
+            [
+                (22, 10.0),
+                (23, 10.0),
+                (24, 10.0),
+                (30, 75.0 + 10.0),
+                (31, 50.0 + 10.0),
+                (34, 5.0),
+                (39, 5.0),
+                (45, 1.0)
+            ]
+        );
+        // 失敗 15 frames after the miss, the slots play out, then all hides after 35 frames
+        assert_eq!(
+            anims(&s, 30.0)[..4],
+            [(22, 46.0), (23, 46.0), (24, 46.0), (34, 25.0)]
+        );
+        assert!(anims(&s, 30.0).contains(&(48, 6.0)));
+        assert!(anims(&s, 59.0).is_empty());
+        // the engine's own side 0 lands everything; its hits are known ahead, each icon shows until its own hit
+        let l = Prompt::landed(Input::Sequence(vec![3, 3]));
+        assert_eq!(l.result(), Some(true));
+        assert_eq!(
+            anims(&l, 35.0),
+            [(22, 35.0), (23, 35.0), (31, 48.0), (35, 5.0), (40, 5.0)]
+        );
+        assert_eq!(Prompt::landed(p.input).hits, [240.0]);
     }
 }
