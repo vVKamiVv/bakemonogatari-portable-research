@@ -239,6 +239,11 @@ impl Output {
     pub fn play(&self, pcm: Pcm) {
         self.voices.lock().unwrap().push(Voice::new(pcm));
     }
+
+    /// Stops every sound playing, the BGM too.
+    pub fn stop(&self) {
+        self.voices.lock().unwrap().clear();
+    }
 }
 
 /// 16-bit PCM WAV file.

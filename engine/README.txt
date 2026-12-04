@@ -1,0 +1,59 @@
+Kamimashita Engine 0.1.0
+========================
+
+The battles of Bakemonogatari Portable (PSP, 2012), played natively on Windows. This program holds no game data:
+it reads your own copy of the game.
+
+
+What you need
+-------------
+
+1. Your ISO of the game (NPJH50605).
+
+2. The game's decrypted EBOOT. PPSSPP writes it for you:
+   - Open PPSSPP's settings file, memstick/PSP/SYSTEM/ppsspp.ini (or Documents/PPSSPP/PSP/SYSTEM/ppsspp.ini),
+     and in its [General] section set
+         DumpFileTypes = 1
+   - Start the game once in PPSSPP and close it. PPSSPP writes
+         memstick/PSP/SYSTEM/DUMP/NPJH50605_EBOOT.BIN
+   - Set DumpFileTypes back to 0 if you like.
+
+3. Put the ISO (any name ending in .iso) and NPJH50605_EBOOT.BIN in the folder of kamimashita_engine.exe.
+
+
+Playing
+-------
+
+Double-click kamimashita_engine.exe. A console window opens beside the game: it lists the cards in your hand
+and shows errors.
+
+Start screen
+    Up / Down      choose a battle
+    Z or Enter     play it
+    Esc            quit
+
+Your turn
+    Left / Right   choose a card (the console lists each card's line)
+    Z              play the card (circle)
+    X              start a combo with it (square)
+    C              a special, when your gauge is full (triangle)
+
+Button prompts (specials and combos)
+    Z circle   X square   C triangle   V cross   A L   S R   A and S together L + R
+
+Esc leaves a match. When a match is over, Z goes back to the start screen.
+
+
+Not in this version
+-------------------
+
+The story's talk parts, the game's own menus and saves, the battle end scenes, the tutorial's lessons, and the
+counter's 12-press race (you always win it). Other gaps and what is not yet checked against the game are listed
+in the source repository's docs: docs/release.md and docs/open-checks.md.
+
+
+Source and license
+------------------
+
+https://github.com/vVKamiVv/bakemonogatari-portable-research (MIT License, see LICENSE).
+Bakemonogatari Portable belongs to its owners; this program is not affiliated with them.

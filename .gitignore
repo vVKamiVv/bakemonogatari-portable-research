@@ -19,5 +19,6 @@
 /engine/*
 !/engine/Cargo.toml
 !/engine/Cargo.lock
+!/engine/README.txt
 !/engine/src/
 __pycache__/

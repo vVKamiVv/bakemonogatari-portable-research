@@ -20,6 +20,15 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 - **Volume and pan.** Every sound plays at full volume, centred ([audio-format.md](audio-format.md#in-the-engine)).
   The game's tone volumes and pans and its BGM volume option are not applied.
 
+## Start screen and match end
+
+- **The sounds stopping on leaving a match.** Test 44 ran at volume 0, so the BGM and voices stopping when Z or
+  Esc goes back to the start screen were not heard. Check: play to a match's end at full volume, press Z, listen.
+- **Leaving a match during a press scene.** Test 45 left matches during their first scenes and started new ones;
+  leaving while a timed press or a combo's buttons wait is not yet tried.
+- **A double-click start.** Tests 44 and 45 started the program with options, in the background. Check: double-click
+  the unzipped program with the two files beside it.
+
 ## Battle screen
 
 - **A press's frame against the scene's frame.** Test 39 left a possible one-frame offset (t may equal the scene's

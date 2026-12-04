@@ -134,7 +134,11 @@ impl Data {
         }
     }
     fn file(&self, id: u32) -> Vec<u8> {
-        let mut files = self.files.lock().unwrap();
+        // a battle thread that panicked here leaves the map whole: the window goes on
+        let mut files = self
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let f = files.entry(id).or_insert_with(|| {
             let d = self.rom.file(&self.iso, id);
             d.unwrap_or_else(|| panic!("file ID{id:05} not found or not readable"))
@@ -231,7 +235,7 @@ impl Data {
         seed: u32,
         me: &mut dyn battle::Me,
         show: &mut dyn FnMut(usize, usize, hud::Meters, Option<hud::Banner>, Option<battle::Input>),
-    ) -> battle::Setup {
+    ) -> (battle::Setup, [usize; 2]) {
         let meters = |b: &battle::Battle| hud::Meters {
             bar: b.bar,
             gauge: b.gauge,
@@ -516,7 +520,7 @@ impl Data {
             won[w],
             won[w ^ 1]
         );
-        s
+        (s, won.map(|w| w as usize))
     }
 
     /// The text of battle character `chr`'s talk line `line` (line +0x08: a string of its text file, from 1), line
@@ -705,6 +709,10 @@ struct Args {
     out_given: bool,
     scale: u32,
     window: bool,
+    /// the start screen (also when the program is run without options)
+    menu: bool,
+    /// --seed was given; else each match the window starts takes a new one
+    seeded: bool,
     /// --background: the window opens without focus, left of every monitor (for tests that must not take the desktop)
     background: bool,
     layout: Option<usize>,
@@ -734,6 +742,8 @@ fn args() -> Args {
         out_given: false,
         scale: 2,
         window: false,
+        menu: false,
+        seeded: false,
         background: false,
         layout: None,
         raw_cam: None,
@@ -774,7 +784,8 @@ fn args() -> Args {
             "--lip" => a.lip = Some(v()),
             "--line" => a.line = Some(v()),
             "--battle" => a.battle = Some(v()),
-            "--seed" => a.seed = v().parse().unwrap(),
+            "--seed" => (a.seed, a.seeded) = (v().parse().unwrap(), true),
+            "--menu" => a.menu = true,
             "--picks" => a.picks = battle::parse_picks(&v()),
             "--frames" => a.frames = Some(v().parse().unwrap()),
             "--start" => a.start = v().parse().unwrap(),
@@ -1467,20 +1478,38 @@ fn gpu() -> (wgpu::Device, wgpu::Queue) {
 }
 
 fn main() {
+    if std::env::args().len() == 1 {
+        // started with no options (double-clicked): keep an error on screen until Enter
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            report(info);
+            if std::thread::current().name() == Some("main") {
+                eprintln!("Press Enter to close.");
+                let _ = std::io::stdin().read_line(&mut String::new());
+            }
+        }));
+    }
     let mut a = args();
-    let data = Data::load(&a.iso, &a.eboot);
+    // kept for the whole run: the window's battle threads read it
+    let data: &'static Data = Box::leak(Box::new(Data::load(&a.iso, &a.eboot)));
+    a.menu |= std::env::args().len() == 1;
+    if a.menu {
+        window::run(a, data, None);
+        return;
+    }
     if let Some(b) = a.battle.clone() {
         if a.window {
-            window::battle(a, &data, &b);
+            let live = window::start(&a, data, &b);
+            window::run(a, data, Some(live));
             return;
         }
         let mut shown = vec![];
         let mut me = battle::Auto(std::mem::take(&mut a.picks));
-        let setup = data.battle(&b, a.seed, &mut me, &mut |side, line, m, banner, input| {
+        let (setup, _) = data.battle(&b, a.seed, &mut me, &mut |side, line, m, banner, input| {
             shown.push((side, line, m, banner, input))
         });
         if a.out_given {
-            render_battle(&mut a, &data, &setup, &shown);
+            render_battle(&mut a, data, &setup, &shown);
         }
         return;
     }
@@ -1492,12 +1521,12 @@ fn main() {
         };
     }
     if a.window {
-        window::run(a, &data, None);
+        window::run(a, data, None);
         return;
     }
     let (device, queue) = gpu();
     let mut r = render::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
-    let mut scene = Scene::build(&a, &data, &mut r);
+    let mut scene = Scene::build(&a, data, &mut r);
     let frames = a.frames.unwrap_or(if a.scene.is_some() {
         (scene.player.length() - scene.first + 1).max(1) as u32
     } else {
@@ -1506,14 +1535,14 @@ fn main() {
     let name = |f| format!("frame_{f:04}");
     let heard = write_frames(
         &a,
-        &data,
+        data,
         &mut r,
         &mut scene,
         frames,
         name,
         &mut |_, _| vec![],
     );
-    write_audio(&a, &data, heard, frames);
+    write_audio(&a, data, heard, frames);
     println!("{frames} frames -> {}", a.out);
 }
 
@@ -1711,6 +1740,8 @@ mod window {
             Option<battle::Input>,
         ),
         Ask(Ask),
+        /// the match is over: rounds won by each side
+        End([usize; 2]),
     }
 
     /// Side 0 played from the window: the battle thread waits here for the player's choices and presses.
@@ -1723,12 +1754,16 @@ mod window {
     impl battle::Me for Remote {
         fn choose(&mut self, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> Choice {
             let _ = self.ev.send(Ev::Ask((hand.clone(), combos.to_vec(), full)));
-            // the window has closed: the program ends
-            self.pick.recv().unwrap_or_else(|_| std::process::exit(0))
+            self.pick.recv().unwrap_or_else(|_| left())
         }
         fn landed(&mut self, _: &battle::Input) -> bool {
-            self.landed.recv().unwrap_or_else(|_| std::process::exit(0))
+            self.landed.recv().unwrap_or_else(|_| left())
         }
+    }
+
+    /// The match was left (Esc, or the window closed): its battle thread ends without a panic message.
+    fn left() -> ! {
+        std::panic::resume_unwind(Box::new(()))
     }
 
     /// A battle in the window: the scenes the battle thread sends play one after another; then side 0's turn waits
@@ -1766,6 +1801,8 @@ mod window {
         sent: bool,
         played: usize,
         held: [bool; 2],
+        /// the match's result once it is over, and when it came
+        over: Option<([usize; 2], Instant)>,
     }
 
     impl Live {
@@ -1828,6 +1865,13 @@ mod window {
                         self.ask = Some(ask);
                         self.prompt();
                     }
+                    Ok(Ev::End(won)) => {
+                        println!(
+                            "match over {}-{}: Z goes back to the start screen",
+                            won[0], won[1]
+                        );
+                        self.over = Some((won, Instant::now()));
+                    }
                     Err(_) => {}
                 }
             }
@@ -1863,7 +1907,19 @@ mod window {
                 t: self.shown.elapsed().as_secs_f32() * 30.0,
             };
             let shown = hud::subtitle_page(&self.subtitle.0, line_t, self.subtitle.1);
-            self.hud.draws(data, r, &v, shown, card)
+            let mut out = self.hud.draws(data, r, &v, shown, card);
+            // port-only: the match's result over the last scene (the game's end scenes are not yet known)
+            if let Some((won, _)) = self.over {
+                let result = if won[0] > won[1] { "勝利" } else { "敗北" };
+                self.hud
+                    .text(data, r, result, false, 48.0, [240.0, 130.0], &mut out);
+                let score = format!("{} - {}", won[0], won[1]);
+                self.hud
+                    .text(data, r, &score, false, 24.0, [240.0, 166.0], &mut out);
+                self.hud
+                    .text(data, r, "Z", false, 14.0, [240.0, 262.0], &mut out);
+            }
+            out
         }
 
         /// The prompt's tones due by now that have not played yet.
@@ -1948,10 +2004,145 @@ mod window {
         }
     }
 
-    struct App<'a> {
+    /// The battles of the start screen, as `--battle` takes them, with their label: the story's (chapter 0's one,
+    /// four in each of chapters 1-5; empty setups, mode 0, left out) and the 4 other battles.
+    fn battles(data: &Data) -> Vec<(String, String)> {
+        // port-only: the labels are the engine's, in the game's font
+        const NAMES: [&str; 12] = [
+            "阿良々木暦",
+            "戦場ヶ原ひたぎ",
+            "八九寺真宵",
+            "千石撫子",
+            "羽川翼",
+            "神原駿河",
+            "ブラック羽川",
+            "忍野メメ",
+            "忍野忍",
+            "",
+            "阿良々木火憐",
+            "阿良々木月火",
+        ];
+        let story = (0..6).flat_map(|c| {
+            (0..4).map(move |b| (format!("{c}:{b}"), format!("第{c}章 第{}戦", b + 1)))
+        });
+        let other = (0..4).map(|n| (format!("other:{n}"), format!("番外 {}", n + 1)));
+        story
+            .chain(other)
+            .filter_map(|(arg, title)| {
+                let s = battle::setup(&data.registry.0, &arg);
+                // checked first: an empty setup's characters need not be valid
+                (s.mode != 0).then(|| {
+                    let label = format!("{title}　{} 対 {}", NAMES[s.chr[0]], NAMES[s.chr[1]]);
+                    (arg, label)
+                })
+            })
+            .collect()
+    }
+
+    /// The start screen: the battles over the chosen one's stage, the chosen one in 【】. ↑/↓ choose, Z (or Enter)
+    /// starts it, Esc ends the program.
+    struct Menu {
+        battles: Vec<(String, String)>,
+        cursor: usize,
+        hud: Hud,
+    }
+
+    impl Menu {
+        fn new(data: &Data) -> Menu {
+            Menu {
+                battles: battles(data),
+                cursor: 0,
+                hud: Hud::default(),
+            }
+        }
+
+        fn draws(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
+            const ROWS: usize = 7;
+            let mut out = vec![];
+            let top = self
+                .cursor
+                .saturating_sub(ROWS / 2)
+                .min(self.battles.len().saturating_sub(ROWS));
+            for (i, (_, label)) in self.battles.iter().enumerate().skip(top).take(ROWS) {
+                let text = if i == self.cursor {
+                    format!("【{label}】")
+                } else {
+                    label.clone()
+                };
+                let y = 60.0 + 28.0 * (i - top) as f32;
+                self.hud
+                    .text(data, r, &text, false, 20.0, [240.0, y], &mut out);
+            }
+            // the game's font has no arrows
+            let help = "上下 選択　Z 決定　Esc 終了";
+            self.hud
+                .text(data, r, help, false, 14.0, [240.0, 262.0], &mut out);
+            out
+        }
+    }
+
+    /// A match in its own thread, played from the window. The scenes start with side 1's, the round's first
+    /// attacker, as in render_battle. Without --seed each match draws from a new random state.
+    pub fn start(args: &Args, data: &'static Data, arg: &str) -> Live {
+        let (ev_tx, ev) = mpsc::channel();
+        let (pick, pick_rx) = mpsc::channel();
+        let (landed, landed_rx) = mpsc::channel();
+        let seed = if args.seeded {
+            args.seed
+        } else {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            t.map_or(1, |t| t.subsec_nanos() | 1)
+        };
+        let owned = arg.to_string();
+        std::thread::spawn(move || {
+            let mut me = Remote {
+                ev: ev_tx.clone(),
+                pick: pick_rx,
+                landed: landed_rx,
+            };
+            let (_, won) = data.battle(
+                &owned,
+                seed,
+                &mut me,
+                &mut |side, line, m, banner, input| {
+                    let _ = ev_tx.send(Ev::Show(side, line, m, banner, input));
+                },
+            );
+            let _ = ev_tx.send(Ev::End(won));
+        });
+        Live {
+            setup: battle::setup(&data.registry.0, arg),
+            ev,
+            pick,
+            rng: battle::Rng(seed),
+            speaker: 1,
+            start: Instant::now(),
+            len: 0,
+            ask: None,
+            cursor: 0,
+            hud: Hud::default(),
+            screen: hud::Shown::default(),
+            shown: Instant::now(),
+            stepped: 0,
+            subtitle: (String::new(), -1),
+            rounds: 0,
+            starts: false,
+            banner: None,
+            prompt: None,
+            landed,
+            sent: false,
+            played: 0,
+            held: [false; 2],
+            over: None,
+        }
+    }
+
+    /// The window: a free scene, a match (`live`), or the start screen (`menu`), which comes back after a match.
+    struct App {
         args: Args,
-        data: &'a Data,
+        data: &'static Data,
         live: Option<Live>,
+        menu: Option<Menu>,
         /// the sound device; silent with --background
         sound: Option<audio::Output>,
         state: Option<(
@@ -1963,7 +2154,133 @@ mod window {
         )>,
     }
 
-    impl ApplicationHandler for App<'_> {
+    impl App {
+        /// The scene behind what shows now: the match's, the chosen battle's on the start screen, else the one the
+        /// options set up.
+        fn scene(&mut self, r: &mut render::Renderer) -> Scene {
+            if let Some(l) = &self.live {
+                return battle_scene(&mut self.args, self.data, &l.setup, l.speaker, r);
+            }
+            if let Some(m) = &self.menu {
+                let s = battle::setup(&self.data.registry.0, &m.battles[m.cursor].0);
+                return battle_scene(&mut self.args, self.data, &s, 0, r);
+            }
+            Scene::build(&self.args, self.data, r)
+        }
+
+        /// Stops the sounds, and starts a match's BGM from its first frame, looped, as --out mixes it.
+        fn bgm(&self) {
+            let Some(o) = &self.sound else {
+                return;
+            };
+            o.stop();
+            let bgm = self.live.as_ref().and_then(|l| battle::bgm(&l.setup));
+            let reg = |i| self.data.registry.get(29, i);
+            if let Some(p) = bgm.and_then(|i| self.data.sound(&scene::Sound::File(reg(i)))) {
+                o.play(p);
+            }
+        }
+
+        /// The scene and sounds again for what shows now; the clock starts after the loading.
+        fn reload(&mut self) {
+            let Some((win, surface, mut r, _, _)) = self.state.take() else {
+                return;
+            };
+            let scene = self.scene(&mut r);
+            self.bgm();
+            self.state = Some((win, surface, r, scene, Instant::now()));
+        }
+
+        fn key(&mut self, el: &ActiveEventLoop, k: KeyCode, down: bool) {
+            if let Some(l) = &mut self.live {
+                // Esc leaves the match; once it is over, Z goes back to the start screen
+                // Z counts after a second of the result, so a Z still mashed for the last prompt does not skip it
+                let done = l
+                    .over
+                    .is_some_and(|(_, t)| t.elapsed().as_secs_f32() >= 1.0);
+                let leave = down && (k == KeyCode::Escape || (done && k == KeyCode::KeyZ));
+                if !leave {
+                    if l.over.is_none() {
+                        l.key(k, down);
+                    }
+                    return;
+                }
+                // the battle thread ends at its next wait (left)
+                self.live = None;
+                let data = self.data;
+                let m = self.menu.get_or_insert_with(|| Menu::new(data));
+                // its texts' textures were the match's since
+                m.hud = Hud::default();
+                println!("start screen");
+                return self.reload();
+            }
+            let Some(m) = &mut self.menu else {
+                return;
+            };
+            if !down {
+                return;
+            }
+            let n = m.battles.len();
+            match k {
+                KeyCode::ArrowUp => m.cursor = (m.cursor + n - 1) % n,
+                KeyCode::ArrowDown => m.cursor = (m.cursor + 1) % n,
+                KeyCode::KeyZ | KeyCode::Enter => {
+                    let arg = m.battles[m.cursor].0.clone();
+                    println!("battle {arg}");
+                    self.live = Some(start(&self.args, self.data, &arg));
+                }
+                KeyCode::Escape => return el.exit(),
+                _ => return,
+            }
+            self.reload();
+        }
+
+        fn redraw(&mut self) {
+            let Some((win, surface, r, scene, t0)) = &mut self.state else {
+                return;
+            };
+            // scenes run one frame per game frame, 30 per second (docs/scene-opcodes.md)
+            let f = match &mut self.live {
+                Some(l) => l.frame(scene, self.data),
+                None => scene.first + (t0.elapsed().as_secs_f32() * 30.0) as i32,
+            };
+            let (wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame)) = surface.get_current_texture()
+            else {
+                win.request_redraw();
+                return;
+            };
+            scene.advance_to(self.data, f);
+            // shortcut: a sound starts when the window draws its frame, so up to a frame late
+            let tones = self.live.as_mut().map_or(vec![], |l| l.tones());
+            let tones = tones
+                .into_iter()
+                .map(|id| scene::Sound::Se { chr: None, id });
+            for s in scene.player.sounds.drain(..).chain(tones) {
+                if let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
+                    o.play(p);
+                }
+            }
+            let px = win.inner_size();
+            let posed = scene.posed(f);
+            let mut sprites = scene.sprites(self.data, r, f);
+            if let Some(l) = &mut self.live {
+                sprites.extend(l.hud(self.data, r));
+            } else if let Some(m) = &mut self.menu {
+                sprites.extend(m.draws(self.data, r));
+            }
+            r.draw(
+                &scene.frame(f, &posed, &sprites),
+                &frame.texture.create_view(&Default::default()),
+                px.width,
+                px.height,
+            );
+            r.queue.present(frame);
+            win.request_redraw();
+        }
+    }
+
+    impl ApplicationHandler for App {
         fn resumed(&mut self, el: &ActiveEventLoop) {
             if self.state.is_some() {
                 return;
@@ -2020,29 +2337,15 @@ mod window {
                 },
             );
             let mut r = render::Renderer::new(device, queue, format);
-            let scene = match &self.live {
-                Some(l) => battle_scene(&mut self.args, self.data, &l.setup, l.speaker, &mut r),
-                None => Scene::build(&self.args, self.data, &mut r),
-            };
             self.sound = audio::Output::new(if self.args.background { 0.0 } else { 1.0 });
-            // a battle's BGM from its first frame, looped, as --out mixes it
-            let bgm = self.live.as_ref().and_then(|l| battle::bgm(&l.setup));
-            let bgm = bgm.and_then(|i| {
-                self.data
-                    .sound(&scene::Sound::File(self.data.registry.get(29, i)))
-            });
-            if let (Some(o), Some(p)) = (&self.sound, bgm) {
-                o.play(p);
-            }
+            let scene = self.scene(&mut r);
+            self.bgm();
             // the clock starts after the device and the BGM are ready, so no frames are skipped for them
             self.state = Some((win.clone(), surface, r, scene, Instant::now()));
             win.request_redraw();
         }
 
         fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-            let Some((win, surface, r, scene, t0)) = &mut self.state else {
-                return;
-            };
             match event {
                 WindowEvent::CloseRequested => el.exit(),
                 // keys released while the window is in the background are not seen
@@ -2052,112 +2355,32 @@ mod window {
                     }
                 }
                 WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
-                    if let (Some(l), PhysicalKey::Code(k)) = (&mut self.live, event.physical_key) {
-                        l.key(k, event.state.is_pressed());
+                    if let PhysicalKey::Code(k) = event.physical_key {
+                        self.key(el, k, event.state.is_pressed());
                     }
                 }
-                WindowEvent::RedrawRequested => {
-                    // scenes run one frame per game frame, 30 per second (docs/scene-opcodes.md)
-                    let f = match &mut self.live {
-                        Some(l) => l.frame(scene, self.data),
-                        None => scene.first + (t0.elapsed().as_secs_f32() * 30.0) as i32,
-                    };
-                    let (wgpu::CurrentSurfaceTexture::Success(frame)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(frame)) =
-                        surface.get_current_texture()
-                    else {
-                        win.request_redraw();
-                        return;
-                    };
-                    scene.advance_to(self.data, f);
-                    // shortcut: a sound starts when the window draws its frame, so up to a frame late
-                    let tones = self.live.as_mut().map_or(vec![], |l| l.tones());
-                    let tones = tones
-                        .into_iter()
-                        .map(|id| scene::Sound::Se { chr: None, id });
-                    for s in scene.player.sounds.drain(..).chain(tones) {
-                        if let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
-                            o.play(p);
-                        }
-                    }
-                    let px = win.inner_size();
-                    let posed = scene.posed(f);
-                    let mut sprites = scene.sprites(self.data, r, f);
-                    if let Some(l) = &mut self.live {
-                        sprites.extend(l.hud(self.data, r));
-                    }
-                    r.draw(
-                        &scene.frame(f, &posed, &sprites),
-                        &frame.texture.create_view(&Default::default()),
-                        px.width,
-                        px.height,
-                    );
-                    r.queue.present(frame);
-                    win.request_redraw();
-                }
+                WindowEvent::RedrawRequested => self.redraw(),
                 _ => {}
             }
         }
     }
 
-    pub fn run(args: Args, data: &Data, live: Option<Live>) {
+    /// Opens the window: `live` is a match to play (--battle), else the start screen (--menu) or a free scene.
+    /// After a match the start screen shows.
+    pub fn run(args: Args, data: &'static Data, live: Option<Live>) {
+        let menu = (args.menu || live.is_some()).then(|| Menu::new(data));
         let el = EventLoop::new().unwrap();
         el.run_app(&mut App {
             args,
             data,
             live,
+            menu,
             sound: None,
             state: None,
         })
         .unwrap();
-    }
-
-    /// --battle with --window: the battle runs in its own thread and waits for side 0's choices from the keys.
-    pub fn battle(args: Args, data: &Data, arg: &str) {
-        let (ev_tx, ev) = mpsc::channel();
-        let (pick, pick_rx) = mpsc::channel();
-        let (landed, landed_rx) = mpsc::channel();
-        let live = Live {
-            setup: battle::setup(&data.registry.0, arg),
-            ev,
-            pick,
-            rng: battle::Rng(args.seed),
-            // the first scene is side 1's (the round's first attacker), as in render_battle
-            speaker: 1,
-            start: Instant::now(),
-            len: 0,
-            ask: None,
-            cursor: 0,
-            hud: Hud::default(),
-            screen: hud::Shown::default(),
-            shown: Instant::now(),
-            stepped: 0,
-            subtitle: (String::new(), -1),
-            rounds: 0,
-            starts: false,
-            banner: None,
-            prompt: None,
-            landed,
-            sent: false,
-            played: 0,
-            held: [false; 2],
-        };
-        let seed = args.seed;
-        std::thread::scope(|s| {
-            s.spawn(move || {
-                let mut me = Remote {
-                    ev: ev_tx.clone(),
-                    pick: pick_rx,
-                    landed: landed_rx,
-                };
-                data.battle(arg, seed, &mut me, &mut |side, line, m, banner, input| {
-                    let _ = ev_tx.send(Ev::Show(side, line, m, banner, input));
-                });
-            });
-            run(args, data, Some(live));
-            // the window has closed; the battle thread may be waiting for a choice
-            std::process::exit(0);
-        });
+        // the window has closed; a battle thread may still wait for a choice
+        std::process::exit(0);
     }
 }
 

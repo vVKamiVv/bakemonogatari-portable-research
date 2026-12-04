@@ -9,7 +9,7 @@ the story's other parts (menus, the story's order, saves) come later.
    (`rom/rom.cpk` and the font) and from the decrypted EBOOT that PPSSPP dumps (`NPJH50605_EBOOT.BIN`, see
    below). No Python, no extraction step, and no game data or keys in the download.
 2. **A start screen.** Pick one of the story battles with the keys and play it in the window, with sound.
-3. **A match's end.** The winner is shown, the BGM stops, and the start screen comes back.
+3. **A match's end.** The winner is shown; Z goes back to the start screen, where the match's sounds stop.
 4. **A download.** A Windows build (one `.exe`) with a short read-me: where to put the two files, the keys.
 
 ## The decrypted EBOOT
@@ -27,8 +27,8 @@ so the engine reads either.
 |---|---|
 | Read the ISO and `rom.cpk` | done (`disc.rs`): all 14,314 files equal the patch tool's extraction byte for byte (test 43) |
 | Name the files from the EBOOT (as `tools/scripts/name_map.py` does) | done (`names.rs`, about 1 s at start): the same 12,383 names as `names_rom.csv` (test 43) |
-| Start screen | not started |
-| Match end | not started |
-| Windows build | not started |
+| Start screen | done (`--menu`, or no option): the battles over the chosen one's stage; the engine's own screen (test 44) |
+| Match end | done: 勝利 or 敗北 and the rounds won, then Z goes back to the start screen and stops the match's sounds (the stop not yet tested: test 44 ran at volume 0); Esc leaves a match (test 44) |
+| Windows build | `python tools/scripts/package.py` builds `dist/kamimashita-engine-<version>-windows.zip`: the program, the player's read-me (`engine/README.txt`) and the license (test 45) |
 
 Unchecked items, such as how the sound sounds, are listed in [open-checks.md](open-checks.md).
