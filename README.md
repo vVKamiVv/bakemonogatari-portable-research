@@ -4,8 +4,8 @@ Notes and tools for understanding how *Bakemonogatari Portable* (PSP, 2012) work
 with the long-term goal of a native PC reimplementation of its engine: the **Kamimashita Engine**.
 
 > **Work in progress.** This is research, not a playable port yet. The engine can render the game's
-> battle scenes, with their sound, to image and audio files, but there is no window, input, battle screen,
-> menus or story mode yet. See [Status](#status).
+> battle scenes, with their sound and part of the battle screen, to image and audio files, and play a battle
+> in a window (not yet tested), but there are no menus or story mode yet. See [Status](#status).
 
 **No game data is in this repository.** You need your own dump of the game. The
 scripts here only read files extracted from your copy.
@@ -22,7 +22,7 @@ scripts here only read files extracted from your copy.
 | Stages (`STAGE_*.amb` + `stage_*.bin`) | Decoded: parts, 40 layouts per stage, scene presets (camera, layout, clear colour, fog); checked against the running game |
 | Models (`#AMO`) and textures (`#AMT`) | Decoded: node tree, meshes, materials, GE vertex data, swappable face/hand parts, swizzled indexed textures; exported characters and the classroom match the game |
 | Motions and CPU skinning | Decoded; matched the running game's skinned mesh exactly ([motion-format.md](docs/motion-format.md)) |
-| Kamimashita Engine (`engine/`) | The native reimplementation, so far a scene viewer (Rust + wgpu): stage + skinned, animated characters + camera shots, matched against a game frame ([engine.md](docs/engine.md)). It also plays a battle in a window with `--battle --window` (keys for ○, □ and △; the battle screen is not drawn yet; not yet tested by running it) |
+| Kamimashita Engine (`engine/`) | The native reimplementation, so far a scene viewer (Rust + wgpu): stage + skinned, animated characters + camera shots, matched against a game frame ([engine.md](docs/engine.md)). It also plays a battle in a window with `--battle --window` (keys for ○, □ and △; the battle screen's bar, gauges and hand are drawn; not yet tested by running it) |
 | Scene interpreter (`engine/src/scene.rs`) | Plays the game's scene scripts: motions, placement, visibility, camera shots and orbit camera, stage presets, random motions (`RANDOM_MOTION`: the row the game picks matched 14 of 14 live calls; [scene-opcodes.md](docs/scene-opcodes.md#random_motion-0x39)). Hanekawa's tutorial scene 52 matches the game at 7 checked frames ([engine.md](docs/engine.md#checked-against-the-game)) |
 | Character lighting | Decoded and in the engine: stage ambient colour (ID08140) + a shade-map pass (`<CHR>_SDM_<STAGE>.amt`) for rim light; Hanekawa's colours match the game within a few levels. Stage sunbeams are drawn additively, as in the game ([lighting.md](docs/lighting.md)) |
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
@@ -31,6 +31,7 @@ scripts here only read files extracted from your copy.
 | Battle flow | Decoded: the 28 battle setups in the EBOOT, the deck tables, hands, the scene slots and the turn order (card → reply → gauge), and the rules: type matchup, the bar (its formula matched 20 of 20 exchanges in a whole traced battle), gauge, specials and winning ([battle-flow.md](docs/battle-flow.md)). Draws (random for the player, in order for the CPU) and the CPU's card choice are decoded; the draw matched 14 of 14 live refills. The save's decks are decoded (checked in RAM). The engine plays all 21 story battles and the 4 other battles with `--battle`, as best-of-three matches, with side 0's choices from its own rule, from `--picks` or, with `--window`, from the keys; with `--out` it also renders the match's round-start, card, reply and combo scenes as one frame sequence ([engine.md](docs/engine.md)). Specials are decoded (timed presses from ID14307, counters, the CPU's odds) and played by `--battle`. Combos are decoded (starting, the next line, the button sequence, the push) and played by `--battle`; a live combo matched the push formula on all 3 lines (their combo percents were 100, so that factor is not yet tested). Bonus rules: decoded, not yet tested |
 | Sound | Decoded ([audio-format.md](docs/audio-format.md)): ADX voices, BGM and stage ambience, the sound-effect banks (`.phd` + PS-ADPCM `.pbd`), the registry's sound categories, `SE_PLAY`'s bank rule and each battle's BGM. With `--out` the engine writes `audio.wav`: the line's voice, the scene's sound effects and, with `--battle`, the BGM. Volume and pan are not applied; ambience and side 1's voices are not played. Checked live: the tutorial's BGM and its `SE_PLAY` ids |
 | Sprites and effects | Scene sprites (`.ama` + `.amt`, 151 pairs) decoded: the resource tables, the animation tree, timing, transforms and drawing ([sprite-format.md](docs/sprite-format.md)). The engine draws `SPRITE_SHOW` sprites (0x36/0x37/0x3E–0x41) under or over the 3D scene by their layer; KYM's "變態" cut-in matches a game frame (not yet compared frame by frame). Particles (`.ame`, 12 files, the `PARTICLE_*` opcodes): not yet |
+| Battle screen | Files and widgets decoded from the code ([battle-screen.md](docs/battle-screen.md)). The engine draws the bar, both gauges with their labels, the bar-tip icon and, in `--battle --window`, side 0's hand while it chooses; matched against captured game frames. Card text and subtitle (they need the PGF font), round titles, button prompts and the matchup banner: not yet |
 
 ## Docs
 
@@ -43,6 +44,7 @@ scripts here only read files extracted from your copy.
 - [docs/stage-format.md](docs/stage-format.md): stages (battle backgrounds): parts, layouts, scene presets.
 - [docs/engine.md](docs/engine.md): the Kamimashita Engine, the native reimplementation (so far a scene viewer that can also play a battle).
 - [docs/sprite-format.md](docs/sprite-format.md): scene sprites (`#AMA` + `#AMT`): which file a scene shows, the animation format, draw priorities.
+- [docs/battle-screen.md](docs/battle-screen.md): the battle screen (HUD): its sprite files, the bar, gauges, hand cards and other widgets.
 - [docs/lighting.md](docs/lighting.md): how characters are lit (stage ambient colour + shade-map rim pass).
 - [docs/audio-format.md](docs/audio-format.md): sound: ADX streams, sound-effect banks, which sound plays when.
 - [docs/talk-lines.md](docs/talk-lines.md): talk lines: which scene, voice, lip-sync line and movie each battle line plays.

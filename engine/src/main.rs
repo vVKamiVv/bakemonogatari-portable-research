@@ -27,6 +27,7 @@
 mod audio;
 mod battle;
 mod formats;
+mod hud;
 mod render;
 mod scene;
 mod sprite;
@@ -182,14 +183,19 @@ impl Data {
     /// oldest card. The CPU starts specials and combos, lands their presses and sequences and counters with its AI
     /// record's odds. `me` makes side 0's choices (battle::Auto: the engine's own rule). port-only: side 0 lands every
     /// press and sequence and wins every 12-press race; the tutorial's lessons are not played. Side 1 starts, as in
-    /// every story and other battle (FUN_000353a4). `show` gets the (side, talk line) of every scene shown, in order.
+    /// every story and other battle (FUN_000353a4). `show` gets the (side, talk line) of every scene shown, in order,
+    /// with the bar and gauges after the card it follows.
     fn battle(
         &self,
         arg: &str,
         seed: u32,
         me: &mut dyn battle::Me,
-        show: &mut dyn FnMut(usize, usize),
+        show: &mut dyn FnMut(usize, usize, hud::Meters),
     ) -> battle::Setup {
+        let meters = |b: &battle::Battle| hud::Meters {
+            bar: b.bar,
+            gauge: b.gauge,
+        };
         let eb = &self.registry.0;
         let s = battle::setup(eb, arg);
         assert_eq!(
@@ -251,7 +257,7 @@ impl Data {
             let mut side = 1;
             println!("round {}", won[0] + won[1] + 1);
             // slots 17/18: the first attacker's system line 8
-            show(1, 8);
+            show(1, 8, meters(&b));
             while b.winner().is_none() {
                 // shortcut: a later round with both hands still empty ends at once (bar 0, so side 0 wins it); what
                 // the game does then is not checked
@@ -347,7 +353,11 @@ impl Data {
                         let l = line_of(side, card);
                         let f = b.combo_line(side, l);
                         say(side, card, "combo ", f, &b);
-                        show(side, card as usize + battle::first_card_line(s.chr[side]));
+                        show(
+                            side,
+                            card as usize + battle::first_card_line(s.chr[side]),
+                            meters(&b),
+                        );
                         // shortcut: the combo stops at a win; the game's check there is not read yet
                         if b.winner().is_some() {
                             break;
@@ -389,8 +399,16 @@ impl Data {
                     let f = b.play(side, line_of(side, card));
                     say(side, card, "", f, &b);
                     // slot 9: the defender's reply, its last system line (KYM 53, TUB 44)
-                    show(side, card as usize + battle::first_card_line(s.chr[side]));
-                    show(side ^ 1, battle::first_card_line(s.chr[side ^ 1]) - 1);
+                    show(
+                        side,
+                        card as usize + battle::first_card_line(s.chr[side]),
+                        meters(&b),
+                    );
+                    show(
+                        side ^ 1,
+                        battle::first_card_line(s.chr[side ^ 1]) - 1,
+                        meters(&b),
+                    );
                 }
                 side ^= 1;
             }
@@ -919,29 +937,8 @@ impl Scene {
                 let ama = sprite::Ama(data.file(data.registry.get(9, row[0] as usize)));
                 (ama, texs.iter().map(|(&k, v)| (k, (v.0, v.1))).collect())
             });
-            for q in ama.quads(s.anim, s.time(f)) {
-                let size = sizes.get(&q.tex).map(|&(w, h)| (w as f32, h as f32));
-                let [u0, v0, u1, v1] = q.uv;
-                let uvs = [[u0, v0], [u0, v1], [u1, v0], [u1, v1]];
-                // the PSP screen (480 x 272, y down) -> clip space
-                let vert = |k: usize| Vertex {
-                    pos: [
-                        q.corners[k][0] / 240.0 - 1.0,
-                        1.0 - q.corners[k][1] / 136.0,
-                        0.0,
-                    ],
-                    nrm: [0.0; 3],
-                    uv: size.map_or([0.0; 2], |(w, h)| [uvs[k][0] / w, uvs[k][1] / h]),
-                    col: q.col,
-                };
-                out.push((
-                    [0, 1, 2, 2, 1, 3].map(vert).to_vec(),
-                    size.map(|_| (SPRITE_SET + s.res, q.tex)),
-                    q.additive,
-                    s.layer,
-                    q.flash,
-                ));
-            }
+            let (set, t) = (SPRITE_SET + s.res, s.time(f));
+            sprite_draws(ama, sizes, set, s.anim, t, s.layer, [0.0; 2], &mut out);
         }
         out
     }
@@ -1137,6 +1134,83 @@ impl Scene {
     }
 }
 
+/// Animation `anim` of a sprite file at time t as clip-space quads with draw priority `layer`, moved by `at`
+/// pixels; `set` is the file's texture set in the renderer.
+#[allow(clippy::too_many_arguments)]
+fn sprite_draws(
+    ama: &sprite::Ama,
+    sizes: &HashMap<i32, (u32, u32)>,
+    set: usize,
+    anim: usize,
+    t: f32,
+    layer: i32,
+    at: [f32; 2],
+    out: &mut Vec<SpriteDraw>,
+) {
+    for q in ama.quads(anim, t) {
+        let size = sizes.get(&q.tex).map(|&(w, h)| (w as f32, h as f32));
+        let [u0, v0, u1, v1] = q.uv;
+        let uvs = [[u0, v0], [u0, v1], [u1, v0], [u1, v1]];
+        // the PSP screen (480 x 272, y down) -> clip space
+        let vert = |k: usize| Vertex {
+            pos: [
+                (q.corners[k][0] + at[0]) / 240.0 - 1.0,
+                1.0 - (q.corners[k][1] + at[1]) / 136.0,
+                0.0,
+            ],
+            nrm: [0.0; 3],
+            uv: size.map_or([0.0; 2], |(w, h)| [uvs[k][0] / w, uvs[k][1] / h]),
+            col: q.col,
+        };
+        out.push((
+            [0, 1, 2, 2, 1, 3].map(vert).to_vec(),
+            size.map(|_| (set, q.tex)),
+            q.additive,
+            layer,
+            q.flash,
+        ));
+    }
+}
+
+/// The battle screen's sprite files, loaded the first time they show.
+#[derive(Default)]
+struct Hud {
+    files: HashMap<u32, SpriteFile>,
+}
+
+/// Draw priority of the battle screen (FUN_00006d2c), and its texture sets: this + the `.ama` file ID.
+const HUD_LAYER: i32 = 13;
+const HUD_SET: usize = 100_000;
+
+impl Hud {
+    fn load(&mut self, data: &Data, r: &mut render::Renderer, id: u32) {
+        self.files.entry(id).or_insert_with(|| {
+            let texs = textures(&data.file(id + 1));
+            r.add_sprite_textures(HUD_SET + id as usize, &texs);
+            let sizes = texs.iter().map(|(&k, v)| (k, (v.0, v.1))).collect();
+            (sprite::Ama(data.file(id)), sizes)
+        });
+    }
+
+    fn draws(&mut self, data: &Data, r: &mut render::Renderer, v: &hud::View) -> Vec<SpriteDraw> {
+        // the anchors' files first, so the anchor lookup only reads
+        for id in hud::anchors(v) {
+            self.load(data, r, id);
+        }
+        let items = hud::items(v, |id, anim, t| self.files[&id].0.root_pos(anim, t));
+        let mut out = vec![];
+        for it in items {
+            self.load(data, r, it.file);
+            let (ama, sizes) = &self.files[&it.file];
+            let set = HUD_SET + it.file as usize;
+            sprite_draws(
+                ama, sizes, set, it.anim, it.frame, HUD_LAYER, it.at, &mut out,
+            );
+        }
+        out
+    }
+}
+
 fn gpu() -> (wgpu::Device, wgpu::Queue) {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
@@ -1157,8 +1231,8 @@ fn main() {
         }
         let mut shown = vec![];
         let mut me = battle::Auto(std::mem::take(&mut a.picks));
-        let setup = data.battle(&b, a.seed, &mut me, &mut |side, line| {
-            shown.push((side, line))
+        let setup = data.battle(&b, a.seed, &mut me, &mut |side, line, m| {
+            shown.push((side, line, m))
         });
         if a.out_given {
             render_battle(&mut a, &data, &setup, &shown);
@@ -1184,15 +1258,22 @@ fn main() {
     } else {
         1
     });
-    let heard = write_frames(&a, &data, &mut r, &mut scene, frames, |f| {
-        format!("frame_{f:04}")
-    });
+    let name = |f| format!("frame_{f:04}");
+    let heard = write_frames(
+        &a,
+        &data,
+        &mut r,
+        &mut scene,
+        frames,
+        name,
+        &mut |_, _| vec![],
+    );
     write_audio(&a, &data, heard, frames);
     println!("{frames} frames -> {}", a.out);
 }
 
-/// Renders `frames` frames of a scene from its first to `a.out`, each as `name(scene frame)`.png. Returns the
-/// sounds started, with the index of the frame they start on.
+/// Renders `frames` frames of a scene from its first to `a.out`, each as `name(scene frame)`.png, with `overlay`'s
+/// sprites for each frame index on top. Returns the sounds started, with the index of the frame they start on.
 fn write_frames(
     a: &Args,
     data: &Data,
@@ -1200,6 +1281,7 @@ fn write_frames(
     scene: &mut Scene,
     frames: u32,
     name: impl Fn(i32) -> String,
+    overlay: &mut dyn FnMut(&mut render::Renderer, u32) -> Vec<SpriteDraw>,
 ) -> Vec<(u32, scene::Sound)> {
     let mut heard = vec![];
     std::fs::create_dir_all(&a.out).unwrap();
@@ -1213,7 +1295,8 @@ fn write_frames(
         scene.advance_to(data, f);
         heard.extend(scene.player.sounds.drain(..).map(|s| (i as u32, s)));
         let posed = scene.posed(f);
-        let sprites = scene.sprites(data, r, f);
+        let mut sprites = scene.sprites(data, r, f);
+        sprites.extend(overlay(r, i as u32));
         let rgba = r.draw_to_image(&scene.frame(f, &posed, &sprites), w, h);
         let path = format!("{}/{}.png", a.out, name(f));
         image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
@@ -1243,7 +1326,12 @@ fn write_audio(a: &Args, data: &Data, heard: Vec<(u32, scene::Sound)>, frames: u
 /// shortcut: the specials' and the battle end's lines are not drawn (which line each character uses there is not
 /// known), nor the listener's own scene (the scene table's side-1 column); models are the base ones, not the
 /// setup's words 4 and 5; each scene's random numbers (player+0x38/+0x3C) come from --seed, not the game's
-fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[(usize, usize)]) {
+fn render_battle(
+    a: &mut Args,
+    data: &Data,
+    s: &battle::Setup,
+    shown: &[(usize, usize, hud::Meters)],
+) {
     let (device, queue) = gpu();
     let mut r = render::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
     let mut rng = battle::Rng(a.seed);
@@ -1254,16 +1342,27 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[(usize, 
         .map(|i| (0, scene::Sound::File(data.registry.get(29, i))))
         .into_iter()
         .collect();
-    for &(side, line) in shown {
+    let mut hud = Hud::default();
+    for &(side, line, meters) in shown {
         let left = a.frames.map_or(u32::MAX, |f| f.saturating_sub(n));
         if left == 0 {
             break;
         }
         let frames = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line).min(left);
         let base = n;
-        let h = write_frames(a, data, &mut r, &mut sc, frames, |f| {
-            format!("frame_{:05}", base + f as u32)
-        });
+        let name = |f| format!("frame_{:05}", base + f as u32);
+        // the battle screen over the scene, with the bar and gauges after its card
+        let mut overlay = |r: &mut render::Renderer, i: u32| {
+            let t = (base + i) as f32;
+            let v = hud::View {
+                meters,
+                chr: s.chr[0],
+                hand: None,
+                t,
+            };
+            hud.draws(data, r, &v)
+        };
+        let h = write_frames(a, data, &mut r, &mut sc, frames, name, &mut overlay);
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
         n += frames;
     }
@@ -1332,7 +1431,7 @@ mod window {
 
     /// What the battle thread sends: a (side, talk line) scene to show, or side 0's turn.
     enum Ev {
-        Show(usize, usize),
+        Show(usize, usize, hud::Meters),
         Ask(Ask),
     }
 
@@ -1352,7 +1451,7 @@ mod window {
 
     /// A battle in the window: the scenes the battle thread sends play one after another; then side 0's turn waits
     /// for the keys. ←/→ move the cursor, Z plays the card (○), X starts a combo with it (□), C a special (△).
-    /// shortcut: the hand is printed to the terminal; the game's battle screen is not drawn yet
+    /// shortcut: the hand's lines are printed to the terminal; the battle screen draws no card text yet
     pub struct Live {
         setup: battle::Setup,
         ev: mpsc::Receiver<Ev>,
@@ -1365,6 +1464,10 @@ mod window {
         len: i32,
         ask: Option<Ask>,
         cursor: usize,
+        /// the battle screen: its files, the bar and gauges of the scene playing, when it appeared
+        hud: Hud,
+        meters: hud::Meters,
+        shown: Instant,
     }
 
     impl Live {
@@ -1374,7 +1477,8 @@ mod window {
             if f >= self.len && self.ask.is_none() {
                 // nothing yet: the battle thread is still playing the CPU's turn, or the match is over
                 match self.ev.try_recv() {
-                    Ok(Ev::Show(side, line)) => {
+                    Ok(Ev::Show(side, line, meters)) => {
+                        self.meters = meters;
                         // end the last line on its last frame, as --out does, whichever frames were drawn
                         sc.advance_to(data, self.len - 1);
                         sc.now = self.len - 1;
@@ -1391,6 +1495,21 @@ mod window {
                 }
             }
             sc.first + f.min(self.len - 1).max(0)
+        }
+
+        /// The battle screen's sprites now: the meters, and the hand while side 0 chooses.
+        fn hud(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
+            let hand = self
+                .ask
+                .as_ref()
+                .map(|(hand, _, _)| (hand.clone().map(|c| c.map(|c| c.kind)), self.cursor));
+            let v = hud::View {
+                meters: self.meters,
+                chr: self.setup.chr[0],
+                hand,
+                t: self.shown.elapsed().as_secs_f32() * 30.0,
+            };
+            self.hud.draws(data, r, &v)
         }
 
         fn key(&mut self, k: KeyCode) {
@@ -1544,7 +1663,10 @@ mod window {
                     scene.player.sounds.clear();
                     let px = win.inner_size();
                     let posed = scene.posed(f);
-                    let sprites = scene.sprites(self.data, r, f);
+                    let mut sprites = scene.sprites(self.data, r, f);
+                    if let Some(l) = &mut self.live {
+                        sprites.extend(l.hud(self.data, r));
+                    }
                     r.draw(
                         &scene.frame(f, &posed, &sprites),
                         &frame.texture.create_view(&Default::default()),
@@ -1585,6 +1707,9 @@ mod window {
             len: 0,
             ask: None,
             cursor: 0,
+            hud: Hud::default(),
+            meters: hud::Meters::default(),
+            shown: Instant::now(),
         };
         let seed = args.seed;
         std::thread::scope(|s| {
@@ -1593,8 +1718,8 @@ mod window {
                     ev: ev_tx.clone(),
                     pick: pick_rx,
                 };
-                data.battle(arg, seed, &mut me, &mut |side, line| {
-                    let _ = ev_tx.send(Ev::Show(side, line));
+                data.battle(arg, seed, &mut me, &mut |side, line, m| {
+                    let _ = ev_tx.send(Ev::Show(side, line, m));
                 });
             });
             run(args, data, Some(live));

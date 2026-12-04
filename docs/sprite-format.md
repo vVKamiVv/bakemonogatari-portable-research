@@ -7,7 +7,9 @@ the same name (its textures, the same `#AMT` format as the models' textures: [mo
 - 151 pairs, in `rom/sprite/scene/<CHR>/` (`CMN` and the 11 characters).
 - Registry category 9 is the list of the `.ama` files, category 10 the list of the `.amt` files, in the same
   order ([file-system.md](file-system.md#the-file-registry-eboot)).
-- The menus' sprites (`menu` group, no names) are not yet checked against this format.
+- The battle screen's sprites (`menu` group, ID13659–ID13733, [battle-screen.md](battle-screen.md)) use the same
+  format; the bar, gauge and hand files (ID13707, ID13713, ID13711) were checked against the game (test 30,
+  2026-12-04). The other menu screens' sprites are not yet checked.
 
 `tools/scripts/ama_dump.py FILE.ama [ANIM FRAME OUT.png]` lists a file's animations (node tree, segment lengths,
 the textures each one uses) or renders one animation frame to a 480×272 PNG.

@@ -1,7 +1,7 @@
 # Kamimashita Engine (`engine/`)
 
 The Kamimashita Engine is the native PC reimplementation, a Rust program. So far it is a scene viewer that can also play a battle. It draws a battle stage, characters playing motions,
-the camera and the scene sprites from the game's own files. It can also play the game's scenes
+the camera, the scene sprites and part of the battle screen from the game's own files. It can also play the game's scenes
 (`SCENE_<CHR>.amb`) with a scene interpreter. It uses [wgpu](https://wgpu.rs) for the GPU (Direct3D 12, Vulkan or Metal) and has no other runtime
 dependencies.
 
@@ -39,9 +39,9 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--seed N` | with `--scene` or `--line`: the random numbers `RANDOM_MOTION` picks its row with (player +0x38 = N, +0x3C = N >> 16), not the game's |
 | `--window` | show it in a window and play in real time (30 frames per second) instead of writing PNGs. With `--battle`: play the match (below) |
 | `--battle CH:BT [--seed N]` | play a story or other battle with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Combo lines are marked `combo`, each followed by its button sequence and whether it landed. Hands are dealt as in the game: the player draws at random (`--seed` is the random state), the CPU plays its deck in order. Without `--out` it draws nothing; render a card with `--line CHR:LINE`. Battles after chapter 0 and the other battles deal the player a new game's deck (the save's deck 0). A battle is played as a best-of-three match: each round restarts the bar and gauges, side 1 attacks first, and the hands carry over (the last lines played are cleared too; not yet tested). The tutorial as a normal battle: `--battle 0:0`; the other battles: `--battle other:N` |
-| `--battle CH:BT --out DIR [--frames N] [--seed N]` | also render the match's scenes as one sequence, `DIR/frame_NNNNN.png`: the round's start line (slots 17/18), each card's line and the defender's reply (slot 9), each combo line ([battle-flow.md](battle-flow.md#scene-slots)), on the setup's stage. `--frames` caps the total. The speaker is the scene's side 0, with its battle side as role. One scene is kept for the whole match: when the speaker changes, the characters swap list sides; running motions, the camera and interpolations carry over into the next scene. The random-motion task ends with its scene (not yet known whether the game keeps it). Each scene's random numbers for `RANDOM_MOTION` come from `--seed`, not the game's. The specials' and the battle end's lines and the listener's own scene are not drawn. `DIR/audio.wav` holds the match's sounds and its BGM ([battle](audio-format.md#how-the-game-plays-sound)) from frame 0, looped |
+| `--battle CH:BT --out DIR [--frames N] [--seed N]` | also render the match's scenes as one sequence, `DIR/frame_NNNNN.png`: the round's start line (slots 17/18), each card's line and the defender's reply (slot 9), each combo line ([battle-flow.md](battle-flow.md#scene-slots)), on the setup's stage. `--frames` caps the total. The speaker is the scene's side 0, with its battle side as role. One scene is kept for the whole match: when the speaker changes, the characters swap list sides; running motions, the camera and interpolations carry over into the next scene. The random-motion task ends with its scene (not yet known whether the game keeps it). Each scene's random numbers for `RANDOM_MOTION` come from `--seed`, not the game's. The specials' and the battle end's lines and the listener's own scene are not drawn. Over each scene it draws the battle screen's bar, both gauges with their labels and the bar-tip icon, with the values after that scene's card ([battle-screen.md](battle-screen.md)). `DIR/audio.wav` holds the match's sounds and its BGM ([battle](audio-format.md#how-the-game-plays-sound)) from frame 0, looped |
 | `--battle CH:BT --picks LIST` | side 0's first choices, comma-separated: `N` plays the card in slot N, `cN` starts a combo from slot N, `s` starts a special; slots count from 1 (`--picks "1,c2,s"`). After the list, the engine's own rule plays (see `src/battle.rs` below). A pick that can't be played then (an empty slot, a card that can't start a combo, a gauge that is not full) stops the program with an error. The tutorial (`--battle 0:0`, seed 1) with `--picks 3,3`: KYM plays line 151, then line 63. Not used with `--window` |
-| `--battle CH:BT --window [--seed N]` | play the match in a window. The battle runs in its own thread; its scenes (the same ones `--out` renders) play one after another, each held on its last frame until the next one comes. On side 0's turn it waits for keys: ←/→ move the cursor over the three hand cards, Z plays the card (○ in the game), X starts a combo with it (□), C starts a special when the gauge is full (△). A choice that can't be played is refused and the turn waits on. The hand (slot, talk line, type, type factor, `combo` on a card that can start one, the line's text) is printed in the terminal; the game's battle screen is not drawn yet. Closing the window ends the program. No sound. Not yet tested by running it |
+| `--battle CH:BT --window [--seed N]` | play the match in a window. The battle runs in its own thread; its scenes (the same ones `--out` renders) play one after another, each held on its last frame until the next one comes. On side 0's turn it waits for keys: ←/→ move the cursor over the three hand cards, Z plays the card (○ in the game), X starts a combo with it (□), C starts a special when the gauge is full (△). A choice that can't be played is refused and the turn waits on. The battle screen's bar, gauges and bar-tip icon are drawn over every scene, and on side 0's turn its hand: the card strip, the cursor and the front card's type icon (石, 鋏 or 紙) ([battle-screen.md](battle-screen.md)). On ←/→ only the front card's type icon changes; the game's rotate animation (anim 0 frames 31–34 / 41–44) is not played. The hand's details (slot, talk line, type, type factor, `combo` on a card that can start one, the line's text) are printed in the terminal, since the card text is not drawn. Closing the window ends the program. No sound. Not yet tested by running it |
 
 ## Structure
 
@@ -57,6 +57,11 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
   and turns its node tree into screen quads, like the game's `FUN_000f5c28`. `tools/scripts/ama_dump.py` is its
   Python reference. `Scene::sprites` in `main.rs` loads a sprite's `.ama` and `.amt` (through ID08246) the first
   time it shows.
+- `src/hud.rs`: the battle screen ([battle-screen.md](battle-screen.md)): which animations and frames of the HUD's
+  sprite files (ID13707 bar, ID13713 gauges, ID13711 hand, the bar-tip icon by side 0's character) show the bar,
+  the gauges and side 0's hand, as the game's widgets set them (`FUN_0006f2e4`, `FUN_00073d4c`, `FUN_0006eccc`).
+  `Hud` in `main.rs` loads the files the first time they show and draws them at priority 13 over the scene; the
+  bar-tip icon sits on the root node of its anim 0 (`Ama::root_pos` in `sprite.rs`, like `FUN_0006b9a0`).
 - `src/render.rs` and `src/shader.wgsl`: draw world-space triangles with texture, vertex colour, alpha test,
   blending (alpha, or additive for blend function `0xA2`: the stages' sunbeams, see
   [lighting.md](lighting.md#stage-sunlight-additive-parts)) and linear fog, using the material flags, plus the
@@ -181,8 +186,11 @@ frame ([sprite-format.md](sprite-format.md#checked)).
   - culling (all faces are drawn);
   - camera-attached stage parts (skies);
   - part animations;
-  - in `--battle --window`: the game's battle screen (hand cards, cursor, bar and gauges), the timed presses and
-    sequences of side 0's specials and combos, and sound;
+  - in `--battle --window`: the timed presses and sequences of side 0's specials and combos, and sound;
+  - the battle screen's card text and subtitle (they need the game's PGF font `rom/font/ESC_HGPMB.pgf`), round
+    titles, button prompts, matchup banner, name plates and combo counter; the bar-tip icon's state anims (anim 1
+    is always drawn); the label of side 1's gauge is always 敵 (a CPU). The bar and gauges jump to their new
+    values at each scene's start (the game eases them), and ring 1 of a gauge at 500 or more uses the value 499;
   - in `--battle --out`: the specials' and the battle end's lines, the listener's own scene, the setup's models
     (words 4 and 5), and the game's random numbers for each scene;
   - side 1's lip-sync (`VOICE_START_TABLE` 44, 12 uses), side 1's scene of a talk line (one common scene),

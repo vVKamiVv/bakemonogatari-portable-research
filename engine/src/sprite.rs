@@ -158,6 +158,28 @@ impl Ama {
         out
     }
 
+    /// The root node's position at time t (its first segment's A1): where a HUD widget places other animations
+    /// (FUN_0006b9a0). shortcut: a root with a chain of segments is sampled in its first one
+    pub fn root_pos(&self, anim: usize, t: f32) -> [f32; 2] {
+        let root = if anim < self.anims() {
+            self.u(self.u(0x14) + 4 * anim)
+        } else {
+            0
+        };
+        // no root node: as `quads`, nothing to read (offset 0 + 0x10 would be the header's animation count)
+        let seg = if root == 0 { 0 } else { self.u(root + 0x10) };
+        if seg == 0 {
+            return [0.0; 2];
+        }
+        let p = sample(
+            self.track(self.u(seg + 4), 1, false, Kind::Float),
+            t,
+            POS,
+            Kind::Float,
+        );
+        [p.f[0], p.f[1]]
+    }
+
     /// FUN_000f2e3c, unsorted: a node, its children, then its next siblings (later ones on top).
     fn tree(&self, mut node: usize, t: f32, st: &State, out: &mut Vec<Quad>) {
         while node != 0 {
