@@ -1,14 +1,15 @@
 //! Scene viewer: a battle stage, characters playing motions, and the camera, drawn with the game's own data.
 //! Set a view up by hand, or play one of the game's scenes with --scene.
 //!
-//!   kamimashita_engine --data <BakeData dir> [--stage CLS] [--preset N]
+//!   kamimashita_engine [--iso FILE] [--eboot FILE] [--stage CLS] [--preset N]
 //!               [--char CHR[:MOTION[:x,z,yaw]]]... [--camera FILE:SHOT[:anchor char]]
 //!               [--scene CHR:N [--role R] [--lip ID[:ROW]] | --line CHR:N [--role R]]
 //!               [--frames N] [--start F] [--out DIR] [--scale S] [--window]
 //!               [--layout N] [--eye x,y,z --target x,y,z --fov RAD]   (override the preset / camera)
 //!
-//! <BakeData dir> is the patch tool's output folder: extract_CPK/rom (game files), work/EBOOT_dec.BIN (file
-//! registry) and work/names_rom.csv (file names). Characters default to the battle formation (x = -5 and +5,
+//! --iso is the game's ISO and --eboot its decrypted EBOOT (PPSSPP's dump NPJH50605_EBOOT.BIN, or the patch tool's
+//! EBOOT_dec.BIN); by default, the first .iso and NPJH50605_EBOOT.BIN found beside the program, else in the
+//! current folder (docs/release.md). Characters default to the battle formation (x = -5 and +5,
 //! turned 45 degrees towards each other, as read from the running game) playing their standing motion.
 //! Without --camera the preset's stage camera is used. --scene plays scene N of SCENE_<CHR>.amb as side 0
 //! with role R (the first --char is side 0, the second side 1); --start is then the first frame written.
@@ -17,7 +18,7 @@
 //! and lip-sync line come from the line files (the tutorial: --line TUB:49).
 //! Frames go to DIR/frame_NNNN.png, or to a window with --window.
 //!
-//!   kamimashita_engine --data <BakeData dir> --battle CH:BT | other:N [--seed N] [--picks 1,c2,s]
+//!   kamimashita_engine [--iso FILE] [--eboot FILE] --battle CH:BT | other:N [--seed N] [--picks 1,c2,s]
 //!               [--out DIR [--frames N] | --window]
 //!
 //! --battle plays a battle with the battle rules and prints each card, the bar and the gauges; --seed is the
@@ -26,8 +27,10 @@
 //! --out renders the match's scenes; --window plays it, with side 0's choices from the keys.
 mod audio;
 mod battle;
+mod disc;
 mod formats;
 mod hud;
+mod names;
 mod pgf;
 mod render;
 mod scene;
@@ -67,52 +70,76 @@ const PSP_W: u32 = 480;
 const PSP_H: u32 = 272;
 
 struct Data {
-    rom: PathBuf,
+    iso: disc::Iso,
+    /// `rom/rom.cpk`, where every file but the movies and the font is
+    rom: disc::Cpk,
     /// the game's text font (outside the CPK archives, in the disc's file system)
-    font: PathBuf,
+    font: Vec<u8>,
     names: HashMap<String, u32>,
     registry: Registry,
     /// sound-effect banks read so far (`.phd`, `.pbd`), by name: a tone is decoded from them each time it plays
     banks: std::sync::Mutex<HashMap<String, Bank>>,
+    /// files read so far, decompressed: scenes read the same models, motions and cameras again and again
+    /// shortcut: kept for the whole run, never dropped (a match reads a few hundred MB at most)
+    files: std::sync::Mutex<HashMap<u32, Vec<u8>>>,
 }
 
 /// A sound-effect bank's `.phd` and `.pbd`.
 type Bank = (Vec<u8>, Vec<u8>);
 
 impl Data {
-    fn load(dir: &str) -> Data {
-        let dir = PathBuf::from(dir);
-        let csv =
-            std::fs::read_to_string(dir.join("work/names_rom.csv")).expect("work/names_rom.csv");
-        let names = csv
-            .lines()
-            .skip(1)
-            .filter_map(|l| {
-                let mut f = l.split(',');
-                let id = f.next()?.parse().ok()?;
-                Some((f.next()?.to_string(), id))
-            })
-            .collect();
-        let eboot = std::fs::read(dir.join("work/EBOOT_dec.BIN")).expect("work/EBOOT_dec.BIN");
+    /// The game from the user's ISO and the decrypted EBOOT (docs/release.md). The files' names are matched from
+    /// the EBOOT's name lists each time (`names::build`).
+    fn load(iso: &str, eboot: &str) -> Data {
+        let disc = disc::Iso::open(iso).unwrap_or_else(|e| panic!("the game's ISO {iso}: {e}"));
+        let at = |path| {
+            disc.find(path)
+                .unwrap_or_else(|| panic!("{path} is not on {iso}"))
+        };
+        let rom = disc::Cpk::open(&disc, at("PSP_GAME/USRDIR/rom/rom.cpk").0).expect("rom.cpk");
+        let (font_at, font_size) = at("PSP_GAME/USRDIR/rom/font/ESC_HGPMB.pgf");
+        let font = disc.read(font_at, font_size as usize).expect("the font");
+        let eboot =
+            std::fs::read(eboot).unwrap_or_else(|e| panic!("the decrypted EBOOT {eboot}: {e}"));
+        // the disc's own EBOOT.BIN is encrypted ("~PSP"); only the decrypted one is an ELF
+        assert!(
+            eboot.starts_with(b"\x7FELF"),
+            "the EBOOT given is not decrypted: use PPSSPP's dump NPJH50605_EBOOT.BIN"
+        );
+        let mut ext = HashMap::new();
+        let mut lists = std::collections::BTreeMap::new();
+        for id in rom.ids() {
+            let head = rom.head(&disc, id, 12).expect("a file of rom.cpk");
+            let e = disc::ext(id, &head);
+            ext.insert(id, e);
+            // name_map.py reads lists only from .bin files
+            if e == "bin"
+                && head
+                    .get(8..12)
+                    .is_some_and(|m| m == b"rom/" || m == b"Targ")
+                && let Some(l) = rom.file(&disc, id).and_then(|d| names::read_list(&d))
+            {
+                lists.insert(id, l);
+            }
+        }
+        let names = names::build(&ext, &rom.groups, &lists, &eboot);
         Data {
-            rom: dir.join("extract_CPK/rom"),
-            font: dir.join("extract/PSP_GAME/USRDIR/rom/font/ESC_HGPMB.pgf"),
+            iso: disc,
+            rom,
+            font,
             names,
             registry: Registry::new(eboot),
             banks: Default::default(),
+            files: Default::default(),
         }
     }
     fn file(&self, id: u32) -> Vec<u8> {
-        let p = std::fs::read_dir(&self.rom)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .find(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(&format!("ID{id:05}."))
-            })
-            .unwrap_or_else(|| panic!("file ID{id:05} not found"));
-        std::fs::read(p.path()).unwrap()
+        let mut files = self.files.lock().unwrap();
+        let f = files.entry(id).or_insert_with(|| {
+            let d = self.rom.file(&self.iso, id);
+            d.unwrap_or_else(|| panic!("file ID{id:05} not found or not readable"))
+        });
+        f.clone()
     }
     fn id(&self, name: &str) -> u32 {
         *self
@@ -653,7 +680,8 @@ fn layout_parts(stage: &Stage, models: &[Model], layout: usize) -> Vec<Part> {
 }
 
 struct Args {
-    data: String,
+    iso: String,
+    eboot: String,
     stage: usize,
     preset: usize,
     chars: Vec<String>,
@@ -685,7 +713,8 @@ struct Args {
 
 fn args() -> Args {
     let mut a = Args {
-        data: String::new(),
+        iso: String::new(),
+        eboot: String::new(),
         stage: 1,
         preset: 0,
         chars: vec![],
@@ -726,7 +755,8 @@ fn args() -> Args {
     while let Some(k) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("{k} needs a value"));
         match k.as_str() {
-            "--data" => a.data = v(),
+            "--iso" => a.iso = v(),
+            "--eboot" => a.eboot = v(),
             "--stage" => {
                 let s = v();
                 a.stage = s.parse().unwrap_or_else(|_| {
@@ -759,7 +789,33 @@ fn args() -> Args {
             _ => panic!("unknown argument {k} (see the comment at the top of src/main.rs)"),
         }
     }
-    assert!(!a.data.is_empty(), "--data <BakeData dir> is required");
+    // the game's files beside the program, else in the current folder
+    let near = |want: &dyn Fn(&str) -> bool| -> String {
+        let exe = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(PathBuf::from));
+        let dirs = exe.into_iter().chain(std::env::current_dir().ok());
+        let found = dirs
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flatten()
+            .flatten()
+            .find(|e| want(&e.file_name().to_string_lossy().to_lowercase()));
+        found.map_or(String::new(), |e| e.path().to_string_lossy().into_owned())
+    };
+    if a.iso.is_empty() {
+        a.iso = near(&|n| n.ends_with(".iso"));
+    }
+    if a.eboot.is_empty() {
+        a.eboot = near(&|n| n == "npjh50605_eboot.bin");
+    }
+    assert!(
+        !a.iso.is_empty(),
+        "the game's ISO is needed: --iso FILE, or put it beside the program"
+    );
+    assert!(
+        !a.eboot.is_empty(),
+        "the decrypted EBOOT is needed: --eboot FILE, or put PPSSPP's NPJH50605_EBOOT.BIN beside the program"
+    );
     assert!(a.role < 2, "--role is 0 or 1");
     a.raw_cam = a.raw_cam.map(|_| raw);
     a
@@ -1308,7 +1364,7 @@ impl Hud {
     ) {
         let font = self
             .font
-            .get_or_insert_with(|| pgf::Font::parse(std::fs::read(&data.font).expect("the font")));
+            .get_or_insert_with(|| pgf::Font::parse(data.font.clone()));
         let n = self.texts.len();
         let key = (text.to_string(), vertical);
         let &mut (set, w, h, [ax, ay]) = self.texts.entry(key).or_insert_with(|| {
@@ -1412,7 +1468,7 @@ fn gpu() -> (wgpu::Device, wgpu::Queue) {
 
 fn main() {
     let mut a = args();
-    let data = Data::load(&a.data);
+    let data = Data::load(&a.iso, &a.eboot);
     if let Some(b) = a.battle.clone() {
         if a.window {
             window::battle(a, &data, &b);
@@ -2102,5 +2158,45 @@ mod window {
             // the window has closed; the battle thread may be waiting for a choice
             std::process::exit(0);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The game read from the ISO equals the patch tool's extraction: every file of rom.cpk byte for byte with the
+    /// same extension, and the same names as tools/scripts/name_map.py. Needs the game: run with
+    /// BAKE_ISO, BAKE_EBOOT and BAKE_DATA (the patch tool's BakeData folder) set, `cargo test --release -- --ignored`.
+    #[test]
+    #[ignore]
+    fn disc_matches_extraction() {
+        let env = |k| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+        let data = Data::load(&env("BAKE_ISO"), &env("BAKE_EBOOT"));
+        let dir = PathBuf::from(env("BAKE_DATA"));
+        let mut n = 0;
+        for e in std::fs::read_dir(dir.join("extract_CPK/rom"))
+            .unwrap()
+            .flatten()
+        {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let id: u32 = name[2..7].parse().unwrap();
+            let d = data.file(id);
+            assert_eq!(d, std::fs::read(e.path()).unwrap(), "{name}");
+            assert_eq!(disc::ext(id, &d), &name[8..], "{name}");
+            n += 1;
+        }
+        assert_eq!(n, data.rom.ids().count());
+        let csv = std::fs::read_to_string(dir.join("work/names_rom.csv")).unwrap();
+        let want: HashMap<String, u32> = csv
+            .lines()
+            .skip(1)
+            .map(|l| {
+                let f: Vec<_> = l.split(',').collect();
+                (f[1].to_string(), f[0].parse().unwrap())
+            })
+            .collect();
+        assert_eq!(data.names.len(), want.len());
+        assert!(data.names == want);
     }
 }

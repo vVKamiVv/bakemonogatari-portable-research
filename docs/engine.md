@@ -5,25 +5,30 @@ the camera, the scene sprites and part of the battle screen from the game's own 
 (`SCENE_<CHR>.amb`) with a scene interpreter. It uses [wgpu](https://wgpu.rs) for the GPU (Direct3D 12, Vulkan or Metal) and has no other runtime
 dependencies.
 
+It reads the game straight from your ISO and the decrypted EBOOT PPSSPP dumps ([release.md](release.md#the-decrypted-eboot));
+nothing has to be extracted first. With both beside the program (any `.iso` and `NPJH50605_EBOOT.BIN`) no option is
+needed; the examples below name them.
+
 Play Hanekawa's tutorial line (talk line 49: scene 52 with its lip-sync; Hanekawa is side 0 with role 1, as in
 the game) and write every frame:
 
 ```
 cd engine
-cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS \
+cargo run --release -- --iso bake.iso --eboot NPJH50605_EBOOT.BIN --stage CLS \
     --char TUB --char KYM --line TUB:49 --role 1 --out frames
 ```
 
 Or set a view up by hand:
 
 ```
-cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --preset 14 \
+cargo run --release -- --iso bake.iso --eboot NPJH50605_EBOOT.BIN --stage CLS --preset 14 \
     --char TUB:TUB_KIH_04_SML_000_2 --char KYM:KYM_KIH_00_NML_000 --camera TUB_EX:3 --frames 60 --out frames
 ```
 
 | Option | Meaning |
 |---|---|
-| `--data DIR` | the patch tool's `BakeData` folder: `extract_CPK/rom` (files), `work/EBOOT_dec.BIN` (file registry), `work/names_rom.csv` (names) |
+| `--iso FILE` | the game's ISO: `rom/rom.cpk` (the files, read through its TOC and ITOC, CRILAYLA undone; `disc.rs`) and the font. Default: the first `.iso` beside the program, else in the current folder |
+| `--eboot FILE` | the decrypted EBOOT: PPSSPP's dump `NPJH50605_EBOOT.BIN` or the patch tool's `EBOOT_dec.BIN` (the file registry and tables, and the ID arrays the files' names are matched to at start, as `name_map.py` does, in about a second; `names.rs`). Default: `NPJH50605_EBOOT.BIN` beside the program, else in the current folder |
 | `--stage S` | stage number or name (NSP, CLS, …; [stage-format.md](stage-format.md)) |
 | `--preset N` | scene preset: layout, clear colour, fog and, without `--camera`, the stage camera |
 | `--layout N` | use another layout than the preset's |
@@ -46,6 +51,9 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 
 ## Structure
 
+- `src/disc.rs`: reads the game from the ISO: the ISO 9660 directories, the CPK's `@UTF` tables (TOC, ITOC,
+  GTOC) and CRILAYLA ([file-system.md](file-system.md)); `src/names.rs` matches the files' names from the EBOOT's
+  ID arrays as `tools/scripts/name_map.py` does. `Data` keeps each file it has read, decompressed.
 - `src/formats.rs`: readers for `#AMB`, `#AMO` (nodes, meshes, skin), `#AMT`, `#AMM`, `#AMC`, `#BSK`, the
   stage and database tables, and the EBOOT's file registry. It follows the Python reference decoders in
   `tools/scripts` and the format docs. It also does posing and CPU skinning (`Model::pose`).

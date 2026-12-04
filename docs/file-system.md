@@ -15,8 +15,13 @@ Every other file is found by number.
 
 ## CPK archives (CRI Middleware)
 
-Both archives are **ID-only**: they have an `ITOC` (ID table) and no `TOC` with file names.
-Extraction tools name files `IDnnnnn.ext`, guessing the extension from the first bytes.
+Both archives are **ID-only**. In `rom.cpk` the `TOC` lists the files with empty names (`DirName`, `FileName`), each
+with `FileOffset` (from the TOC's own offset, file offset 0x800 in `rom.cpk`), `FileSize` and `ExtractSize`, and the
+`ITOC` gives each file ID its TOC row (`TocIndex`). `exrom.cpk` has no `TOC` packet: its `ITOC` (file offset 0x800)
+lists the files itself, in `DataL` and `DataH` tables (seen in the file's first bytes; the engine does not read
+`exrom.cpk`). In `rom.cpk` 8,579 of the 14,314 files are CRILAYLA-compressed; such a file keeps
+its first 0x100 bytes as they are, after the compressed data. Extraction tools name files `IDnnnnn.ext`, guessing
+the extension from the first bytes. The engine reads them in place (`engine/src/disc.rs`; test 43).
 
 - `rom.cpk` IDs run from 0 to 14315, but **IDs 74 and 8548 do not exist**.
 - `rom.cpk` also has a `GTOC` (group table). `exrom.cpk` does not.

@@ -5,7 +5,8 @@ with the long-term goal of a native PC reimplementation of its engine: the **Kam
 
 > **Work in progress.** This is research, not a playable port yet. The engine can render the game's
 > battle scenes, with their sound and part of the battle screen, to image and audio files, and play a battle
-> in a window (not yet tested), but there are no menus or story mode yet. See [Status](#status).
+> in a window, read straight from your ISO, but there are no menus or story mode yet. The first release's plan:
+> [docs/release.md](docs/release.md). See [Status](#status).
 
 **No game data is in this repository.** You need your own dump of the game. The
 scripts here only read files extracted from your copy.
@@ -14,7 +15,7 @@ scripts here only read files extracted from your copy.
 
 | Area | State |
 |---|---|
-| Archives (`rom.cpk`, `exrom.cpk`) | Extracted with [AGTTeam/BakeTranslation](https://github.com/AGTTeam/BakeTranslation) |
+| Archives (`rom.cpk`, `exrom.cpk`) | Decoded: the engine reads `rom.cpk` straight from the ISO (TOC, ITOC, GTOC, CRILAYLA; equal to the extraction byte for byte, [testing.md](docs/testing.md) test 43). The research scripts use files extracted with [AGTTeam/BakeTranslation](https://github.com/AGTTeam/BakeTranslation) |
 | File groups (CPK GTOC) | Decoded: every file belongs to one of 17 groups |
 | Original file names | 12,383 of 14,314 files named from the game's own name lists + EBOOT registry; the rest have no name anywhere in the game |
 | `#AMB` container | Decoded |
@@ -53,6 +54,7 @@ scripts here only read files extracted from your copy.
 - [docs/battle-flow.md](docs/battle-flow.md): battles: setups, decks and hands, scene slots, the order of a turn, and the rules.
 - [docs/testing.md](docs/testing.md): changing scenes and checking the result in PPSSPP (also fully headless), with a test log.
 - [docs/open-checks.md](docs/open-checks.md): what the engine does that is not yet checked, and how to check it.
+- [docs/release.md](docs/release.md): the first playable release: its scope, the files it needs (the ISO and PPSSPP's decrypted EBOOT dump) and its status.
 
 ## Tools
 
@@ -77,6 +79,9 @@ scripts here only read files extracted from your copy.
 | `tools/ghidra/scripts/DecompHandlers.java` | Ghidra headless script: decompiles every entry of a function-pointer table (used for the scene opcodes) |
 
 ## Reproducing
+
+The engine needs no extraction: it reads the ISO and PPSSPP's decrypted EBOOT dump directly
+([release.md](docs/release.md)). The steps below are for the research scripts.
 
 Requirements: Python 3, the BakeTranslation tool (Python package `hacktools[psp,cli]`),
 and for the EBOOT work Ghidra 12.2 with [ghidra-allegrex](https://github.com/kotcrab/ghidra-allegrex).
