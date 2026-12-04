@@ -2,11 +2,11 @@
 
 The battle screen is drawn from sprite files in the [`#AMA` format](sprite-format.md). They are unnamed files of
 the `menu` group. A HUD manager plays their animations and sets their frames from the battle's values. The engine
-draws the bar, the gauges, the bar-tip icon and the hand (`engine/src/hud.rs`), and the subtitle with the game's
-font ([font-format.md](font-format.md), checked in test 31).
+draws the bar, the gauges, the bar-tip icon and the hand (`engine/src/hud.rs`), and the subtitle and the front card's
+text with the game's font ([font-format.md](font-format.md), checked in tests 31 and 32).
 
 Found from the EBOOT (module addresses, base 0x08804000 at run time). Marks: **checked** = compared with a frame
-of the running game ([testing.md](testing.md), tests 30 and 31, 2026-12-04); **read** = read in the decompiled code, not yet
+of the running game ([testing.md](testing.md), tests 30–32, 2026-12-04); **read** = read in the decompiled code, not yet
 checked in the game.
 
 ## Files
@@ -100,11 +100,15 @@ The cards are a tall strip at the left of the screen. The 3D view and the subtit
 - Marks on cards: anims 31–33 a combo starter, 34–39 a gauge line (read).
 - A time limit of 150 frames, shown by anim 2 at frame 100 − t × 100 / 150; at 0 the front card is played (read).
 
-**Card text** (read): a text list of 34 entries. Entries 0–29 are the player's 30 deck positions, with the card's
-line text from the character's text file. Entries 30–33 are "……" for empty slots. The text is white, size 13, at
-the card's node − (0, 100). In the game it is written vertically (**checked**). Text is drawn with the game's
-font `rom/font/ESC_HGPMB.pgf` (a PSP PGF font, `FUN_0000162c`; see [font-format.md](font-format.md)). The engine does
-not yet draw the card text: the font has no vertical forms, and how the game sets "……" upright is not yet known.
+**Card text**: a text list of 34 entries (read). Entries 0–29 are the player's 30 deck positions, with the card's
+line text from the character's text file. Entries 30–33 are "……" for empty slots. Each is written vertically in
+the game's font ([font-format.md](font-format.md#vertical-text)), white, size 13 (`FUN_00075444`, read). The column
+is centred on a node of ID13711 anim 0, its top 100 pixels above it. The node is found by its segment's id
+(`FUN_0006b9a0`, `FUN_0002b9a4`): id 3 for the front card (`FUN_00079134`); ids 0–4 are the anim's five card
+nodes. Each text's opacity depends on the hand's mode (widget +0xC); in most modes only the front card's is shown
+(read). **Checked** (test 32): the front card's text lands at the game's place, y 55–222, within about a pixel
+in x, drawn at 0.65 of the font's pixels (fitted). The engine draws the front card's text while side 0 chooses
+(`--battle --window`); the other cards' texts are not drawn.
 
 **Buttons while choosing** (read): ←/→ rotate the hand, L toggles the spread view, ○ plays the front card, □ plays
 it as a combo (or a counter-capable card), ✕ puts the front card back and draws a new one, ending the turn with no
@@ -137,5 +141,6 @@ The other side's card uses anims 54–61 and icons 14 / 20 / 26 (`FUN_00075f50`)
 ## Not yet known
 
 - The rock-paper-scissors widget's animations, and when the versus intro appears.
-- The card text's exact layout, the subtitle's timing, and which sound each effect number is.
+- Where the text size becomes a scale (the card text fits 13 / 20, the subtitle 20 / 24), the subtitle's timing,
+  and which sound each effect number is.
 - Whether the round title really stays on frame 0.

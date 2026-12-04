@@ -1192,9 +1192,12 @@ fn sprite_draws(
 struct Hud {
     files: HashMap<u32, SpriteFile>,
     font: Option<pgf::Font>,
-    /// per text: its texture set, size and baseline row
-    texts: HashMap<String, (usize, usize, usize, usize)>,
+    /// per text and direction (vertical or not)
+    texts: HashMap<(String, bool), TextTex>,
 }
+
+/// A text's texture set, its size, and the point `at` places.
+type TextTex = (usize, usize, usize, [f32; 2]);
 
 /// Draw priority of the battle screen (FUN_00006d2c), and its texture sets: this + the `.ama` file ID; texts get
 /// TEXT_SET + n.
@@ -1205,6 +1208,9 @@ const TEXT_SET: usize = 200_000;
 /// of the font's pixels (fitted to a game frame: 0.83).
 const SUBTITLE_SIZE: f32 = 20.0;
 const SUBTITLE_AT: [f32; 2] = [240.0, 268.0];
+/// The front card's text (FUN_00075444), written vertically. The game sets size 13; a game frame fits 0.65 of the
+/// font's pixels (13 / 20, not 13 / 24 as the subtitle), so 15.6 on the subtitle's size / 24 scale.
+const CARD_TEXT_SIZE: f32 = 15.6;
 
 impl Hud {
     fn load(&mut self, data: &Data, r: &mut render::Renderer, id: u32) {
@@ -1216,12 +1222,15 @@ impl Hud {
         });
     }
 
-    /// A text's quad: white with a black outline, `size` high, centred on x, its line box's bottom at y.
+    /// A text's quad, white with a black outline, `size` high: a line centred on x with its line box's bottom at y,
+    /// or (`vertical`) a column centred on x with its top at y.
+    #[allow(clippy::too_many_arguments)]
     fn text(
         &mut self,
         data: &Data,
         r: &mut render::Renderer,
         text: &str,
+        vertical: bool,
         size: f32,
         at: [f32; 2],
         out: &mut Vec<SpriteDraw>,
@@ -1230,15 +1239,27 @@ impl Hud {
             .font
             .get_or_insert_with(|| pgf::Font::parse(std::fs::read(&data.font).expect("the font")));
         let n = self.texts.len();
-        let &mut (set, w, h, base) = self.texts.entry(text.to_string()).or_insert_with(|| {
-            let (rgba, w, h, base) = font.line(text);
+        let key = (text.to_string(), vertical);
+        let &mut (set, w, h, [ax, ay]) = self.texts.entry(key).or_insert_with(|| {
+            // the point `at` places: the column's top centre, or the line's centre on its baseline
+            let (rgba, w, h, p) = if vertical {
+                let (rgba, w, h, [x, y]) = font.column(text);
+                (rgba, w, h, [x as f32, y as f32])
+            } else {
+                let (rgba, w, h, base) = font.line(text);
+                (rgba, w, h, [w as f32 / 2.0, base as f32])
+            };
             let texs = HashMap::from([(0, (w as u32, h as u32, rgba))]);
             r.add_sprite_textures(TEXT_SET + n, &texs);
-            (TEXT_SET + n, w, h, base)
+            (TEXT_SET + n, w, h, p)
         });
         let s = size / 24.0;
-        let baseline = at[1] - size + font.ascender as f32 / 64.0 * s;
-        let (x0, y0) = (at[0] - w as f32 * s / 2.0, baseline - base as f32 * s);
+        let y = if vertical {
+            at[1]
+        } else {
+            at[1] - size + font.ascender as f32 / 64.0 * s
+        };
+        let (x0, y0) = (at[0] - ax * s, y - ay * s);
         let (x1, y1) = (x0 + w as f32 * s, y0 + h as f32 * s);
         let vert = |x: f32, y: f32, u: f32, v: f32| Vertex {
             pos: [x / 240.0 - 1.0, 1.0 - y / 136.0, 0.0],
@@ -1256,23 +1277,42 @@ impl Hud {
         out.push((v, Some((set, 0)), false, HUD_LAYER, [0.0; 4]));
     }
 
-    /// The battle screen's sprites, with `subtitle` as the playing line's text.
+    /// The battle screen's sprites, with `subtitle` as the playing line's text and `card` as the front card's.
     fn draws(
         &mut self,
         data: &Data,
         r: &mut render::Renderer,
         v: &hud::View,
         subtitle: &str,
+        card: &str,
     ) -> Vec<SpriteDraw> {
         // the anchors' files first, so the anchor lookup only reads
         for id in hud::anchors(v) {
             self.load(data, r, id);
         }
-        let items = hud::items(v, |id, anim, t| self.files[&id].0.root_pos(anim, t));
+        let items = hud::items(v, |id, anim, t, node| {
+            let ama = &self.files[&id].0;
+            node.map_or_else(
+                || ama.root_pos(anim, t),
+                |n| ama.node_pos(anim, t, n).unwrap_or_default(),
+            )
+        });
         let mut out = vec![];
         for it in items {
             if it.file == hud::SUBTITLE {
-                self.text(data, r, subtitle, SUBTITLE_SIZE, SUBTITLE_AT, &mut out);
+                self.text(
+                    data,
+                    r,
+                    subtitle,
+                    false,
+                    SUBTITLE_SIZE,
+                    SUBTITLE_AT,
+                    &mut out,
+                );
+                continue;
+            }
+            if it.file == hud::CARD_TEXT {
+                self.text(data, r, card, true, CARD_TEXT_SIZE, it.at, &mut out);
                 continue;
             }
             self.load(data, r, it.file);
@@ -1437,7 +1477,7 @@ fn render_battle(
                 subtitle: !subtitle.is_empty(),
                 t,
             };
-            hud.draws(data, r, &v, &subtitle)
+            hud.draws(data, r, &v, &subtitle, "")
         };
         let h = write_frames(a, data, &mut r, &mut sc, frames, name, &mut overlay);
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
@@ -1528,7 +1568,7 @@ mod window {
 
     /// A battle in the window: the scenes the battle thread sends play one after another; then side 0's turn waits
     /// for the keys. ←/→ move the cursor, Z plays the card (○), X starts a combo with it (□), C a special (△).
-    /// shortcut: the hand's lines are printed to the terminal; the battle screen draws no card text yet
+    /// shortcut: the hand's lines are printed to the terminal; the battle screen draws only the front card's text
     pub struct Live {
         setup: battle::Setup,
         ev: mpsc::Receiver<Ev>,
@@ -1583,6 +1623,8 @@ mod window {
                 .ask
                 .as_ref()
                 .map(|(hand, _, _)| (hand.clone().map(|c| c.map(|c| c.kind)), self.cursor));
+            let card = self.ask.as_ref().and_then(|a| a.0[self.cursor].as_ref());
+            let card = card.map_or("", |c| &c.text);
             let v = hud::View {
                 meters: self.meters,
                 chr: self.setup.chr[0],
@@ -1590,7 +1632,7 @@ mod window {
                 subtitle: !self.subtitle.is_empty(),
                 t: self.shown.elapsed().as_secs_f32() * 30.0,
             };
-            self.hud.draws(data, r, &v, &self.subtitle)
+            self.hud.draws(data, r, &v, &self.subtitle, card)
         }
 
         fn key(&mut self, k: KeyCode) {

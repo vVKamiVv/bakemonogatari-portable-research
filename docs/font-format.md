@@ -59,14 +59,57 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
 
 ## Drawing
 
-- **Size** (fitted to a game frame; not yet found in the code): the game draws text at size / 24 of the font's
-  pixels. The subtitle (size 20) fits a game frame at a scale of 0.83 (see [testing.md](testing.md), test 31).
+- **Size** (fitted to a game frame; not yet found in the code): the subtitle (size 20) fits a game frame at a
+  scale of 0.83 of the font's pixels, size / 24 (see [testing.md](testing.md), test 31). The card text (size 13)
+  fits 0.65, 13 / 20 ([vertical text](#vertical-text)), so one rule for both is not yet known.
 - **Subtitle** ([battle-screen.md](battle-screen.md)): centred on x 240. The line box's bottom is at y 268, so the
   baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with a black outline. The engine draws the
   outline one font pixel wide; its exact width in the game is not yet known. The game types the text out one
   character at a time; the engine shows it whole from the scene's start. The engine skips characters the font lacks.
-- **Vertical text** (the hand's card text) is not yet drawn. The font has no vertical forms (U+FE10–FE19 are
-  missing), so how the game sets "……" and other punctuation upright is not yet known.
+- **Vertical text** (the hand's card text; see below).
+
+## Vertical text
+
+A text object made with the vertical flag (`FUN_00022320`'s last argument; the hand's card texts pass 1) is set in
+one column, top to bottom. The font has no vertical forms (U+FE10–FE19 are missing); the game turns and moves some
+characters itself.
+
+- **Cells** (`FUN_000e09d0`, the glyph placer's vertical branch): each character's cell is one em wide (21.3 font
+  pixels: 12 pt at 128 dpi) and its vertical advance high. The bitmap's top is the cell's top; its left edge is the
+  vertical x bearing from the column's centre line. The metrics are the second (vertical) value of the x adjust and
+  advance pairs. For example, お advances 1255 / 64 = 19.6 pixels down, 前 21.
+- **Turned characters** (`FUN_000226bc`, `FUN_000229d8`): `( ) （ ） 「 」 『 』 … ― ー ～` turn 90° clockwise about
+  their cell's centre. "…" thus becomes three dots down the column.
+- **Shifts** (`FUN_00024088`), as shares of the cell's width (right) and height (down):
+
+  | Characters | Right | Down |
+  |---|---|---|
+  | … ～ | −0.35 | 0 |
+  | ― | −0.5 | 0 |
+  | ー | −0.4 | 0 |
+  | 」 | −0.2 | 0 |
+  | 、 | 0.3 | 0.2 |
+  | 。 | 0.3 | 0.1 |
+  | ぁ | 0.05 | 0 |
+  | ぃ | 0.05 | 0.1 |
+  | ぉ | 0.05 | 0.05 |
+  | ぇ ゃ ャ | 0.1 | 0.05 |
+  | っ ェ ュ | 0.1 | 0.15 |
+  | ぅ ゅ ょ ゎ ァ ィ ゥ ォ ッ ョ ヮ ヶ | 0.1 | 0.1 |
+  | 一 | 0 | 0.4 |
+  | 天 | 0 | 0.1 |
+  | 口 | 0.02 | 0.1 |
+  | 二 八 凡 | 0 | 0.05 |
+
+  Some of these come from jump tables that the decompiler does not follow, at module addresses 0x14F890,
+  0x14F8E0, 0x14F958, 0x14F9F0, 0x14FA48 and 0x14FA70 (base 0x08804000 at run time; EBOOT file offset =
+  address + 0xC0).
+
+- **Size** (fitted): the card text is size 13 (`FUN_00021828`), but a game frame fits 0.65 of the font's pixels
+  (13 / 20), not 13 / 24 as the subtitle's rule would give (see [testing.md](testing.md), test 32). Where the size
+  becomes a scale is not yet known.
+
+`Font::column` in `engine/src/pgf.rs` sets a column this way.
 
 The table and glyph layout follows PPSSPP's PGF reader (`Core/Font/PGF.cpp`), checked against this file. The
 engine's reader is written from that description.

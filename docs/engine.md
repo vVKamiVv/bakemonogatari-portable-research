@@ -41,7 +41,7 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--battle CH:BT [--seed N]` | play a story or other battle with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Combo lines are marked `combo`, each followed by its button sequence and whether it landed. Hands are dealt as in the game: the player draws at random (`--seed` is the random state), the CPU plays its deck in order. Without `--out` it draws nothing; render a card with `--line CHR:LINE`. Battles after chapter 0 and the other battles deal the player a new game's deck (the save's deck 0). A battle is played as a best-of-three match: each round restarts the bar and gauges, side 1 attacks first, and the hands carry over (the last lines played are cleared too; not yet tested). The tutorial as a normal battle: `--battle 0:0`; the other battles: `--battle other:N` |
 | `--battle CH:BT --out DIR [--frames N] [--seed N]` | also render the match's scenes as one sequence, `DIR/frame_NNNNN.png`: the round's start line (slots 17/18), each card's line and the defender's reply (slot 9), each combo line ([battle-flow.md](battle-flow.md#scene-slots)), on the setup's stage. `--frames` caps the total. The speaker is the scene's side 0, with its battle side as role. One scene is kept for the whole match: when the speaker changes, the characters swap list sides; running motions, the camera and interpolations carry over into the next scene. The random-motion task ends with its scene (not yet known whether the game keeps it). Each scene's random numbers for `RANDOM_MOTION` come from `--seed`, not the game's. The specials' and the battle end's lines and the listener's own scene are not drawn. Over each scene it draws the battle screen's bar, both gauges with their labels and the bar-tip icon, with the values after that scene's card, and the subtitle: the scene's line text in the game's font, white with a black outline, centred on x 240 with its line box's bottom at y 268 ([battle-screen.md](battle-screen.md), [font-format.md](font-format.md)). Scenes whose line has no text (the round-start line, some replies) show no subtitle; the text shows whole from the scene's start (the game types it out). `DIR/audio.wav` holds the match's sounds and its BGM ([battle](audio-format.md#how-the-game-plays-sound)) from frame 0, looped |
 | `--battle CH:BT --picks LIST` | side 0's first choices, comma-separated: `N` plays the card in slot N, `cN` starts a combo from slot N, `s` starts a special; slots count from 1 (`--picks "1,c2,s"`). After the list, the engine's own rule plays (see `src/battle.rs` below). A pick that can't be played then (an empty slot, a card that can't start a combo, a gauge that is not full) stops the program with an error. The tutorial (`--battle 0:0`, seed 1) with `--picks 3,3`: KYM plays line 151, then line 63. Not used with `--window` |
-| `--battle CH:BT --window [--seed N]` | play the match in a window. The battle runs in its own thread; its scenes (the same ones `--out` renders) play one after another, each held on its last frame until the next one comes. On side 0's turn it waits for keys: ←/→ move the cursor over the three hand cards, Z plays the card (○ in the game), X starts a combo with it (□), C starts a special when the gauge is full (△). A choice that can't be played is refused and the turn waits on. The battle screen's bar, gauges, bar-tip icon and the playing line's subtitle (as with `--out`) are drawn over every scene, and on side 0's turn its hand: the card strip, the cursor and the front card's type icon (石, 鋏 or 紙) ([battle-screen.md](battle-screen.md)). On ←/→ only the front card's type icon changes; the game's rotate animation (anim 0 frames 31–34 / 41–44) is not played. The hand's details (slot, talk line, type, type factor, `combo` on a card that can start one, the line's text) are printed in the terminal, since the card text is not drawn. Closing the window ends the program. No sound. Not yet tested by running it |
+| `--battle CH:BT --window [--seed N]` | play the match in a window. The battle runs in its own thread; its scenes (the same ones `--out` renders) play one after another, each held on its last frame until the next one comes. On side 0's turn it waits for keys: ←/→ move the cursor over the three hand cards, Z plays the card (○ in the game), X starts a combo with it (□), C starts a special when the gauge is full (△). A choice that can't be played is refused and the turn waits on. The battle screen's bar, gauges, bar-tip icon and the playing line's subtitle (as with `--out`) are drawn over every scene, and on side 0's turn its hand: the card strip, the cursor, the front card's type icon (石, 鋏 or 紙) and its line's text, written vertically ([battle-screen.md](battle-screen.md)). On ←/→ only the front card's type icon changes; the game's rotate animation (anim 0 frames 31–34 / 41–44) is not played. The hand's details (slot, talk line, type, type factor, `combo` on a card that can start one, the line's text) are printed in the terminal; only the front card's text is drawn. Closing the window ends the program. No sound. Not yet tested by running it |
 
 ## Structure
 
@@ -63,10 +63,14 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
   `Hud` in `main.rs` loads the files the first time they show and draws them at priority 13 over the scene; the
   bar-tip icon sits on the root node of its anim 0 (`Ama::root_pos` in `sprite.rs`, like `FUN_0006b9a0`).
   `hud::SUBTITLE` marks where the subtitle goes among the sprites; `Hud::text` draws it at size 20, scaled
-  20 / 24 of the font's pixels (`FUN_00037264`), from a texture made once per text.
+  20 / 24 of the font's pixels (`FUN_00037264`), from a texture made once per text. `hud::CARD_TEXT` marks the
+  front card's text: a column whose top is 100 pixels above node 3 of ID13711 anim 0 (`Ama::node_pos`, the node
+  whose first segment has id 3, like `FUN_0002b9a4`), drawn at `CARD_TEXT_SIZE` 15.6 in `main.rs` (0.65 of the
+  font's pixels, fitted in test 32).
 - `src/pgf.rs`: the PSP PGF font ([font-format.md](font-format.md)): reads `rom/font/ESC_HGPMB.pgf` (outside the
   CPKs, in the disc's file system), decodes a glyph's run-length bitmap and metrics, and lays out one horizontal
-  line in white with a black outline one font pixel wide.
+  line (`Font::line`) or one vertical column (`Font::column`, with the turns and shifts of `vertical_form`) in white
+  with a black outline one font pixel wide.
 - `src/render.rs` and `src/shader.wgsl`: draw world-space triangles with texture, vertex colour, alpha test,
   blending (alpha, or additive for blend function `0xA2`: the stages' sunbeams, see
   [lighting.md](lighting.md#stage-sunlight-additive-parts)) and linear fog, using the material flags, plus the
@@ -187,6 +191,11 @@ frame ([sprite-format.md](sprite-format.md#checked)).
 text lands within about a pixel of the game's subtitle in a captured frame, in the same typeface and glyph shapes.
 The outline's width and the typewriter timing are not compared ([font-format.md](font-format.md)).
 
+**Card text** (2026-12-04, [testing.md](testing.md) test 32): the front card's text in test 30's shot 76, set by
+`Font::column` at 0.65 of the font's pixels and placed 100 pixels above node 3 of ID13711 anim 0, spans y 55–222
+as the game's and sits about 1 pixel right of it. Checked with a local patch to `--battle 0:0 --out`; the
+`--window` mode that draws it is not yet tested by running it ([font-format.md](font-format.md#vertical-text)).
+
 ## Not done yet
 
 - **Stage brightness:** at scene frames 71–120 the classroom wall is still about 7 % brighter in the game (see
@@ -196,8 +205,7 @@ The outline's width and the typewriter timing are not compared ([font-format.md]
   - camera-attached stage parts (skies);
   - part animations;
   - in `--battle --window`: the timed presses and sequences of side 0's specials and combos, and sound;
-  - the battle screen's card text (written vertically in the game; the font has no vertical forms, and how the
-    game sets "……" upright is not yet known), the subtitle's typewriter effect (the engine shows the whole text
+  - the subtitle's typewriter effect (the engine shows the whole text
     from the scene's start), round titles, button prompts, matchup banner, name plates and combo counter; the
     bar-tip icon's state anims (anim 1 is always drawn); the label of side 1's gauge is always 敵 (a CPU). The bar and gauges jump to their new
     values at each scene's start (the game eases them), and ring 1 of a gauge at 500 or more uses the value 499;

@@ -29,14 +29,63 @@ pub struct Font {
 }
 
 /// One glyph: its bitmap (w × h coverage, 0..=15), where it sits against the pen (left, top above the
-/// baseline) and how far the pen moves, horizontally, in 1/64 pixel.
+/// baseline) and how far the pen moves, horizontally, in 1/64 pixel. In vertical text the bitmap's left edge is
+/// `vx` (1/64 pixel) from the column's centre and the pen moves down `advance_v`.
 pub struct Glyph {
     pub w: usize,
     pub h: usize,
     pub left: i32,
     pub top: i32,
     pub advance: i32,
+    pub vx: i32,
+    pub advance_v: i32,
     pub pixels: Vec<u8>,
+}
+
+/// How the game sets a character in vertical text (FUN_000229d8 turns it, FUN_00024088 moves it): whether it turns
+/// 90° clockwise about its cell's centre, and its shift right and down as shares of the cell's width and height.
+fn vertical_form(c: char) -> (bool, f32, f32) {
+    match c {
+        '…' | '～' => (true, -0.35, 0.0),
+        '―' => (true, -0.5, 0.0),
+        'ー' => (true, -0.4, 0.0),
+        '」' => (true, -0.2, 0.0),
+        '(' | ')' | '（' | '）' | '「' | '『' | '』' => (true, 0.0, 0.0),
+        '、' => (false, 0.3, 0.2),
+        '。' => (false, 0.3, 0.1),
+        'ぁ' => (false, 0.05, 0.0),
+        'ぃ' => (false, 0.05, 0.1),
+        'ぉ' => (false, 0.05, 0.05),
+        'ぇ' | 'ゃ' | 'ャ' => (false, 0.1, 0.05),
+        'っ' | 'ェ' | 'ュ' => (false, 0.1, 0.15),
+        'ぅ' | 'ゅ' | 'ょ' | 'ゎ' | 'ァ' | 'ィ' | 'ゥ' | 'ォ' | 'ッ' | 'ョ' | 'ヮ' | 'ヶ' => {
+            (false, 0.1, 0.1)
+        }
+        '一' => (false, 0.0, 0.4),
+        '天' => (false, 0.0, 0.1),
+        '口' => (false, 0.02, 0.1),
+        '二' | '八' | '凡' => (false, 0.0, 0.05),
+        _ => (false, 0.0, 0.0),
+    }
+}
+
+/// White text over a black outline: each pixel's strongest cover within one pixel, as RGBA.
+fn outlined(cover: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut rgba = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let mut edge = 0u8;
+            for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (0, 0)] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                    edge = edge.max(cover[ny as usize * w + nx as usize]);
+                }
+            }
+            let c = cover[y * w + x];
+            rgba[(y * w + x) * 4..][..4].copy_from_slice(&[c, c, c, edge]);
+        }
+    }
+    rgba
 }
 
 impl Font {
@@ -120,9 +169,10 @@ impl Font {
             }
         };
         let _dimension = metric(&mut p, 4, 0);
-        let _x_adjust = metric(&mut p, 8, 1);
+        // pairs (horizontal, vertical)
+        let x_adjust = metric(&mut p, 8, 1);
         let _y_adjust = metric(&mut p, 16, 2);
-        let advance = metric(&mut p, 32, 3)[0];
+        let advance = metric(&mut p, 32, 3);
         // nibble run-length: n < 8 repeats the next nibble n + 1 times; n ≥ 8 gives 16 − n literal nibbles
         let mut px = Vec::with_capacity(w * h);
         while px.len() < w * h && p + 8 < d.len() * 8 {
@@ -148,7 +198,9 @@ impl Font {
             h,
             left,
             top,
-            advance,
+            advance: advance[0],
+            vx: x_adjust[1],
+            advance_v: advance[1],
             pixels,
         })
     }
@@ -180,22 +232,53 @@ impl Font {
                 }
             }
         }
-        // the outline: each pixel's strongest cover within one pixel, drawn black under the white text
-        let mut rgba = vec![0u8; w * h * 4];
-        for y in 0..h {
-            for x in 0..w {
-                let mut edge = 0u8;
-                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (0, 0)] {
-                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                    if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
-                        edge = edge.max(cover[ny as usize * w + nx as usize]);
-                    }
-                }
-                let c = cover[y * w + x];
-                rgba[(y * w + x) * 4..][..4].copy_from_slice(&[c, c, c, edge]);
-            }
-        }
+        let rgba = outlined(&cover, w, h);
         (rgba, w, h, base)
+    }
+
+    /// Vertical text, top to bottom, as the game sets it (FUN_000e09d0, FUN_00024088): each character in a cell one
+    /// em wide and its vertical advance high, its bitmap at the cell's top and `vx` from the centre line, then
+    /// turned and moved by `vertical_form`. White with a black outline: RGBA pixels, width, height, and where the
+    /// centre line's top is in it. Characters the font lacks are skipped.
+    pub fn column(&self, text: &str) -> (Vec<u8>, usize, usize, [usize; 2]) {
+        // 1/64 point at 1/64 dpi: 12 pt at 128 dpi is 21.3 pixels
+        let em = i32_at(&self.d, 0x24) as f32 / 64.0 * i32_at(&self.d, 0x2C) as f32 / 64.0 / 72.0;
+        // (x, y, cover), the centre line at x 0, the first cell's top at y 0
+        let mut dots = vec![];
+        let mut pen = 0.0;
+        for c in text.chars() {
+            let Some(g) = self.glyph(c) else { continue };
+            let ch = g.advance_v as f32 / 64.0;
+            let (turn, sx, sy) = vertical_form(c);
+            let cy = pen + ch / 2.0;
+            for (k, &v) in g.pixels.iter().enumerate() {
+                let x = g.vx as f32 / 64.0 + (k % g.w) as f32 + 0.5;
+                let y = pen + (k / g.w) as f32 + 0.5;
+                // clockwise on screen (y down): right turns to down
+                let (x, y) = if turn { (cy - y, cy + x) } else { (x, y) };
+                dots.push((x + sx * em, y + sy * ch, v * 17));
+            }
+            pen += ch;
+        }
+        let pad = 2;
+        let lo = |f: fn(&(f32, f32, u8)) -> f32| {
+            dots.iter().map(f).fold(0.0f32, f32::min).floor() as i32 - pad
+        };
+        let hi = |f: fn(&(f32, f32, u8)) -> f32| {
+            dots.iter().map(f).fold(0.0f32, f32::max).ceil() as i32 + pad
+        };
+        let (x0, y0) = (lo(|d| d.0), lo(|d| d.1));
+        let (w, h) = ((hi(|d| d.0) - x0) as usize, (hi(|d| d.1) - y0) as usize);
+        let mut cover = vec![0u8; w * h];
+        for &(x, y, v) in &dots {
+            let (px, py) = (
+                (x.floor() as i32 - x0) as usize,
+                (y.floor() as i32 - y0) as usize,
+            );
+            let c = &mut cover[py * w + px];
+            *c = (*c).max(v);
+        }
+        (outlined(&cover, w, h), w, h, [-x0 as usize, -y0 as usize])
     }
 }
 

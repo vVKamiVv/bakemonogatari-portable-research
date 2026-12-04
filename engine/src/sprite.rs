@@ -74,6 +74,13 @@ struct State {
     add: [f32; 4],
 }
 
+/// What a walk of an animation's tree collects: its quads, and each node's position by its first segment's id.
+#[derive(Default)]
+struct Walk {
+    quads: Vec<Quad>,
+    nodes: Vec<(u32, [f32; 2])>,
+}
+
 pub struct Ama(pub Vec<u8>);
 
 fn rot(deg: f32, x: f32, y: f32) -> [f32; 2] {
@@ -142,7 +149,18 @@ impl Ama {
 
     /// One animation at time t (frames; fractions interpolate), in the game's draw order.
     pub fn quads(&self, anim: usize, t: f32) -> Vec<Quad> {
-        let mut out = vec![];
+        self.walk(anim, t).quads
+    }
+
+    /// The position at time t of the node whose first segment has id `id` (+0x14): where a HUD widget places a
+    /// text (FUN_0006b9a0, FUN_0002b9a4). None if the animation has no such node.
+    pub fn node_pos(&self, anim: usize, t: f32, id: u32) -> Option<[f32; 2]> {
+        let nodes = self.walk(anim, t).nodes;
+        nodes.into_iter().find(|n| n.0 == id).map(|n| n.1)
+    }
+
+    fn walk(&self, anim: usize, t: f32) -> Walk {
+        let mut out = Walk::default();
         if anim < self.anims() {
             let root = self.u(self.u(0x14) + 4 * anim);
             let st = State {
@@ -181,7 +199,7 @@ impl Ama {
     }
 
     /// FUN_000f2e3c, unsorted: a node, its children, then its next siblings (later ones on top).
-    fn tree(&self, mut node: usize, t: f32, st: &State, out: &mut Vec<Quad>) {
+    fn tree(&self, mut node: usize, t: f32, st: &State, out: &mut Walk) {
         while node != 0 {
             self.node(node, t, st, out);
             node = self.u(node + 8);
@@ -190,10 +208,12 @@ impl Ama {
 
     /// FUN_000f5c28: the node's own quad with the parent's state, then its child transform C changes the state for
     /// its children.
-    fn node(&self, node: usize, mut t: f32, st: &State, out: &mut Vec<Quad>) {
+    fn node(&self, node: usize, mut t: f32, st: &State, out: &mut Walk) {
         let mut seg = self.u(node + 0x10);
         let mut kids = st.clone();
         if seg != 0 {
+            // FUN_0002b9a4 matches the node's first segment's id, not the one playing
+            let id = self.u(seg + 0x14) as u32;
             // the segment chain; every file links a segment to itself (= it loops)
             let (mut len, mut next) = (self.u(seg + 0x1C) as f32, self.u(seg + 0x18));
             while next != 0 && len > 0.0 && len <= t {
@@ -210,17 +230,18 @@ impl Ama {
             let b0 = sample(self.track(b, 0, false, Kind::Tex), t, TEX, Kind::Tex);
             let b1 = sample(self.track(b, 1, false, Kind::Col), t, COL, Kind::Col);
             let r: [f32; 4] = std::array::from_fn(|k| f32_at(&self.0, seg + 0x20 + 4 * k));
+            let l = rot(st.rot, a1.f[0], a1.f[1]);
+            let pos = [st.pos[0] + st.ps[0] * l[0], st.pos[1] + st.ps[1] * l[1]];
+            out.nodes.push((id, pos));
             if r.iter().any(|&x| x != 0.0) {
                 let (sx, sy) = (st.rs[0] * a0.f[0], st.rs[1] * a0.f[1]);
-                let l = rot(st.rot, a1.f[0], a1.f[1]);
-                let pos = [st.pos[0] + st.ps[0] * l[0], st.pos[1] + st.ps[1] * l[1]];
                 let angle = a0.f[2] + st.rot;
                 let corner = |x: f32, y: f32| {
                     let c = rot(angle, x, y);
                     [pos[0] + c[0], pos[1] + c[1]]
                 };
                 let (x0, y0, x1, y1) = (r[0] * sx, r[1] * sy, r[2] * sx, r[3] * sy);
-                out.push(Quad {
+                out.quads.push(Quad {
                     corners: [
                         corner(x0, y0),
                         corner(x0, y1),
