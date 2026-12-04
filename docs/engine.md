@@ -1,6 +1,6 @@
 # Kamimashita Engine (`engine/`)
 
-The Kamimashita Engine is the native PC reimplementation, a Rust program. So far it is a scene viewer. It draws a battle stage, characters playing motions,
+The Kamimashita Engine is the native PC reimplementation, a Rust program. So far it is a scene viewer that can also play a battle. It draws a battle stage, characters playing motions,
 the camera and the scene sprites from the game's own files. It can also play the game's scenes
 (`SCENE_<CHR>.amb`) with a scene interpreter. It uses [wgpu](https://wgpu.rs) for the GPU (Direct3D 12, Vulkan or Metal) and has no other runtime
 dependencies.
@@ -37,9 +37,11 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
 | `--frames N --start F` | render N frames. With `--scene`: start at scene frame F, and by default run to the scene's END. Otherwise motions start at their frame F |
 | `--out DIR --scale S` | PNG frames `DIR/frame_NNNN.png` (NNNN = scene frame) at S × 480×272 (S even), and `DIR/audio.wav` when the scene starts a sound (see [Sound](#sound)) |
 | `--seed N` | with `--scene` or `--line`: the random numbers `RANDOM_MOTION` picks its row with (player +0x38 = N, +0x3C = N >> 16), not the game's |
-| `--window` | show it in a window and play in real time (30 frames per second) instead of writing PNGs |
+| `--window` | show it in a window and play in real time (30 frames per second) instead of writing PNGs. With `--battle`: play the match (below) |
 | `--battle CH:BT [--seed N]` | play a story or other battle with the battle rules ([battle-flow.md](battle-flow.md#the-rules)) and print each card as `CHR:LINE`, its type factor, the bar and both gauges. Combo lines are marked `combo`, each followed by its button sequence and whether it landed. Hands are dealt as in the game: the player draws at random (`--seed` is the random state), the CPU plays its deck in order. Without `--out` it draws nothing; render a card with `--line CHR:LINE`. Battles after chapter 0 and the other battles deal the player a new game's deck (the save's deck 0). A battle is played as a best-of-three match: each round restarts the bar and gauges, side 1 attacks first, and the hands carry over (the last lines played are cleared too; not yet tested). The tutorial as a normal battle: `--battle 0:0`; the other battles: `--battle other:N` |
 | `--battle CH:BT --out DIR [--frames N] [--seed N]` | also render the match's scenes as one sequence, `DIR/frame_NNNNN.png`: the round's start line (slots 17/18), each card's line and the defender's reply (slot 9), each combo line ([battle-flow.md](battle-flow.md#scene-slots)), on the setup's stage. `--frames` caps the total. The speaker is the scene's side 0, with its battle side as role. One scene is kept for the whole match: when the speaker changes, the characters swap list sides; running motions, the camera and interpolations carry over into the next scene. The random-motion task ends with its scene (not yet known whether the game keeps it). Each scene's random numbers for `RANDOM_MOTION` come from `--seed`, not the game's. The specials' and the battle end's lines and the listener's own scene are not drawn. `DIR/audio.wav` holds the match's sounds and its BGM ([battle](audio-format.md#how-the-game-plays-sound)) from frame 0, looped |
+| `--battle CH:BT --picks LIST` | side 0's first choices, comma-separated: `N` plays the card in slot N, `cN` starts a combo from slot N, `s` starts a special; slots count from 1 (`--picks "1,c2,s"`). After the list, the engine's own rule plays (see `src/battle.rs` below). A pick that can't be played then (an empty slot, a card that can't start a combo, a gauge that is not full) stops the program with an error. The tutorial (`--battle 0:0`, seed 1) with `--picks 3,3`: KYM plays line 151, then line 63. Not used with `--window` |
+| `--battle CH:BT --window [--seed N]` | play the match in a window. The battle runs in its own thread; its scenes (the same ones `--out` renders) play one after another, each held on its last frame until the next one comes. On side 0's turn it waits for keys: ←/→ move the cursor over the three hand cards, Z plays the card (○ in the game), X starts a combo with it (□), C starts a special when the gauge is full (△). A choice that can't be played is refused and the turn waits on. The hand (slot, talk line, type, type factor, `combo` on a card that can start one, the line's text) is printed in the terminal; the game's battle screen is not drawn yet. Closing the window ends the program. No sound. Not yet tested by running it |
 
 ## Structure
 
@@ -65,11 +67,13 @@ cargo run --release -- --data ../tools/BakeTranslation/BakeData --stage CLS --pr
   `main.rs`) and a second pass with the stage's shade map, like the game's two-pass character draw.
 - `src/battle.rs`: the battle rules (type factor, bar, gauge, winning), the game's random numbers, hands and
   draws, the CPU's choice, specials, combos, and the setup, deck and AI tables. The CPU starts specials and
-  combos, lands presses, sequences and counters with its AI record's odds. Port-only in `--battle`: side 0 starts a
-  combo whenever it can, else plays the card that does best in the type matchup, starts a special whenever its
-  gauge is full, lands every press and sequence and wins every race. A combo stops at a win. Bonus rules are not applied.
+  combos, lands presses, sequences and counters with its AI record's odds. Side 0's choices come from `battle::Me`:
+  `--picks` first, then the engine's own rule (`battle::Auto`, port-only): a special whenever the gauge is full, else
+  the first card that can start a combo, else the card with the best type factor (the lowest slot on a tie); in
+  `--window`, the keys. Port-only: side 0 lands every special press and combo sequence and wins every race (timed
+  presses are not asked for yet). A combo stops at a win. Bonus rules are not applied.
   Unit tests replay the 20 cards of the traced battle (every bar and gauge value), its two specials, the live
-  combo, TUB's traced hands and the AI record pick.
+  combo, TUB's traced hands, the AI record pick, and side 0's own rule and `--picks` parsing.
 - `src/audio.rs`: decoders for ADX streams and the sound-effect banks (`.phd` + PS-ADPCM `.pbd`), the mixer and
   the WAV writer ([audio-format.md](audio-format.md)). `battle::bgm` picks a battle's BGM.
 - `src/main.rs`: command line, loading (stage, characters, the motion and camera tables), building each layout's
@@ -177,6 +181,8 @@ frame ([sprite-format.md](sprite-format.md#checked)).
   - culling (all faces are drawn);
   - camera-attached stage parts (skies);
   - part animations;
+  - in `--battle --window`: the game's battle screen (hand cards, cursor, bar and gauges), the timed presses and
+    sequences of side 0's specials and combos, and sound;
   - in `--battle --out`: the specials' and the battle end's lines, the listener's own scene, the setup's models
     (words 4 and 5), and the game's random numbers for each scene;
   - side 1's lip-sync (`VOICE_START_TABLE` 44, 12 uses), side 1's scene of a talk line (one common scene),
@@ -199,4 +205,5 @@ frame ([sprite-format.md](sprite-format.md#checked)).
   - the order of a frame's interpolations relative to its commands;
   - a sprite's first frame: the engine shows the animation's first time (class A: a3; class B: 0) on the command's frame (not yet known whether
     the game advances the animation before its first draw).
-- **Window mode:** `--window` builds but is not yet tested; the checks above run without a window.
+- **Window mode:** `--window` (a scene, or a battle with `--battle`) builds but is not yet tested; the checks above
+  run without a window.

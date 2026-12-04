@@ -315,7 +315,10 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 Slots in pairs are side 0, side 1. The line numbers are the ones preloaded for KYM and TUB in the tutorial.
 
 `kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9 and each combo line (slot 8) in
-turn ([engine.md](engine.md)); the other slots are not drawn.
+turn ([engine.md](engine.md)); the other slots are not drawn. `kamimashita_engine --battle … --window` plays the same
+scenes in a window and asks for side 0's choice on its turn: ←/→ move the cursor over the hand, Z plays the cursor's
+card (○), X starts a combo with it (□) and C a special (△). The battle screen is not drawn yet (the hand is printed),
+and side 0 lands every press and sequence. Not yet tested by running it.
 
 ## The round
 

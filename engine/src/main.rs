@@ -17,10 +17,13 @@
 //! and lip-sync line come from the line files (the tutorial: --line TUB:49).
 //! Frames go to DIR/frame_NNNN.png, or to a window with --window.
 //!
-//!   kamimashita_engine --data <BakeData dir> --battle CH:BT | other:N [--seed N]
+//!   kamimashita_engine --data <BakeData dir> --battle CH:BT | other:N [--seed N] [--picks 1,c2,s]
+//!               [--out DIR [--frames N] | --window]
 //!
 //! --battle plays a battle with the battle rules and prints each card, the bar and the gauges; --seed is the
-//! starting state of the game's random numbers (which cards side 0 draws).
+//! starting state of the game's random numbers (which cards side 0 draws). --picks are side 0's first choices:
+//! a hand slot's card (1-3), a combo from a slot (c1-c3) or a special (s); the engine's own rule plays the rest.
+//! --out renders the match's scenes; --window plays it, with side 0's choices from the keys.
 mod audio;
 mod battle;
 mod formats;
@@ -177,11 +180,16 @@ impl Data {
     /// one with --line CHR:LINE), its type factor, the bar and both gauges. Hands are dealt as in the game: side 0
     /// draws random undealt cards (`seed` is the random state), a story battle's CPU draws in order and plays its
     /// oldest card. The CPU starts specials and combos, lands their presses and sequences and counters with its AI
-    /// record's odds. port-only: side 0 starts a combo whenever it can, else plays the hand card that does best in the
-    /// type matchup, starts a special whenever its gauge is full, lands every press and sequence and wins every
-    /// 12-press race; the tutorial's lessons are not played. Side 1 starts, as in every story and other battle
-    /// (FUN_000353a4).
-    fn battle(&self, arg: &str, seed: u32) -> (battle::Setup, Vec<(usize, usize)>) {
+    /// record's odds. `me` makes side 0's choices (battle::Auto: the engine's own rule). port-only: side 0 lands every
+    /// press and sequence and wins every 12-press race; the tutorial's lessons are not played. Side 1 starts, as in
+    /// every story and other battle (FUN_000353a4). `show` gets the (side, talk line) of every scene shown, in order.
+    fn battle(
+        &self,
+        arg: &str,
+        seed: u32,
+        me: &mut dyn battle::Me,
+        show: &mut dyn FnMut(usize, usize),
+    ) -> battle::Setup {
         let eb = &self.registry.0;
         let s = battle::setup(eb, arg);
         assert_eq!(
@@ -221,6 +229,12 @@ impl Data {
         let line_of = |side: usize, card: i32| {
             &lines[side][card as usize + battle::first_card_line(s.chr[side])]
         };
+        let text_of = |side: usize, l: &TalkLine| {
+            usize::try_from(l.text - 1)
+                .ok()
+                .and_then(|t| text[side].get(t))
+                .map_or(String::new(), |t| t.replace('\n', " "))
+        };
         // FUN_0003e3a4, FUN_0003d58c: a CPU uses specials and counters only against KYM (player +0x5AC)
         let cpu_specials = s.chr[0] == 0 && s.chr[1] != 0 && s.models[1] != 29;
         // a signed compare as in the game: negative odds never land
@@ -229,8 +243,6 @@ impl Data {
         // starts with the bar and both gauges at 0 and side 1 attacking (FUN_000353a4); the hands carry over.
         // shortcut: the last lines played are cleared between rounds too; not checked
         let mut won = [0; 2];
-        // the (side, talk line) of every scene shown, in order, for --out
-        let mut shown = vec![];
         while won.iter().all(|&w| w < 2) {
             // the CPU's AI record follows the score: [its rounds, its opponent's]
             let ai = battle::ai_record(&self.file(14282), s.chapter, s.battle, [won[1], won[0]])
@@ -239,7 +251,7 @@ impl Data {
             let mut side = 1;
             println!("round {}", won[0] + won[1] + 1);
             // slots 17/18: the first attacker's system line 8
-            shown.push((1, 8));
+            show(1, 8);
             while b.winner().is_none() {
                 // shortcut: a later round with both hands still empty ends at once (bar 0, so side 0 wins it); what
                 // the game does then is not checked
@@ -248,8 +260,43 @@ impl Data {
                     println!("both out of cards");
                     break;
                 }
-                if b.gauge[side] >= battle::FULL
-                    && (side == 0 || (cpu_specials && roll(&mut rng, ai.special)))
+                let h = &hands[side];
+                let gauge = b.gauge[side];
+                let full = gauge >= battle::FULL;
+                // FUN_000407b4: a hand card that starts a combo and has a next line; the CPU rolls for it first
+                let starters: Vec<usize> = (0..3)
+                    .filter(|&i| {
+                        h.slots[i].is_some_and(|p| {
+                            let l = line_of(side, h.deck[p]);
+                            battle::starts_combo(l, gauge)
+                                && h.next_line(l, gauge, &[], |c| line_of(side, c)).is_some()
+                        })
+                    })
+                    .collect();
+                // side 0's choice, when it has a card or a full gauge
+                let pick =
+                    (side == 0 && (full || h.slots.iter().any(|s| s.is_some()))).then(|| {
+                        let hand = [0, 1, 2].map(|i| {
+                            h.slots[i].map(|p| {
+                                let l = line_of(0, h.deck[p]);
+                                battle::Card {
+                                    line: h.deck[p] as usize + battle::first_card_line(s.chr[0]),
+                                    kind: l.kind,
+                                    factor: battle::factor(l.kind, b.last[1]),
+                                    text: text_of(0, l),
+                                }
+                            })
+                        });
+                        let c = me.choose(&hand, &starters, full);
+                        assert!(
+                            battle::allowed(c, &hand, &starters, full),
+                            "side 0 can't play {c:?} now"
+                        );
+                        c
+                    });
+                if full
+                    && (pick == Some(battle::Choice::Special)
+                        || (side == 1 && cpu_specials && roll(&mut rng, ai.special)))
                 {
                     // shortcut: the counter is rolled once, before press 1; the game rolls before every press while the
                     // defender's gauge is full. A counter starts a 12-press race, which empties both gauges.
@@ -271,37 +318,25 @@ impl Data {
                     side ^= 1;
                     continue;
                 }
-                let h = &hands[side];
-                let gauge = b.gauge[side];
-                // FUN_000407b4: a hand card that starts a combo and has a next line; the CPU rolls for it first
-                let starters: Vec<usize> = (0..3)
-                    .filter(|&i| {
-                        h.slots[i].is_some_and(|p| {
-                            let l = line_of(side, h.deck[p]);
-                            battle::starts_combo(l, gauge)
-                                && h.next_line(l, gauge, &[], |c| line_of(side, c)).is_some()
-                        })
-                    })
-                    .collect();
-                let combo = match side {
+                let combo = match (side, pick) {
                     // the CPU's roll is drawn every turn; a second number picks among the starters
-                    1 if roll(&mut rng, ai.combo) && !starters.is_empty() => {
+                    (1, _) if roll(&mut rng, ai.combo) && !starters.is_empty() => {
                         Some(starters[rng.next() as usize % starters.len()])
                     }
-                    // side 0 starts a combo whenever it can
-                    0 => starters.first().copied(),
+                    (0, Some(battle::Choice::Combo(slot))) => Some(slot),
                     _ => None,
                 };
                 let say = |side: usize, card: i32, kind: &str, f: f32, b: &battle::Battle| {
                     let l = line_of(side, card);
                     let n = card as usize + battle::first_card_line(s.chr[side]);
-                    let t = usize::try_from(l.text - 1)
-                        .ok()
-                        .and_then(|t| text[side].get(t))
-                        .map_or(String::new(), |t| t.replace('\n', " "));
                     println!(
-                        "{}:{n:<3} {kind}type {} x{f:.1}  bar {:>5}  gauge {:>4} {:>4}  {t}",
-                        name[side], l.kind, b.bar, b.gauge[0], b.gauge[1]
+                        "{}:{n:<3} {kind}type {} x{f:.1}  bar {:>5}  gauge {:>4} {:>4}  {}",
+                        name[side],
+                        l.kind,
+                        b.bar,
+                        b.gauge[0],
+                        b.gauge[1],
+                        text_of(side, l)
                     );
                 };
                 if let Some(slot) = combo {
@@ -312,7 +347,7 @@ impl Data {
                         let l = line_of(side, card);
                         let f = b.combo_line(side, l);
                         say(side, card, "combo ", f, &b);
-                        shown.push((side, card as usize + battle::first_card_line(s.chr[side])));
+                        show(side, card as usize + battle::first_card_line(s.chr[side]));
                         // shortcut: the combo stops at a win; the game's check there is not read yet
                         if b.winner().is_some() {
                             break;
@@ -343,15 +378,10 @@ impl Data {
                     side ^= 1;
                     continue;
                 }
-                let slot = if side == 1 {
-                    h.oldest()
-                } else {
-                    let f = |i: usize| {
-                        h.slots[i].map(|p| battle::factor(line_of(0, h.deck[p]).kind, b.last[1]))
-                    };
-                    (0..3)
-                        .filter(|&i| f(i).is_some())
-                        .max_by(|&i, &j| f(i).partial_cmp(&f(j)).unwrap().then(j.cmp(&i)))
+                let slot = match pick {
+                    Some(battle::Choice::Card(slot)) => Some(slot),
+                    _ if side == 1 => h.oldest(),
+                    _ => None,
                 };
                 if let Some(slot) = slot {
                     let card = hands[side].play(slot).unwrap();
@@ -359,8 +389,8 @@ impl Data {
                     let f = b.play(side, line_of(side, card));
                     say(side, card, "", f, &b);
                     // slot 9: the defender's reply, its last system line (KYM 53, TUB 44)
-                    shown.push((side, card as usize + battle::first_card_line(s.chr[side])));
-                    shown.push((side ^ 1, battle::first_card_line(s.chr[side ^ 1]) - 1));
+                    show(side, card as usize + battle::first_card_line(s.chr[side]));
+                    show(side ^ 1, battle::first_card_line(s.chr[side ^ 1]) - 1);
                 }
                 side ^= 1;
             }
@@ -375,7 +405,7 @@ impl Data {
             won[w],
             won[w ^ 1]
         );
-        (s, shown)
+        s
     }
 
     /// Side 0's lip-sync line "ID[:ROW]": ID indexes the character's clipper list (registry categories 0x0C-0x15,
@@ -537,6 +567,8 @@ struct Args {
     line: Option<String>,
     battle: Option<String>,
     seed: u32,
+    /// --battle: side 0's first choices
+    picks: std::collections::VecDeque<battle::Choice>,
     /// --line: the line's RANDOM_MOTION category rows (scene player +0x64 / +0x68)
     random_rows: [i32; 2],
     /// --line: the line's voice file
@@ -565,6 +597,7 @@ fn args() -> Args {
         line: None,
         battle: None,
         seed: 1,
+        picks: Default::default(),
         random_rows: [-1, -1],
         voice: None,
         frames: None,
@@ -612,6 +645,7 @@ fn args() -> Args {
             "--line" => a.line = Some(v()),
             "--battle" => a.battle = Some(v()),
             "--seed" => a.seed = v().parse().unwrap(),
+            "--picks" => a.picks = battle::parse_picks(&v()),
             "--frames" => a.frames = Some(v().parse().unwrap()),
             "--start" => a.start = v().parse().unwrap(),
             "--out" => (a.out, a.out_given) = (v(), true),
@@ -1117,7 +1151,15 @@ fn main() {
     let mut a = args();
     let data = Data::load(&a.data);
     if let Some(b) = a.battle.clone() {
-        let (setup, shown) = data.battle(&b, a.seed);
+        if a.window {
+            window::battle(a, &data, &b);
+            return;
+        }
+        let mut shown = vec![];
+        let mut me = battle::Auto(std::mem::take(&mut a.picks));
+        let setup = data.battle(&b, a.seed, &mut me, &mut |side, line| {
+            shown.push((side, line))
+        });
         if a.out_given {
             render_battle(&mut a, &data, &setup, &shown);
         }
@@ -1131,7 +1173,7 @@ fn main() {
         };
     }
     if a.window {
-        window::run(a, data);
+        window::run(a, &data, None);
         return;
     }
     let (device, queue) = gpu();
@@ -1205,13 +1247,8 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[(usize, 
     let (device, queue) = gpu();
     let mut r = render::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
     let mut rng = battle::Rng(a.seed);
-    let speaker = shown.first().map_or(0, |l| l.0);
-    (a.stage, a.role, a.scene, a.lip) = (s.stage, speaker, None, None);
-    a.chars = vec![
-        BATTLE[s.chr[speaker]].into(),
-        BATTLE[s.chr[speaker ^ 1]].into(),
-    ];
-    let (mut sc, mut speaker, mut n) = (Scene::build(a, data, &mut r), speaker, 0);
+    let mut speaker = shown.first().map_or(0, |l| l.0);
+    let (mut sc, mut n) = (battle_scene(a, data, s, speaker, &mut r), 0);
     // the BGM from the first frame; registry category 29 is the stream list (FUN_00033198)
     let mut heard: Vec<(u32, scene::Sound)> = battle::bgm(s)
         .map(|i| (0, scene::Sound::File(data.registry.get(29, i))))
@@ -1222,22 +1259,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[(usize, 
         if left == 0 {
             break;
         }
-        let me = BATTLE[s.chr[side]];
-        let (scene, lip, rows, voice) = data.talk_line(&format!("{me}:{line}"));
-        let cmds = data.scene(&scene);
-        if side != speaker {
-            sc.swap();
-            speaker = side;
-        }
-        sc.player.next_scene(cmds, sc.now + 1);
-        sc.player.roles = [side, side ^ 1];
-        sc.player.lip = lip.as_ref().map(|l| data.lip(me, l));
-        sc.player.rand = [rng.next(), rng.next()];
-        sc.player.random_rows = rows;
-        sc.player.voice = voice;
-        sc.now = -1;
-        sc.player.step(-1, &|id| data.file(id));
-        let frames = ((sc.player.length() + 1).max(1) as u32).min(left);
+        let frames = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line).min(left);
         let base = n;
         let h = write_frames(a, data, &mut r, &mut sc, frames, |f| {
             format!("frame_{:05}", base + f as u32)
@@ -1249,17 +1271,180 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[(usize, 
     println!("{n} frames -> {}", a.out);
 }
 
+/// A battle's scene: its stage, with `speaker`'s character as the scene's side 0.
+fn battle_scene(
+    a: &mut Args,
+    data: &Data,
+    s: &battle::Setup,
+    speaker: usize,
+    r: &mut render::Renderer,
+) -> Scene {
+    (a.stage, a.role, a.scene, a.lip) = (s.stage, speaker, None, None);
+    a.chars = vec![
+        BATTLE[s.chr[speaker]].into(),
+        BATTLE[s.chr[speaker ^ 1]].into(),
+    ];
+    Scene::build(a, data, r)
+}
+
+/// Starts battle side `side`'s talk line `line` on the scene, swapping the characters when the speaker changes.
+/// Returns the scene's length in frames.
+fn start_line(
+    sc: &mut Scene,
+    data: &Data,
+    s: &battle::Setup,
+    rng: &mut battle::Rng,
+    speaker: &mut usize,
+    side: usize,
+    line: usize,
+) -> u32 {
+    let me = BATTLE[s.chr[side]];
+    let (scene, lip, rows, voice) = data.talk_line(&format!("{me}:{line}"));
+    let cmds = data.scene(&scene);
+    if side != *speaker {
+        sc.swap();
+        *speaker = side;
+    }
+    sc.player.next_scene(cmds, sc.now + 1);
+    sc.player.roles = [side, side ^ 1];
+    sc.player.lip = lip.as_ref().map(|l| data.lip(me, l));
+    sc.player.rand = [rng.next(), rng.next()];
+    sc.player.random_rows = rows;
+    sc.player.voice = voice;
+    sc.now = -1;
+    sc.player.step(-1, &|id| data.file(id));
+    (sc.player.length() + 1).max(1) as u32
+}
+
 mod window {
     use super::*;
-    use std::sync::Arc;
+    use battle::{Card, Choice};
+    use std::sync::{Arc, mpsc};
+    use std::time::Instant;
     use winit::application::ApplicationHandler;
     use winit::event::WindowEvent;
     use winit::event_loop::{ActiveEventLoop, EventLoop};
+    use winit::keyboard::{KeyCode, PhysicalKey};
     use winit::window::{Window, WindowId};
 
-    struct App {
+    /// Side 0's turn: its hand, the slots that can start a combo, and whether the gauge is full.
+    type Ask = ([Option<Card>; 3], Vec<usize>, bool);
+
+    /// What the battle thread sends: a (side, talk line) scene to show, or side 0's turn.
+    enum Ev {
+        Show(usize, usize),
+        Ask(Ask),
+    }
+
+    /// Side 0 played from the window: the battle thread waits here for the player's choice.
+    struct Remote {
+        ev: mpsc::Sender<Ev>,
+        pick: mpsc::Receiver<Choice>,
+    }
+
+    impl battle::Me for Remote {
+        fn choose(&mut self, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> Choice {
+            let _ = self.ev.send(Ev::Ask((hand.clone(), combos.to_vec(), full)));
+            // the window has closed: the program ends
+            self.pick.recv().unwrap_or_else(|_| std::process::exit(0))
+        }
+    }
+
+    /// A battle in the window: the scenes the battle thread sends play one after another; then side 0's turn waits
+    /// for the keys. ←/→ move the cursor, Z plays the card (○), X starts a combo with it (□), C a special (△).
+    /// shortcut: the hand is printed to the terminal; the game's battle screen is not drawn yet
+    pub struct Live {
+        setup: battle::Setup,
+        ev: mpsc::Receiver<Ev>,
+        pick: mpsc::Sender<Choice>,
+        /// the scenes' random numbers, as --out draws them
+        rng: battle::Rng,
+        speaker: usize,
+        /// when the current line started, and its length in frames
+        start: Instant,
+        len: i32,
+        ask: Option<Ask>,
+        cursor: usize,
+    }
+
+    impl Live {
+        /// The scene frame to draw now: the current line's, held at its end until the next event arrives.
+        fn frame(&mut self, sc: &mut Scene, data: &Data) -> i32 {
+            let mut f = (self.start.elapsed().as_secs_f32() * 30.0) as i32;
+            if f >= self.len && self.ask.is_none() {
+                // nothing yet: the battle thread is still playing the CPU's turn, or the match is over
+                match self.ev.try_recv() {
+                    Ok(Ev::Show(side, line)) => {
+                        // end the last line on its last frame, as --out does, whichever frames were drawn
+                        sc.advance_to(data, self.len - 1);
+                        sc.now = self.len - 1;
+                        let (s, rng, speaker) = (&self.setup, &mut self.rng, &mut self.speaker);
+                        self.len = start_line(sc, data, s, rng, speaker, side, line) as i32;
+                        (self.start, f) = (Instant::now(), 0);
+                    }
+                    Ok(Ev::Ask(ask)) => {
+                        self.cursor = (0..3).find(|&i| ask.0[i].is_some()).unwrap_or(0);
+                        self.ask = Some(ask);
+                        self.prompt();
+                    }
+                    Err(_) => {}
+                }
+            }
+            sc.first + f.min(self.len - 1).max(0)
+        }
+
+        fn key(&mut self, k: KeyCode) {
+            let Some((hand, combos, full)) = &self.ask else {
+                return;
+            };
+            let c = match k {
+                KeyCode::ArrowLeft | KeyCode::ArrowRight => {
+                    let step = if k == KeyCode::ArrowLeft { 2 } else { 1 };
+                    // the next slot with a card, skipping empty ones
+                    let next = (1..=3)
+                        .map(|n| (self.cursor + n * step) % 3)
+                        .find(|&i| hand[i].is_some());
+                    self.cursor = next.unwrap_or(self.cursor);
+                    return self.prompt();
+                }
+                KeyCode::KeyZ => Choice::Card(self.cursor),
+                KeyCode::KeyX => Choice::Combo(self.cursor),
+                KeyCode::KeyC => Choice::Special,
+                _ => return,
+            };
+            if !battle::allowed(c, hand, combos, *full) {
+                return println!("{c:?} can't be played now");
+            }
+            let _ = self.pick.send(c);
+            self.ask = None;
+        }
+
+        fn prompt(&self) {
+            let Some((hand, combos, full)) = &self.ask else {
+                return;
+            };
+            let special = if *full { ", C special (△)" } else { "" };
+            println!("your turn: ←/→ card, Z play (○), X combo (□){special}");
+            for (i, c) in hand.iter().enumerate() {
+                let Some(c) = c else { continue };
+                println!(
+                    "{} {} line {:<3} type {} x{:.1}{}  {}",
+                    if i == self.cursor { ">" } else { " " },
+                    i + 1,
+                    c.line,
+                    c.kind,
+                    c.factor,
+                    if combos.contains(&i) { " combo" } else { "" },
+                    c.text
+                );
+            }
+        }
+    }
+
+    struct App<'a> {
         args: Args,
-        data: Data,
+        data: &'a Data,
+        live: Option<Live>,
         state: Option<(
             Arc<Window>,
             wgpu::Surface<'static>,
@@ -1269,7 +1454,7 @@ mod window {
         )>,
     }
 
-    impl ApplicationHandler for App {
+    impl ApplicationHandler for App<'_> {
         fn resumed(&mut self, el: &ActiveEventLoop) {
             if self.state.is_some() {
                 return;
@@ -1320,8 +1505,11 @@ mod window {
                 },
             );
             let mut r = render::Renderer::new(device, queue, format);
-            let scene = Scene::build(&self.args, &self.data, &mut r);
-            self.state = Some((win.clone(), surface, r, scene, std::time::Instant::now()));
+            let scene = match &self.live {
+                Some(l) => battle_scene(&mut self.args, self.data, &l.setup, l.speaker, &mut r),
+                None => Scene::build(&self.args, self.data, &mut r),
+            };
+            self.state = Some((win.clone(), surface, r, scene, Instant::now()));
             win.request_redraw();
         }
 
@@ -1331,9 +1519,19 @@ mod window {
             };
             match event {
                 WindowEvent::CloseRequested => el.exit(),
+                WindowEvent::KeyboardInput { event, .. }
+                    if event.state.is_pressed() && !event.repeat =>
+                {
+                    if let (Some(l), PhysicalKey::Code(k)) = (&mut self.live, event.physical_key) {
+                        l.key(k);
+                    }
+                }
                 WindowEvent::RedrawRequested => {
                     // scenes run one frame per game frame, 30 per second (docs/scene-opcodes.md)
-                    let f = scene.first + (t0.elapsed().as_secs_f32() * 30.0) as i32;
+                    let f = match &mut self.live {
+                        Some(l) => l.frame(scene, self.data),
+                        None => scene.first + (t0.elapsed().as_secs_f32() * 30.0) as i32,
+                    };
                     let (wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame)) =
                         surface.get_current_texture()
@@ -1341,10 +1539,12 @@ mod window {
                         win.request_redraw();
                         return;
                     };
-                    scene.advance_to(&self.data, f);
+                    scene.advance_to(self.data, f);
+                    // shortcut: no sound in the window yet; the scene's sounds are dropped
+                    scene.player.sounds.clear();
                     let px = win.inner_size();
                     let posed = scene.posed(f);
-                    let sprites = scene.sprites(&self.data, r, f);
+                    let sprites = scene.sprites(self.data, r, f);
                     r.draw(
                         &scene.frame(f, &posed, &sprites),
                         &frame.texture.create_view(&Default::default()),
@@ -1359,13 +1559,47 @@ mod window {
         }
     }
 
-    pub fn run(args: Args, data: Data) {
+    pub fn run(args: Args, data: &Data, live: Option<Live>) {
         let el = EventLoop::new().unwrap();
         el.run_app(&mut App {
             args,
             data,
+            live,
             state: None,
         })
         .unwrap();
+    }
+
+    /// --battle with --window: the battle runs in its own thread and waits for side 0's choices from the keys.
+    pub fn battle(args: Args, data: &Data, arg: &str) {
+        let (ev_tx, ev) = mpsc::channel();
+        let (pick, pick_rx) = mpsc::channel();
+        let live = Live {
+            setup: battle::setup(&data.registry.0, arg),
+            ev,
+            pick,
+            rng: battle::Rng(args.seed),
+            // the first scene is side 1's (the round's first attacker), as in render_battle
+            speaker: 1,
+            start: Instant::now(),
+            len: 0,
+            ask: None,
+            cursor: 0,
+        };
+        let seed = args.seed;
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                let mut me = Remote {
+                    ev: ev_tx.clone(),
+                    pick: pick_rx,
+                };
+                data.battle(arg, seed, &mut me, &mut |side, line| {
+                    let _ = ev_tx.send(Ev::Show(side, line));
+                });
+            });
+            run(args, data, Some(live));
+            // the window has closed; the battle thread may be waiting for a choice
+            std::process::exit(0);
+        });
     }
 }

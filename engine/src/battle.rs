@@ -374,6 +374,83 @@ pub fn sequence(class: u8, rng: &mut Rng) -> Vec<u32> {
     (0..n).map(|_| rng.next() & 3).collect()
 }
 
+/// A hand card as side 0 sees it: its talk line, type, type factor against the opponent's last line, and text.
+#[derive(Clone)]
+pub struct Card {
+    pub line: usize,
+    pub kind: i16,
+    pub factor: f32,
+    pub text: String,
+}
+
+/// Side 0's turn (docs/battle-flow.md): play the card under the cursor (○), start a combo with it (□), or start a
+/// special with a full gauge (△). Slots count from 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Choice {
+    Card(usize),
+    Combo(usize),
+    Special,
+}
+
+/// Whether `c` can be played: a card in that slot, a slot that can start a combo, or a full gauge.
+pub fn allowed(c: Choice, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> bool {
+    match c {
+        Choice::Card(s) => hand.get(s).is_some_and(|c| c.is_some()),
+        Choice::Combo(s) => combos.contains(&s),
+        Choice::Special => full,
+    }
+}
+
+/// Side 0's decisions. `combos` are the slots that can start a combo; `full`: the gauge is full.
+/// shortcut: side 0 lands every special press and combo sequence; timed presses are not asked for yet
+pub trait Me {
+    fn choose(&mut self, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> Choice;
+}
+
+/// The engine's own side 0: a special whenever it can, else the first combo, else the card with the best type factor
+/// (the lowest slot on a tie). The scripted picks (--picks), if any, come first.
+pub struct Auto(pub std::collections::VecDeque<Choice>);
+
+impl Me for Auto {
+    fn choose(&mut self, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> Choice {
+        if let Some(c) = self.0.pop_front() {
+            return c;
+        }
+        if full {
+            return Choice::Special;
+        }
+        if let Some(&s) = combos.first() {
+            return Choice::Combo(s);
+        }
+        let f = |i: usize| hand[i].as_ref().map(|c| c.factor);
+        let best = (0..3)
+            .filter(|&i| f(i).is_some())
+            .max_by(|&i, &j| f(i).partial_cmp(&f(j)).unwrap().then(j.cmp(&i)));
+        Choice::Card(best.expect("Me::choose is asked only with a card to play or a full gauge"))
+    }
+}
+
+/// --picks "1,c2,s": the card in slot 1 (○), a combo from slot 2 (□), a special (△); slots count from 1.
+pub fn parse_picks(s: &str) -> std::collections::VecDeque<Choice> {
+    let slot = |n: &str| {
+        n.parse::<usize>()
+            .ok()
+            .filter(|n| (1..=3).contains(n))
+            .map(|n| n - 1)
+    };
+    s.split(',')
+        .map(|p| {
+            let p = p.trim();
+            match (p, p.strip_prefix('c')) {
+                ("s", _) => Some(Choice::Special),
+                (_, Some(n)) => slot(n).map(Choice::Combo),
+                _ => slot(p).map(Choice::Card),
+            }
+            .unwrap_or_else(|| panic!("--picks: {p} is not 1-3, c1-c3 or s"))
+        })
+        .collect()
+}
+
 /// FUN_0004d0cc: system lines before the first deck line of a battle character (KYM 54, KAN 47, others 45).
 pub fn first_card_line(chr: usize) -> usize {
     match chr {
@@ -556,5 +633,29 @@ mod tests {
         }
         seen.sort();
         assert_eq!(seen, (0..30).collect::<Vec<_>>());
+    }
+
+    /// Scripted picks come first; then a special, the first combo, or the best factor's lowest slot.
+    #[test]
+    fn auto_picks() {
+        assert_eq!(
+            parse_picks("1, c3,s"),
+            [Choice::Card(0), Choice::Combo(2), Choice::Special]
+        );
+        let card = |factor| {
+            Some(Card {
+                line: 0,
+                kind: 0,
+                factor,
+                text: String::new(),
+            })
+        };
+        let hand = [card(1.0), card(1.2), card(1.2)];
+        let mut me = Auto(parse_picks("3"));
+        assert_eq!(me.choose(&hand, &[], false), Choice::Card(2));
+        assert_eq!(me.choose(&hand, &[], false), Choice::Card(1));
+        assert_eq!(me.choose(&hand, &[2], false), Choice::Combo(2));
+        assert_eq!(me.choose(&hand, &[2], true), Choice::Special);
+        assert!(!allowed(Choice::Card(0), &[None, None, None], &[], false));
     }
 }
