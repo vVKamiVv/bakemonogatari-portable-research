@@ -202,19 +202,22 @@ impl Data {
             bar: b.bar,
             gauge: b.gauge,
         };
-        // a card's banner from its type factor (1.2 wins, 0.8 loses, else even) and its percent against the defender
-        let banner = |side: usize, l: &TalkLine, f: f32, against: usize| hud::Banner {
-            side,
-            kind: l.kind,
-            matchup: if f > 1.0 {
-                0
-            } else if f < 1.0 {
-                1
-            } else {
-                2
-            },
-            pct: l.against[against],
-        };
+        // a card's banner from its type factor (1.2 wins, 0.8 loses, else even) and its percent against the defender;
+        // `combo` counts a combo's plays from 1 (0 for a normal card)
+        let banner =
+            |side: usize, l: &TalkLine, f: f32, against: usize, combo: usize| hud::Banner {
+                side,
+                kind: l.kind,
+                matchup: if f > 1.0 {
+                    0
+                } else if f < 1.0 {
+                    1
+                } else {
+                    2
+                },
+                pct: l.against[against],
+                combo,
+            };
         let eb = &self.registry.0;
         let s = battle::setup(eb, arg);
         assert_eq!(
@@ -376,7 +379,7 @@ impl Data {
                             side,
                             card as usize + battle::first_card_line(s.chr[side]),
                             meters(&b),
-                            Some(banner(side, l, f, s.chr[side ^ 1])),
+                            Some(banner(side, l, f, s.chr[side ^ 1], done.len() + 1)),
                         );
                         // shortcut: the combo stops at a win; the game's check there is not read yet
                         if b.winner().is_some() {
@@ -428,7 +431,7 @@ impl Data {
                             gauge,
                             ..meters(&b)
                         },
-                        Some(banner(side, l, f, s.chr[side ^ 1])),
+                        Some(banner(side, l, f, s.chr[side ^ 1], 0)),
                     );
                     // slot 9: the defender's reply, its last system line (KYM 53, TUB 44)
                     show(

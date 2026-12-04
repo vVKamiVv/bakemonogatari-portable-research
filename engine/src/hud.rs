@@ -1,6 +1,7 @@
 //! The battle screen (docs/battle-screen.md): the bar, both gauges, the bar-tip icon and side 0's hand, as sprite
 //! animations of the game's own HUD files at the frames the HUD widgets set. Side 0 is the player's side.
-//! shortcut: the button prompts, the rock-paper-scissors, the combo counter and the name plates are not drawn
+//! shortcut: the button prompts are not drawn (they need the timed presses). The name plates never show in the game
+//! (FUN_000698c0 hides them) and rock-paper-scissors belongs to free battles, which the engine does not play.
 
 /// The bar strip and combo counter (ID13707), the gauges (ID13713), the hand cards (ID13711).
 const BAR: u32 = 13707;
@@ -99,12 +100,14 @@ impl Shown {
 
 /// A card's matchup banner (FUN_00075f50): the attacker's side, its card's type, the type matchup (0 wins ×1.2,
 /// 1 loses ×0.8, 2 draws) and the card's percent against the defender's character (line +0x28.., 100 = even).
+/// `combo` is the play's count in a combo (player +0x434 + 1, FUN_0003ca84), 0 for a normal card.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Banner {
     pub side: usize,
     pub kind: i16,
     pub matchup: usize,
     pub pct: i16,
+    pub combo: usize,
 }
 
 /// What the screen shows: the meters, side 0's battle character, side 0's hand while it chooses (each card's
@@ -213,6 +216,38 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     let bar = ((v.meters.bar.clamp(-1000, 1000) + 1000) / 10) as f32;
     out.push(item(BAR, 0, 0.0));
     out.push(item(BAR, 1, bar));
+    // FUN_0006f438 / FUN_0006f574, at each play of a combo: 連 (anim 4) and the count, played over frames 0–19 and
+    // held: the ones digit 壹..玖 (anims 16–24) or, at exactly 10, a red 拾 (anim 5); a white 拾 (anim 25) from 11;
+    // small digits below (anim 14 the ones, anim 15 the tens, held frames). The other side's sit 300 to the right.
+    // The screen's border glow (anim 2, never moved) fades in over 0–9 from each play (FUN_0006f39c; FUN_0006ba64
+    // restarts it at 0 through FUN_0002b568), then pulses over 10–19 in a loop (FUN_0006eef4).
+    // shortcut: the border's play out (20–29, after the combo), and counts past 19, are not drawn
+    if let Some((b, t)) = v.banner.filter(|(b, _)| (1..20).contains(&b.combo)) {
+        let glow = if t < 10.0 {
+            t
+        } else {
+            looped(t - 10.0, 10.0, 20.0)
+        };
+        out.push(item(BAR, 2, glow));
+        let at = [if b.side == 0 { 0.0 } else { 300.0 }, 0.0];
+        let (ones, f) = (b.combo % 10, t.min(19.0));
+        let mut push = |anim, frame| {
+            out.push(Item {
+                at,
+                ..item(BAR, anim, frame)
+            })
+        };
+        push(4, 0.0);
+        push(if b.combo == 10 { 5 } else { 15 + ones }, f);
+        if b.combo > 10 {
+            push(25, f);
+        }
+        // the game sets anim 14 to frame 10 for a 0; its last key (frame 9) is the 0
+        push(14, if ones == 0 { 9.0 } else { (ones - 1) as f32 });
+        if b.combo >= 10 {
+            push(15, 0.0);
+        }
+    }
     if v.subtitle {
         out.push(item(SUBTITLE, 0, 0.0));
     }
@@ -234,16 +269,19 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     // FUN_00075f50: the matchup banner, each part played once from the card and held on its last frame (faded
     // out). Side 1's: the type icon (anim 14 + 6 × type, frames 0–48), 属性 (54) with ○ / ✕ / △ (55–57) and 相性
     // (58) with above / below 100 (59 / 60), frames 0–54; at exactly 100 相性 is hidden. Side 0's are the same
-    // parts on the left: icon 13 + 6 × type (it flies from the hand, 66 frames) and anims 46–52.
-    // shortcut: side 0's parts start with its hand's play animation (FUN_000751b8); they are started at the card
+    // parts on the left: icon 13 + 6 × type and anims 46–52 (FUN_0007689c / FUN_00077b08).
+    // shortcut: the game starts side 0's banner 10 frames after its choice ends, when the icon's fly-in (FUN_000751b8)
+    // is over; the engine starts it with the card's scene, which the game loads in between
     if let Some((b, t)) = v.banner {
-        let (icon, end, base) = if b.side == 0 {
-            (13, 65.0, 46)
+        // FUN_0006ba64's end frame is exclusive. Side 0's icon flew in over frames 0-9 as the choice ended
+        // (FUN_000751b8); its banner (FUN_0007689c) plays it on from frame 10 to 0x41.
+        let (icon, start, end, base) = if b.side == 0 {
+            (13, 10.0, 64.0, 46)
         } else {
-            (14, 48.0, 54)
+            (14, 0.0, 48.0, 54)
         };
         if let Ok(k @ 0..=2) = usize::try_from(b.kind) {
-            out.push(item(CARDS, icon + 6 * k, t.min(end)));
+            out.push(item(CARDS, icon + 6 * k, (start + t).min(end)));
         }
         let f = t.min(54.0);
         out.push(item(CARDS, base, f));
@@ -396,5 +434,67 @@ mod tests {
         });
         let card = it.iter().find(|i| i.file == CARD_TEXT).unwrap();
         assert_eq!(card.at, [200.0, 150.0]);
+    }
+
+    #[test]
+    fn combo_counter_pieces() {
+        let counter = |side, combo, t| {
+            let b = Banner {
+                side,
+                kind: 0,
+                matchup: 2,
+                pct: 100,
+                combo,
+            };
+            let v = View {
+                meters: Meters::default(),
+                under: [0; 2],
+                chr: 9,
+                hand: None,
+                subtitle: false,
+                round: None,
+                banner: Some((b, t)),
+                t: 0.0,
+            };
+            let it = items(&v, |_, _, _, _| [0.0; 2]);
+            it.iter()
+                .filter(|i| i.file == BAR && i.anim >= 2)
+                .map(|i| (i.anim, i.frame, i.at[0]))
+                .collect::<Vec<_>>()
+        };
+        // a normal card shows none
+        assert!(counter(0, 0, 5.0).is_empty());
+        // side 1's third play, 25 frames in: the glow (never moved) pulsing, 連, 參 (anim 18) at its last frame,
+        // small 3
+        assert_eq!(
+            counter(1, 3, 25.0),
+            [
+                (2, 15.0, 0.0),
+                (4, 0.0, 300.0),
+                (18, 19.0, 300.0),
+                (14, 2.0, 300.0)
+            ]
+        );
+        // side 0's tenth play: the red 拾 with small 1 and 0
+        assert_eq!(
+            counter(0, 10, 4.0),
+            [
+                (2, 4.0, 0.0),
+                (4, 0.0, 0.0),
+                (5, 4.0, 0.0),
+                (14, 9.0, 0.0),
+                (15, 0.0, 0.0)
+            ]
+        );
+        // the twelfth: 貳 (anim 17) and the white 拾, small 1 and 2
+        assert_eq!(
+            counter(0, 12, 4.0)[2..],
+            [
+                (17, 4.0, 0.0),
+                (25, 4.0, 0.0),
+                (14, 1.0, 0.0),
+                (15, 0.0, 0.0)
+            ]
+        );
     }
 }

@@ -58,7 +58,8 @@ is played, `FUN_00036830` sets a wait of 30 frames (battle +0x60). When it runs 
 integers, and hands it to the widget. The widget (`FUN_0006f4e0`, `FUN_0006eef4`) blends from what it shows to that
 value, a fifth more each frame, starting again whenever the value changes. So the shown bar starts moving 30 frames
 after the card and settles about 34 frames later. When battle +100 is set, the strip shakes by ±2 pixels for 10
-frames (read).
+frames (read). In a tutorial (setup +0x28 set, `FUN_00036bbc`), `FUN_00037114` holds the moving bar at ±999, so the
+bar cannot end a tutorial. The engine plays the tutorial as a normal battle and does not hold it.
 
 **Bar-tip icon** (the player side's icon file): its anim 0 is an invisible node whose frame is the bar's frame, so
 it moves along the bar ((60, 15) at frame 0, (240, 15) at 100, (420, 15) at 200). Anims 1–14 are drawn at that node
@@ -131,12 +132,22 @@ card, △ starts a special. Up hides or shows the HUD, down the subtitle.
   character) is above / below 100, frames 0–54. At exactly 100, anims 58 and 61 are hidden.
 
 The parts fade in over about 10 frames and out by frame 54; the type icon stops at frame 48 of 56, still visible.
-When the player's card is played, `FUN_00075f50` only stores the lines. The hand's state machine plays the player's
-own set on the left: icon 13 + 6 × type, which flies from the hand to the banner over 66 frames, and anims 46–53
-(`FUN_000751b8` starts the icon, frames 0–9; where 46–53 start is not yet found). In the game it shows, for example,
-石 and 紙 with "属性: ✕" and "相性: ○" (**checked**: it appears after a card; its frames are not yet compared). The
-engine draws the attacker's banner (side 0's or side 1's set) during its card or combo scene, started at the card.
-How long the game keeps the icon is not yet known.
+When the player's card is played, `FUN_00075f50` only stores the lines. The hand (a state machine on widget +0xC,
+`FUN_000749f4`, fed events through `FUN_00074724`) plays the player's own set on the left (read):
+
+- When the player's choice ends (`FUN_00035c94`, event 7), state 0xE (`FUN_000751b8`) plays the hand's close
+  (anim 0, frames 241–254) and the type icon 13 + 6 × type over frames 0–9: it flies from the hand.
+- State 10 (`FUN_00077b08`) waits for the fly-in to end, then plays the icon on over frames 10–64 and starts 属性
+  (anim 46), the matchup (47–49) and 相性 (50) with above / below 100 (51 / 52), frames 0–54, as for the other side.
+  At exactly 100, anims 50 and 53 are hidden. So the banner starts 10 frames after the choice. In a combo, the next
+  play's card scene sends event 5 (`FUN_0003c5dc`) and state 7 (`FUN_0007689c`) does the same.
+- State 0xB (`FUN_00075180`) waits for anim 46 to end.
+
+In the game it shows, for example, 石 and 紙 with "属性: ✕" and "相性: ○" (**checked**: it appears after a card; its
+frames are not yet compared). **Checked** (test 36): side 1's parts sit where the `.ama` file puts them, as in a
+game frame. The engine draws the attacker's banner (side 0's or side 1's set) during its card or
+combo scene, from the scene's start: side 0's icon from frame 10, since the engine has no hand close. When the
+banners are hidden is not yet known.
 
 ## Other widgets (read)
 
@@ -147,8 +158,26 @@ How long the game keeps the icon is not yet known.
   frame 0, a full-screen colour card. **Checked** (test 34): shot 42 of test 30 is the olive 壹試合目 card with the
   letterbox, as the engine draws it. The engine draws the title, then 開始, over the first 60 frames of each
   round's start line; it does not draw the free battle's "×".
-- **Combo counter** (`FUN_0006f438`): ID13707 anim 4 連 with anims 15 + n (壹…) for n + 1, anim 25 拾; 300 pixels
-  to the right for the other side. Anim 2 frames the combo: in 0–9, loop 10–19, out 20–29.
+- **Combo counter** (`FUN_0006f438`, `FUN_0006f574`; the engine draws it): at each play of a combo (`FUN_0003ca84`,
+  when player +0x330 is set) it shows the count, player +0x434 + 1, then adds one to +0x434. ID13707 anim 4 is 連;
+  the ones digit 壹…玖 is anim 15 + digit (16–24), or at exactly 10 a red 拾 (anim 5); from 11, a white 拾 (anim 25)
+  goes before it. Each plays frames 0–19 and holds. Small Arabic digits sit below: anim 14 holds the ones (frame
+  digit − 1; for 0 the game sets frame 10, past its last key, the 0) and anim 15 the tens. The other side's sit 300
+  pixels to the right (`FUN_0006b858`). Anim 2 is a glow around the whole screen, never moved: it fades in over
+  frames 0–9 at each combo play's card scene (`FUN_0003c5dc` → `FUN_0006f39c`; `FUN_0006ba64` restarts it at 0
+  through `FUN_0002b568`), pulses over 10–19 in a loop (`FUN_0006eef4`), and plays out over 20–29 when the combo
+  ends (`FUN_0003cfcc` → `FUN_0006f3f0`, which also hides the count and sets +0x434 to 0). **Checked** (test 37):
+  live, 壹連, 貳連 and 參連 show on the starter's and the next lines' scenes, and the engine's pieces match the
+  game's to the pixel. The engine shows the count from each combo line's scene start, and does not draw the glow's
+  play out.
+- **Name plates** (ID13661–13681, HUD widget +0x24: `FUN_0006d9f8`, `FUN_0006db14`): each file has six anims; anims
+  0–2 sit at the left edge, 3–5 at the right, both at y 122–138: the character's name in white, for example 阿良々木
+  暦. At a round's start, after the title (`FUN_00043398` case 0xE, `FUN_00069790` → `FUN_0006dd3c`), side 0's
+  plate plays anim 0 and side 1's anim 3 for 90 frames; then `FUN_0006ddac` swaps them for anims 2 and 5. But
+  the plates are never seen: each round's start first hides the widget (case 3, `FUN_000698c0`, through its
+  vtable +0x34; a widget draws only while its word +0 is set and +4 is clear, `FUN_0006b40c`), and no code shows
+  it again. **Checked** (test 38): in the tutorial the widget runs its 90 frames with +0 = 0 and nothing is drawn.
+  The engine does not draw them.
 - **Button prompts** (ID13659, `FUN_0007203c`): a timed press shows its button 39 frames ahead (code 0 △ anim 6,
   1 ○ 4, 2 ✕ 5, 3 □ 7, 4–6 L / R / L+R 8–10) and its timing rings 14 + 15 at 22 frames (21 for the wide window);
   a hit shows anim 19 (20). A combo's button sequence uses slots 22–26 and icons 27–31; 成功 / 失敗 are anims 47 / 48.
@@ -166,7 +195,8 @@ How long the game keeps the icon is not yet known.
 
 ## Not yet known
 
-- The rock-paper-scissors widget's animations.
+- The rock-paper-scissors widget's animations. It is loaded only in a free battle (`FUN_000694f8`; setup words 7
+  and 8 both −1), and none of the 28 setups in the EBOOT is one.
 - Where the text size becomes a scale (the card text fits 13 / 20, the subtitle 20 / 24), the rows' spacing in
   the code, and which sound each effect number is.
-- Where the player's banner (anims 46–53) starts in the hand's state machine, and when the banners are hidden.
+- When the banners are hidden.
