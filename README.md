@@ -1,7 +1,7 @@
 # Bakemonogatari Portable — engine research
 
 Notes and tools for understanding how *Bakemonogatari Portable* (PSP, 2012) works,
-with the long-term goal of a native PC reimplementation of its engine.
+with the long-term goal of a native PC reimplementation of its engine: the **Kamimashita Engine**.
 
 > **Work in progress.** This is research, not a playable port yet. The engine can render the game's
 > battle scenes, with their sound, to image and audio files, but there is no window, input, battle screen,
@@ -22,7 +22,7 @@ scripts here only read files extracted from your copy.
 | Stages (`STAGE_*.amb` + `stage_*.bin`) | Decoded: parts, 40 layouts per stage, scene presets (camera, layout, clear colour, fog); checked against the running game |
 | Models (`#AMO`) and textures (`#AMT`) | Decoded: node tree, meshes, materials, GE vertex data, swappable face/hand parts, swizzled indexed textures; exported characters and the classroom match the game |
 | Motions and CPU skinning | Decoded; matched the running game's skinned mesh exactly ([motion-format.md](docs/motion-format.md)) |
-| Scene viewer (`engine/`) | First native piece (Rust + wgpu): stage + skinned, animated characters + camera shots, matched against a game frame ([engine.md](docs/engine.md)) |
+| Kamimashita Engine (`engine/`) | The native reimplementation, so far a scene viewer (Rust + wgpu): stage + skinned, animated characters + camera shots, matched against a game frame ([engine.md](docs/engine.md)) |
 | Scene interpreter (`engine/src/scene.rs`) | Plays the game's scene scripts: motions, placement, visibility, camera shots and orbit camera, stage presets, random motions (`RANDOM_MOTION`: the row the game picks matched 14 of 14 live calls; [scene-opcodes.md](docs/scene-opcodes.md#random_motion-0x39)). Hanekawa's tutorial scene 52 matches the game at 7 checked frames ([engine.md](docs/engine.md#checked-against-the-game)) |
 | Character lighting | Decoded and in the engine: stage ambient colour (ID08140) + a shade-map pass (`<CHR>_SDM_<STAGE>.amt`) for rim light; Hanekawa's colours match the game within a few levels. Stage sunbeams are drawn additively, as in the game ([lighting.md](docs/lighting.md)) |
 | Cameras (`.amc`) | Decoded, incl. the `CAMERA_ANIM` id table; matched the running game ([camera-format.md](docs/camera-format.md)) |
@@ -41,7 +41,7 @@ scripts here only read files extracted from your copy.
 - [docs/motion-format.md](docs/motion-format.md): motions (`#AMM`) and CPU skinning.
 - [docs/camera-format.md](docs/camera-format.md): camera shots (`#AMC`) and how they are chosen.
 - [docs/stage-format.md](docs/stage-format.md): stages (battle backgrounds): parts, layouts, scene presets.
-- [docs/engine.md](docs/engine.md): the scene viewer, the first piece of the native engine.
+- [docs/engine.md](docs/engine.md): the Kamimashita Engine, the native reimplementation (so far a scene viewer).
 - [docs/sprite-format.md](docs/sprite-format.md): scene sprites (`#AMA` + `#AMT`): which file a scene shows, the animation format, draw priorities.
 - [docs/lighting.md](docs/lighting.md): how characters are lit (stage ambient colour + shade-map rim pass).
 - [docs/audio-format.md](docs/audio-format.md): sound: ADX streams, sound-effect banks, which sound plays when.

@@ -314,7 +314,7 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 
 Slots in pairs are side 0, side 1. The line numbers are the ones preloaded for KYM and TUB in the tutorial.
 
-`bake_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9 and each combo line (slot 8) in
+`kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9 and each combo line (slot 8) in
 turn ([engine.md](engine.md)); the other slots are not drawn.
 
 ## The round
@@ -412,7 +412,7 @@ round 2 forced to TUB with −990 before TUB's card):
 - Round 3 was not played to its end.
 
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
-`bake_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
+`kamimashita_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
 
 ## Not yet known
 

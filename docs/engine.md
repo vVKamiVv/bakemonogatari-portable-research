@@ -1,6 +1,6 @@
-# Scene viewer (`engine/`)
+# Kamimashita Engine (`engine/`)
 
-The first native piece of the PC engine is a Rust program. It draws a battle stage, characters playing motions,
+The Kamimashita Engine is the native PC reimplementation, a Rust program. So far it is a scene viewer. It draws a battle stage, characters playing motions,
 the camera and the scene sprites from the game's own files. It can also play the game's scenes
 (`SCENE_<CHR>.amb`) with a scene interpreter. It uses [wgpu](https://wgpu.rs) for the GPU (Direct3D 12, Vulkan or Metal) and has no other runtime
 dependencies.

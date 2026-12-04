@@ -1,7 +1,7 @@
 //! Scene viewer: a battle stage, characters playing motions, and the camera, drawn with the game's own data.
 //! Set a view up by hand, or play one of the game's scenes with --scene.
 //!
-//!   bake_engine --data <BakeData dir> [--stage CLS] [--preset N]
+//!   kamimashita_engine --data <BakeData dir> [--stage CLS] [--preset N]
 //!               [--char CHR[:MOTION[:x,z,yaw]]]... [--camera FILE:SHOT[:anchor char]]
 //!               [--scene CHR:N [--role R] [--lip ID[:ROW]] | --line CHR:N [--role R]]
 //!               [--frames N] [--start F] [--out DIR] [--scale S] [--window]
@@ -17,7 +17,7 @@
 //! and lip-sync line come from the line files (the tutorial: --line TUB:49).
 //! Frames go to DIR/frame_NNNN.png, or to a window with --window.
 //!
-//!   bake_engine --data <BakeData dir> --battle CH:BT | other:N [--seed N]
+//!   kamimashita_engine --data <BakeData dir> --battle CH:BT | other:N [--seed N]
 //!
 //! --battle plays a battle with the battle rules and prints each card, the bar and the gauges; --seed is the
 //! starting state of the game's random numbers (which cards side 0 draws).
@@ -1279,7 +1279,7 @@ mod window {
             let win = Arc::new(
                 el.create_window(
                     Window::default_attributes()
-                        .with_title("Bakemonogatari Portable scene viewer")
+                        .with_title("Kamimashita Engine")
                         .with_inner_size(size),
                 )
                 .unwrap(),

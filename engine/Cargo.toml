@@ -1,5 +1,5 @@
 [package]
-name = "bake_engine"
+name = "kamimashita_engine"
 version = "0.1.0"
 edition = "2024"
 
