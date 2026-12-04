@@ -120,12 +120,14 @@ With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) besid
 
 - the talk line's voice, from the frame of `VOICE_START`, also when the command turns lip-sync off;
 - the `SE_PLAY` tones, from the common bank (`es_s_btl`) or the command side's character bank;
+- with `--battle`, side 0's button prompt tones, from `es_s_btl` ([battle-screen.md](battle-screen.md));
 - with `--battle`, the battle's BGM from frame 0, looped.
 
 `--window` plays the same sounds on the default sound device (`audio::Output`), each as the window draws its
 frame. How it sounds is not yet tested: test 41 ran it at volume 0 ([testing.md](testing.md)).
 
-Sounds are placed at 30 frames per second and resampled linearly. Shortcuts:
+Sounds are placed at 30 frames per second and resampled linearly. Each bank's `.phd` and `.pbd` are read once
+and kept; a tone is decoded each time it plays. Shortcuts:
 
 - every sound plays at full volume, centred: the tones' volume and pan, the BGM volume option and the queue's
   0x7F / 0x40 are not applied. Loud passages clip (0.1 % of the samples in a 900-frame render of the tutorial);

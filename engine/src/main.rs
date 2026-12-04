@@ -72,7 +72,12 @@ struct Data {
     font: PathBuf,
     names: HashMap<String, u32>,
     registry: Registry,
+    /// sound-effect banks read so far (`.phd`, `.pbd`), by name: a tone is decoded from them each time it plays
+    banks: std::sync::Mutex<HashMap<String, Bank>>,
 }
+
+/// A sound-effect bank's `.phd` and `.pbd`.
+type Bank = (Vec<u8>, Vec<u8>);
 
 impl Data {
     fn load(dir: &str) -> Data {
@@ -94,6 +99,7 @@ impl Data {
             font: dir.join("extract/PSP_GAME/USRDIR/rom/font/ESC_HGPMB.pgf"),
             names,
             registry: Registry::new(eboot),
+            banks: Default::default(),
         }
     }
     fn file(&self, id: u32) -> Vec<u8> {
@@ -521,9 +527,12 @@ impl Data {
             scene::Sound::File(id) => audio::adx(&self.file(id)),
             scene::Sound::Se { chr, id } => {
                 let name = chr.map_or("btl", |c| BATTLE[c]).to_lowercase();
-                let phd = self.named(&format!("rom/sound/sebank/es_s_{name}.phd"));
-                let (off, size, rate) = audio::tone(&phd, usize::try_from(id).ok()?)?;
-                let pbd = self.named(&format!("rom/sound/sebank/es_s_{name}.pbd"));
+                let mut banks = self.banks.lock().unwrap();
+                let (phd, pbd) = banks.entry(name).or_insert_with_key(|n| {
+                    let bank = |ext| self.named(&format!("rom/sound/sebank/es_s_{n}.{ext}"));
+                    (bank("phd"), bank("pbd"))
+                });
+                let (off, size, rate) = audio::tone(phd, usize::try_from(id).ok()?)?;
                 Some(audio::vag(pbd.get(off..off + size)?, rate))
             }
         }
@@ -1563,6 +1572,14 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         };
         let h = write_frames(a, data, &mut r, &mut sc, frames, name, &mut overlay);
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
+        // side 0's prompt tones (es_s_btl), on their frames of the scene
+        let tones = input.map_or(vec![], |p| hud::Prompt::landed(p).sounds());
+        heard.extend(
+            tones
+                .into_iter()
+                .filter(|&(t, _)| t < frames as f32)
+                .map(|(t, id)| (base + t as u32, scene::Sound::Se { chr: None, id })),
+        );
         n += frames;
     }
     write_audio(a, data, heard, n);
@@ -1686,11 +1703,12 @@ mod window {
         rounds: usize,
         starts: bool,
         banner: Option<hud::Banner>,
-        /// side 0's button prompt in the playing scene, whether its result went to the battle thread, and A and S
-        /// held (L and R)
+        /// side 0's button prompt in the playing scene, whether its result went to the battle thread, how many of
+        /// its tones have played, and A and S held (L and R)
         prompt: Option<hud::Prompt>,
         landed: mpsc::Sender<bool>,
         sent: bool,
+        played: usize,
         held: [bool; 2],
     }
 
@@ -1713,7 +1731,8 @@ mod window {
                 // nothing yet: the battle thread is still playing the CPU's turn, or the match is over
                 match self.ev.try_recv() {
                     Ok(Ev::Show(side, line, meters, banner, input)) => {
-                        (self.prompt, self.sent) = (input.map(hud::Prompt::new), false);
+                        (self.prompt, self.sent, self.played) =
+                            (input.map(hud::Prompt::new), false, 0);
                         let starts = line == ROUND_START_LINE;
                         self.screen.set(meters, starts);
                         self.rounds += starts as usize;
@@ -1789,6 +1808,17 @@ mod window {
             };
             let shown = hud::subtitle_page(&self.subtitle.0, line_t, self.subtitle.1);
             self.hud.draws(data, r, &v, shown, card)
+        }
+
+        /// The prompt's tones due by now that have not played yet.
+        fn tones(&mut self) -> Vec<i32> {
+            let t = self.start.elapsed().as_secs_f32() * 30.0;
+            let due: Vec<i32> = self.prompt.as_ref().map_or(vec![], |p| {
+                let s = p.sounds().into_iter().skip(self.played);
+                s.take_while(|s| s.0 <= t).map(|s| s.1).collect()
+            });
+            self.played += due.len();
+            due
         }
 
         fn key(&mut self, k: KeyCode, down: bool) {
@@ -1985,7 +2015,11 @@ mod window {
                     };
                     scene.advance_to(self.data, f);
                     // shortcut: a sound starts when the window draws its frame, so up to a frame late
-                    for s in scene.player.sounds.drain(..) {
+                    let tones = self.live.as_mut().map_or(vec![], |l| l.tones());
+                    let tones = tones
+                        .into_iter()
+                        .map(|id| scene::Sound::Se { chr: None, id });
+                    for s in scene.player.sounds.drain(..).chain(tones) {
                         if let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
                             o.play(p);
                         }
@@ -2049,6 +2083,7 @@ mod window {
             prompt: None,
             landed,
             sent: false,
+            played: 0,
             held: [false; 2],
         };
         let seed = args.seed;

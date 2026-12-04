@@ -375,12 +375,14 @@ pub fn sequence(class: u8, rng: &mut Rng) -> Vec<u32> {
 }
 
 /// A special's timed press (docs/battle-flow.md): the button (its key is button % 7: △ ○ ✕ □ L R L+R; 7 and up
-/// is the wide window), the frame it is due on, counted from the press scene's start, and the window's width.
+/// is the wide window), the frame it is due on, counted from the press scene's start, the window's width, and the
+/// press's number, 1–3 (the attacker's step, player+0x24, which FUN_000307c8 keeps at +0x60).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Press {
     pub button: i32,
     pub frame: i32,
     pub width: i32,
+    pub n: i32,
 }
 
 impl Press {
@@ -425,6 +427,7 @@ pub fn presses(table: &[u8], chr: usize) -> [Press; 3] {
         button: w(3 * p),
         frame: w(3 * p + 1),
         width: w(3 * p + 2),
+        n: p as i32 + 1,
     })
 }
 
@@ -621,6 +624,7 @@ mod tests {
             button: 1,
             frame: 240,
             width: 8,
+            n: 1,
         };
         assert_eq!(
             (
@@ -638,6 +642,7 @@ mod tests {
             button: 8,
             frame: 139,
             width: 70,
+            n: 3,
         };
         assert_eq!((w.key(), w.wide(), w.end()), (1, true, 209));
         assert_eq!(
@@ -661,7 +666,8 @@ mod tests {
             Press {
                 button: 1,
                 frame: 327,
-                width: 8
+                width: 8,
+                n: 3
             }
         );
     }

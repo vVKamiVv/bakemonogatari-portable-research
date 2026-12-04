@@ -115,12 +115,14 @@ pub struct Banner {
 }
 
 /// Side 0's button prompt (HUD +0x3C) during a scene: what it is asked to press, the frames of the buttons it
-/// landed and the frame it missed, from the scene's start.
+/// landed and the frame it missed, from the scene's start, and whether that miss came from the scene's end, not a
+/// key.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prompt {
     pub input: Input,
     pub hits: Vec<f32>,
     pub miss: Option<f32>,
+    pub late: bool,
 }
 
 impl Prompt {
@@ -129,6 +131,7 @@ impl Prompt {
             input,
             hits: vec![],
             miss: None,
+            late: false,
         }
     }
 
@@ -193,8 +196,27 @@ impl Prompt {
     /// The scene is over at frame t: a press or sequence not made by then has missed.
     pub fn over(&mut self, t: f32) {
         if self.result().is_none() {
-            self.miss = Some(t);
+            (self.miss, self.late) = (Some(t), true);
         }
+    }
+
+    /// The `es_s_btl` tones it plays, with their frames, in order. A press: each hit 4 + its number (5–7), or 23 in
+    /// the wide window, and a miss by key 8 (FUN_00072088). A sequence: each right button 24, a wrong one 25
+    /// (FUN_00071e50), then with 成功 46 or 失敗 47, 15 frames after it was decided (FUN_000727ec). A miss at the
+    /// scene's end plays no tone of its own: the game calls these only on a key.
+    pub fn sounds(&self) -> Vec<(f32, i32)> {
+        let (hit, miss) = match &self.input {
+            Input::Press(p) => (if p.wide() { 23 } else { 4 + p.n }, 8),
+            Input::Sequence(_) => (24, 25),
+        };
+        let mut s: Vec<_> = self.hits.iter().map(|&h| (h, hit)).collect();
+        s.extend(self.miss.filter(|_| !self.late).map(|m| (m, miss)));
+        if let (Input::Sequence(_), Some(r)) = (&self.input, self.result()) {
+            let decided = self.miss.or(self.hits.last().copied()).unwrap();
+            s.push((decided + 15.0, if r { 46 } else { 47 }));
+        }
+        s.sort_by(|a, b| a.0.total_cmp(&b.0));
+        s
     }
 }
 
@@ -722,6 +744,7 @@ mod tests {
             button: 1,
             frame: 240,
             width: 8,
+            n: 1,
         }));
         assert!(anims(&p, 200.0).is_empty());
         assert_eq!(anims(&p, 201.0), [(4, 0.0), (11, 0.0)]);
@@ -749,6 +772,7 @@ mod tests {
             button: 8,
             frame: 139,
             width: 70,
+            n: 3,
         }));
         w.key(1, 150.0);
         w.key(0, 151.0);
@@ -801,6 +825,18 @@ mod tests {
             anims(&l, 35.0),
             [(22, 35.0), (23, 35.0), (31, 48.0), (35, 5.0), (40, 5.0)]
         );
-        assert_eq!(Prompt::landed(p.input).hits, [240.0]);
+        assert_eq!(Prompt::landed(p.input.clone()).hits, [240.0]);
+        // tones (es_s_btl): press 1's hit 5, a wide hit 23 each time, a key miss 8, none for a miss at the end;
+        // a sequence's hits 24, its miss 25, then 失敗 47 or 成功 46 15 frames later
+        assert_eq!(p.sounds(), [(238.0, 5)]);
+        assert_eq!(w.sounds(), [(150.0, 23), (160.0, 23)]);
+        let mut q = Prompt::new(p.input.clone());
+        q.key(0, 236.0);
+        assert_eq!(q.sounds(), [(236.0, 8)]);
+        let mut q = Prompt::new(p.input);
+        q.over(241.0);
+        assert!(q.sounds().is_empty());
+        assert_eq!(s.sounds(), [(5.0, 24), (9.0, 25), (24.0, 47)]);
+        assert_eq!(l.sounds(), [(30.0, 24), (40.0, 24), (55.0, 46)]);
     }
 }

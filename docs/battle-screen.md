@@ -188,8 +188,10 @@ banners are hidden is not yet known.
     3 □ 7, 4 L 8, 5 R 9, 6 L+R 10) with its backing (11 for a face button, 12 for L or R, 13 for L+R). At 22 the
     rings show (`FUN_00072690`: 14 and 15, a ring closing in over 22 frames; the wide window's 21 instead, a red
     ring of 連打, "mash"). The result (`FUN_00072088`): a landed press plays 19 (the wide window's 20, 打) and
-    flashes 16 (17 for L or R, 18 for L+R) for 3 frames (`FUN_0007276c`), with sound effect 5 / 6 / 7 by the press
-    (0x17 for the wide window); a missed one plays sound effect 8. Either result hides the button and backing,
+    flashes 16 (17 for L or R, 18 for L+R) for 3 frames (`FUN_0007276c`), with sound effect 4 + the press's number
+    (5 / 6 / 7 for presses 1–3: the attacker's step, which `FUN_000307c8` keeps at +0x60), 0x17 for the wide window
+    on each landing press; a press missed by a key plays sound effect 8. A press not made at all plays none (the
+    calls come only from a key). Either result hides the button and backing,
     except in the wide window. In the wide window each further right press after the landing one plays 20 again
     (`FUN_00030efc` state 2). `FUN_000721f0` later hides all but 19 and 20; when it runs is not yet known, and the
     engine hides the rest when the press is decided or the window closes.
@@ -201,6 +203,9 @@ banners are hidden is not yet known.
     or 失敗 (48) plays frames 0–34 (sound effect 0x2E / 0x2F), the slots play 40–49 and the icons hide; when 47 or
     48 ends, all of it hides. When the game starts the sequence within the line's scene is not yet known; the engine
     shows it from the scene's first frame.
+  - The sound effects are tones of the common bank (bank 1, `es_s_btl`): each of these functions plays them with
+    `FUN_00006c4c(DAT_00174fb8, 1, id)` (read from the code). The engine plays them with the prompt
+    (`hud::Prompt::sounds`): in `--out`'s `audio.wav` and in `--window` ([testing.md](testing.md), test 42).
 
   **Checked** (test 39): live, KYM's timed presses show the button, the closing ring and the wide window's 連打 ring
   as the engine draws them at the same scene frames; the live combo's sequence (test 37's shots) shows its slots,
