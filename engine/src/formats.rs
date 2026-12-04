@@ -622,6 +622,8 @@ pub fn bsk_motions(d: &[u8]) -> Vec<Option<(u16, Vec<FaceKey>)>> {
 pub struct TalkLine {
     /// +0x08: 1-based index into the character's text file
     pub text: i16,
+    /// +0x0A: frames each of the subtitle's first two pages shows (FUN_00037264; -1 on texts of one page)
+    pub page: i16,
     /// +0x6E voice (index in the voice list), +0x70 lip-sync line, +0x72 mouth row
     pub voice: i16,
     pub lip: i16,
@@ -661,6 +663,7 @@ pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
         .map(|i| 4 + 0x7E * i)
         .map(|r| TalkLine {
             text: s(r, 0x08),
+            page: s(r, 0x0A),
             voice: s(r, 0x6E),
             lip: s(r, 0x70),
             row: s(r, 0x72),

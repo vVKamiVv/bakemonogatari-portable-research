@@ -61,6 +61,8 @@ const TALK_LINES: [u32; 12] = [
 const TALK_TEXT: [u32; 12] = [
     14272, 14269, 14274, 14275, 14277, 14270, 14268, 14273, 14276, 0, 14271, 14278,
 ];
+/// The system line a round starts with (slots 17/18): the screen shows its meters at once.
+const ROUND_START_LINE: usize = 8;
 const PSP_W: u32 = 480;
 const PSP_H: u32 = 272;
 
@@ -194,11 +196,24 @@ impl Data {
         arg: &str,
         seed: u32,
         me: &mut dyn battle::Me,
-        show: &mut dyn FnMut(usize, usize, hud::Meters),
+        show: &mut dyn FnMut(usize, usize, hud::Meters, Option<hud::Banner>),
     ) -> battle::Setup {
         let meters = |b: &battle::Battle| hud::Meters {
             bar: b.bar,
             gauge: b.gauge,
+        };
+        // a card's banner from its type factor (1.2 wins, 0.8 loses, else even) and its percent against the defender
+        let banner = |side: usize, l: &TalkLine, f: f32, against: usize| hud::Banner {
+            side,
+            kind: l.kind,
+            matchup: if f > 1.0 {
+                0
+            } else if f < 1.0 {
+                1
+            } else {
+                2
+            },
+            pct: l.against[against],
         };
         let eb = &self.registry.0;
         let s = battle::setup(eb, arg);
@@ -243,7 +258,7 @@ impl Data {
             usize::try_from(l.text - 1)
                 .ok()
                 .and_then(|t| text[side].get(t))
-                .map_or(String::new(), |t| t.replace('\n', " "))
+                .map_or(String::new(), |t| t.clone())
         };
         // FUN_0003e3a4, FUN_0003d58c: a CPU uses specials and counters only against KYM (player +0x5AC)
         let cpu_specials = s.chr[0] == 0 && s.chr[1] != 0 && s.models[1] != 29;
@@ -261,7 +276,7 @@ impl Data {
             let mut side = 1;
             println!("round {}", won[0] + won[1] + 1);
             // slots 17/18: the first attacker's system line 8
-            show(1, 8, meters(&b));
+            show(1, ROUND_START_LINE, meters(&b), None);
             while b.winner().is_none() {
                 // shortcut: a later round with both hands still empty ends at once (bar 0, so side 0 wins it); what
                 // the game does then is not checked
@@ -346,7 +361,7 @@ impl Data {
                         b.bar,
                         b.gauge[0],
                         b.gauge[1],
-                        text_of(side, l)
+                        text_of(side, l).replace('\n', " ")
                     );
                 };
                 if let Some(slot) = combo {
@@ -361,6 +376,7 @@ impl Data {
                             side,
                             card as usize + battle::first_card_line(s.chr[side]),
                             meters(&b),
+                            Some(banner(side, l, f, s.chr[side ^ 1])),
                         );
                         // shortcut: the combo stops at a win; the game's check there is not read yet
                         if b.winner().is_some() {
@@ -400,18 +416,26 @@ impl Data {
                 if let Some(slot) = slot {
                     let card = hands[side].play(slot).unwrap();
                     hands[side].refill(&mut rng);
-                    let f = b.play(side, line_of(side, card));
+                    let gauge = b.gauge;
+                    let l = line_of(side, card);
+                    let f = b.play(side, l);
                     say(side, card, "", f, &b);
-                    // slot 9: the defender's reply, its last system line (KYM 53, TUB 44)
+                    // the card moves the bar; the attacker's gauge rises with the reply (state 6)
                     show(
                         side,
                         card as usize + battle::first_card_line(s.chr[side]),
-                        meters(&b),
+                        hud::Meters {
+                            gauge,
+                            ..meters(&b)
+                        },
+                        Some(banner(side, l, f, s.chr[side ^ 1])),
                     );
+                    // slot 9: the defender's reply, its last system line (KYM 53, TUB 44)
                     show(
                         side ^ 1,
                         battle::first_card_line(s.chr[side ^ 1]) - 1,
                         meters(&b),
+                        None,
                     );
                 }
                 side ^= 1;
@@ -430,15 +454,14 @@ impl Data {
         s
     }
 
-    /// The text of battle character `chr`'s talk line `line` (line +0x08: a string of its text file, from 1).
-    fn line_text(&self, chr: usize, line: usize) -> String {
+    /// The text of battle character `chr`'s talk line `line` (line +0x08: a string of its text file, from 1), line
+    /// breaks kept, and its subtitle's page time (line +0x0A).
+    fn line_text(&self, chr: usize, line: usize) -> (String, i16) {
         let lines = talk_lines(&self.file(TALK_LINES[chr]));
-        let n = lines.get(line).map_or(0, |l| l.text);
+        let (n, page) = lines.get(line).map_or((0, -1), |l| (l.text, l.page));
         let text = strings(&self.file(TALK_TEXT[chr]));
-        usize::try_from(n - 1)
-            .ok()
-            .and_then(|t| text.get(t))
-            .map_or(String::new(), |t| t.replace('\n', " "))
+        let text = usize::try_from(n - 1).ok().and_then(|t| text.get(t));
+        (text.cloned().unwrap_or_default(), page)
     }
 
     /// Side 0's lip-sync line "ID[:ROW]": ID indexes the character's clipper list (registry categories 0x0C-0x15,
@@ -1208,6 +1231,9 @@ const TEXT_SET: usize = 200_000;
 /// of the font's pixels (fitted to a game frame: 0.83).
 const SUBTITLE_SIZE: f32 = 20.0;
 const SUBTITLE_AT: [f32; 2] = [240.0, 268.0];
+/// From one row (or column) of a text to the next, in font pixels: 26 screen pixels at the subtitle's size, fitted to
+/// a game frame of a two-row subtitle. shortcut: the card text's columns use it too, not yet checked in the game
+const LINE_PITCH: f32 = 31.2;
 /// The front card's text (FUN_00075444), written vertically. The game sets size 13; a game frame fits 0.65 of the
 /// font's pixels (13 / 20, not 13 / 24 as the subtitle), so 15.6 on the subtitle's size / 24 scale.
 const CARD_TEXT_SIZE: f32 = 15.6;
@@ -1299,20 +1325,23 @@ impl Hud {
         });
         let mut out = vec![];
         for it in items {
+            // a page's rows stack up from the line box's bottom; a card's columns go right to left, centred
             if it.file == hud::SUBTITLE {
-                self.text(
-                    data,
-                    r,
-                    subtitle,
-                    false,
-                    SUBTITLE_SIZE,
-                    SUBTITLE_AT,
-                    &mut out,
-                );
+                let pitch = LINE_PITCH * SUBTITLE_SIZE / 24.0;
+                for (k, row) in subtitle.split('\n').rev().enumerate() {
+                    let at = [SUBTITLE_AT[0], SUBTITLE_AT[1] - k as f32 * pitch];
+                    self.text(data, r, row, false, SUBTITLE_SIZE, at, &mut out);
+                }
                 continue;
             }
             if it.file == hud::CARD_TEXT {
-                self.text(data, r, card, true, CARD_TEXT_SIZE, it.at, &mut out);
+                let pitch = LINE_PITCH * CARD_TEXT_SIZE / 24.0;
+                let cols: Vec<&str> = card.split('\n').collect();
+                let right = it.at[0] + (cols.len() - 1) as f32 * pitch / 2.0;
+                for (k, col) in cols.into_iter().enumerate() {
+                    let at = [right - k as f32 * pitch, it.at[1]];
+                    self.text(data, r, col, true, CARD_TEXT_SIZE, at, &mut out);
+                }
                 continue;
             }
             self.load(data, r, it.file);
@@ -1346,8 +1375,8 @@ fn main() {
         }
         let mut shown = vec![];
         let mut me = battle::Auto(std::mem::take(&mut a.picks));
-        let setup = data.battle(&b, a.seed, &mut me, &mut |side, line, m| {
-            shown.push((side, line, m))
+        let setup = data.battle(&b, a.seed, &mut me, &mut |side, line, m, banner| {
+            shown.push((side, line, m, banner))
         });
         if a.out_given {
             render_battle(&mut a, &data, &setup, &shown);
@@ -1445,7 +1474,7 @@ fn render_battle(
     a: &mut Args,
     data: &Data,
     s: &battle::Setup,
-    shown: &[(usize, usize, hud::Meters)],
+    shown: &[(usize, usize, hud::Meters, Option<hud::Banner>)],
 ) {
     let (device, queue) = gpu();
     let mut r = render::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
@@ -1458,26 +1487,36 @@ fn render_battle(
         .into_iter()
         .collect();
     let mut hud = Hud::default();
-    for &(side, line, meters) in shown {
+    let mut screen = hud::Shown::default();
+    let mut round = 0;
+    for &(side, line, meters, banner) in shown {
         let left = a.frames.map_or(u32::MAX, |f| f.saturating_sub(n));
         if left == 0 {
             break;
         }
-        let subtitle = data.line_text(s.chr[side], line);
+        let (subtitle, page) = data.line_text(s.chr[side], line);
+        let starts = line == ROUND_START_LINE;
+        screen.set(meters, starts);
+        round += starts as usize;
         let frames = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line).min(left);
         let base = n;
         let name = |f| format!("frame_{:05}", base + f as u32);
-        // the battle screen over the scene, with the bar and gauges after its card
+        // the battle screen over the scene, its bar and gauges moving to the scene's values
         let mut overlay = |r: &mut render::Renderer, i: u32| {
             let t = (base + i) as f32;
+            screen.step();
             let v = hud::View {
-                meters,
+                meters: screen.meters,
+                under: screen.under,
                 chr: s.chr[0],
                 hand: None,
                 subtitle: !subtitle.is_empty(),
+                round: starts.then_some((round - 1, i as f32)),
+                banner: banner.map(|b| (b, i as f32)),
                 t,
             };
-            hud.draws(data, r, &v, &subtitle, "")
+            let shown = hud::subtitle_page(&subtitle, i as f32, page);
+            hud.draws(data, r, &v, shown, "")
         };
         let h = write_frames(a, data, &mut r, &mut sc, frames, name, &mut overlay);
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
@@ -1548,7 +1587,7 @@ mod window {
 
     /// What the battle thread sends: a (side, talk line) scene to show, or side 0's turn.
     enum Ev {
-        Show(usize, usize, hud::Meters),
+        Show(usize, usize, hud::Meters, Option<hud::Banner>),
         Ask(Ask),
     }
 
@@ -1583,10 +1622,16 @@ mod window {
         cursor: usize,
         /// the battle screen: its files, the bar and gauges of the scene playing, when it appeared
         hud: Hud,
-        meters: hud::Meters,
+        screen: hud::Shown,
         shown: Instant,
-        /// the playing line's text
-        subtitle: String,
+        /// frames `screen` has stepped since the line started
+        stepped: u32,
+        /// the playing line's text and its page time
+        subtitle: (String, i16),
+        /// rounds started, whether the playing line starts one, and its card's banner
+        rounds: usize,
+        starts: bool,
+        banner: Option<hud::Banner>,
     }
 
     impl Live {
@@ -1596,15 +1641,18 @@ mod window {
             if f >= self.len && self.ask.is_none() {
                 // nothing yet: the battle thread is still playing the CPU's turn, or the match is over
                 match self.ev.try_recv() {
-                    Ok(Ev::Show(side, line, meters)) => {
-                        self.meters = meters;
+                    Ok(Ev::Show(side, line, meters, banner)) => {
+                        let starts = line == ROUND_START_LINE;
+                        self.screen.set(meters, starts);
+                        self.rounds += starts as usize;
+                        (self.starts, self.banner) = (starts, banner);
                         self.subtitle = data.line_text(self.setup.chr[side], line);
                         // end the last line on its last frame, as --out does, whichever frames were drawn
                         sc.advance_to(data, self.len - 1);
                         sc.now = self.len - 1;
                         let (s, rng, speaker) = (&self.setup, &mut self.rng, &mut self.speaker);
                         self.len = start_line(sc, data, s, rng, speaker, side, line) as i32;
-                        (self.start, f) = (Instant::now(), 0);
+                        (self.start, f, self.stepped) = (Instant::now(), 0, 0);
                     }
                     Ok(Ev::Ask(ask)) => {
                         self.cursor = (0..3).find(|&i| ask.0[i].is_some()).unwrap_or(0);
@@ -1625,14 +1673,27 @@ mod window {
                 .map(|(hand, _, _)| (hand.clone().map(|c| c.map(|c| c.kind)), self.cursor));
             let card = self.ask.as_ref().and_then(|a| a.0[self.cursor].as_ref());
             let card = card.map_or("", |c| &c.text);
+            let line_t = self.start.elapsed().as_secs_f32() * 30.0;
+            // one step per line frame from its start, as --out does, so a line's load time is not stepped
+            let now = line_t as u32 + 1;
+            for _ in self.stepped..now {
+                self.screen.step();
+            }
+            self.stepped = self.stepped.max(now);
             let v = hud::View {
-                meters: self.meters,
+                meters: self.screen.meters,
+                under: self.screen.under,
                 chr: self.setup.chr[0],
                 hand,
-                subtitle: !self.subtitle.is_empty(),
+                subtitle: !self.subtitle.0.is_empty(),
+                round: self
+                    .starts
+                    .then_some((self.rounds.saturating_sub(1), line_t)),
+                banner: self.banner.map(|b| (b, line_t)),
                 t: self.shown.elapsed().as_secs_f32() * 30.0,
             };
-            self.hud.draws(data, r, &v, &self.subtitle, card)
+            let shown = hud::subtitle_page(&self.subtitle.0, line_t, self.subtitle.1);
+            self.hud.draws(data, r, &v, shown, card)
         }
 
         fn key(&mut self, k: KeyCode) {
@@ -1677,7 +1738,7 @@ mod window {
                     c.kind,
                     c.factor,
                     if combos.contains(&i) { " combo" } else { "" },
-                    c.text
+                    c.text.replace('\n', " ")
                 );
             }
         }
@@ -1831,9 +1892,13 @@ mod window {
             ask: None,
             cursor: 0,
             hud: Hud::default(),
-            meters: hud::Meters::default(),
+            screen: hud::Shown::default(),
             shown: Instant::now(),
-            subtitle: String::new(),
+            stepped: 0,
+            subtitle: (String::new(), -1),
+            rounds: 0,
+            starts: false,
+            banner: None,
         };
         let seed = args.seed;
         std::thread::scope(|s| {
@@ -1842,8 +1907,8 @@ mod window {
                     ev: ev_tx.clone(),
                     pick: pick_rx,
                 };
-                data.battle(arg, seed, &mut me, &mut |side, line, m| {
-                    let _ = ev_tx.send(Ev::Show(side, line, m));
+                data.battle(arg, seed, &mut me, &mut |side, line, m, banner| {
+                    let _ = ev_tx.send(Ev::Show(side, line, m, banner));
                 });
             });
             run(args, data, Some(live));

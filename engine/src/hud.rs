@@ -1,12 +1,13 @@
 //! The battle screen (docs/battle-screen.md): the bar, both gauges, the bar-tip icon and side 0's hand, as sprite
 //! animations of the game's own HUD files at the frames the HUD widgets set. Side 0 is the player's side.
-//! shortcut: the round titles, the button prompts, the matchup banner and the name plates are not
-//! drawn; values jump to their new value at a scene's start instead of easing in
+//! shortcut: the button prompts, the rock-paper-scissors, the combo counter and the name plates are not drawn
 
 /// The bar strip and combo counter (ID13707), the gauges (ID13713), the hand cards (ID13711).
 const BAR: u32 = 13707;
 const GAUGES: u32 = 13713;
 const CARDS: u32 = 13711;
+/// The round titles (ID13709): anim 0 "×", 1–3 壹/貳/參試合目, 4 開始, 5 the letterbox.
+const ROUND: u32 = 13709;
 /// Not a file: where the subtitle (the playing line's text) is drawn among the sprites.
 pub const SUBTITLE: u32 = 0;
 /// Not a file: the front card's text, a column whose centre line's top is at `at`.
@@ -23,14 +24,103 @@ pub struct Meters {
     pub gauge: [i32; 2],
 }
 
+/// The meters as the screen shows them, one frame at a time. A changed bar waits 30 frames (FUN_00036830), then
+/// the battle moves it there in 30 (FUN_00037114) and the bar widget follows it, a fifth of the way each frame
+/// (FUN_0006f4e0, FUN_0006eef4). Each gauge moves at most 10 a frame (FUN_0007373c).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shown {
+    target: Meters,
+    /// the battle's bar: frames until its move starts, frames left of it, where it started, how far it goes
+    wait: i32,
+    left: i32,
+    start: i32,
+    change: i32,
+    bar: i32,
+    /// the bar widget's blend from `from` to the battle's bar
+    from: i32,
+    blend: f32,
+    /// what the screen shows
+    pub meters: Meters,
+    /// per gauge, the last value under 500 it showed: ring 1 keeps that frame above 500 (FUN_00073d4c)
+    pub under: [i32; 2],
+}
+
+impl Shown {
+    /// New meters; `jump` (a round's start) shows them at once.
+    pub fn set(&mut self, m: Meters, jump: bool) {
+        if jump {
+            *self = Shown {
+                target: m,
+                bar: m.bar,
+                blend: 1.0,
+                meters: m,
+                under: m.gauge.map(|g| g.min(499)),
+                ..Default::default()
+            };
+        } else {
+            if m.bar != self.target.bar {
+                self.wait = 30;
+            }
+            self.target = m;
+        }
+    }
+
+    /// One frame on.
+    pub fn step(&mut self) {
+        if self.wait > 0 {
+            self.wait -= 1;
+            if self.wait == 0 {
+                (self.start, self.change, self.left) = (self.bar, self.target.bar - self.bar, 30);
+            }
+        } else if self.left > 0 {
+            self.left -= 1;
+            let bar = self.start + self.change * ((30 - self.left) * 100 / 30) / 100;
+            self.bar = bar.clamp(-1000, 1000);
+            // the widget blends again from what it shows
+            self.from = self.meters.bar;
+            if self.meters.bar != self.bar {
+                self.blend = 0.0;
+            }
+        }
+        if self.blend < 1.0 {
+            self.blend = (self.blend + 0.2).min(1.0);
+            let b = self.bar as f32 * self.blend + self.from as f32 * (1.0 - self.blend);
+            self.meters.bar = b as i32;
+        }
+        for k in 0..2 {
+            let g = &mut self.meters.gauge[k];
+            *g += (self.target.gauge[k] - *g).clamp(-10, 10);
+            if *g < 500 {
+                self.under[k] = *g;
+            }
+        }
+    }
+}
+
+/// A card's matchup banner (FUN_00075f50): the attacker's side, its card's type, the type matchup (0 wins ×1.2,
+/// 1 loses ×0.8, 2 draws) and the card's percent against the defender's character (line +0x28.., 100 = even).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Banner {
+    pub side: usize,
+    pub kind: i16,
+    pub matchup: usize,
+    pub pct: i16,
+}
+
 /// What the screen shows: the meters, side 0's battle character, side 0's hand while it chooses (each card's
 /// type and the cursor), and `t`, frames since the HUD appeared (for its looping animations).
 pub struct View {
     pub meters: Meters,
+    /// per gauge, the last value under 500 shown (`Shown::under`)
+    pub under: [i32; 2],
     pub chr: usize,
     pub hand: Option<([Option<i16>; 3], usize)>,
     /// whether a line's text is shown
     pub subtitle: bool,
+    /// the round (0-based) and frames since it started
+    pub round: Option<(usize, f32)>,
+    /// the playing card's banner and frames since the card
+    pub banner: Option<(Banner, f32)>,
     pub t: f32,
 }
 
@@ -50,6 +140,34 @@ fn item(file: u32, anim: usize, frame: f32) -> Item {
         frame,
         at: [0.0; 2],
     }
+}
+
+/// The subtitle's page `frames` into its line (FUN_00022320 splits, FUN_000214b0 turns the pages): the text splits
+/// at every second line break into at most 3 pages (the rest is dropped); each page but the last shows for `time`
+/// frames (line +0x0A, 12 when 0 or less) and one more, as the counter must pass it.
+pub fn subtitle_page(text: &str, frames: f32, time: i16) -> &str {
+    let (mut pages, mut start, mut breaks) = (vec![], 0, 0);
+    for (i, c) in text.char_indices() {
+        if c == '\n' {
+            breaks += 1;
+            if breaks == 2 {
+                pages.push(&text[start..i]);
+                (start, breaks) = (i + 1, 0);
+                if pages.len() == 3 {
+                    break;
+                }
+            }
+        }
+    }
+    if pages.len() < 3 && start < text.len() {
+        pages.push(&text[start..]);
+    }
+    let time = if time <= 0 { 12.0 } else { time as f32 };
+    let page = (frames.max(0.0) / (time + 1.0)) as usize;
+    pages
+        .get(page.min(pages.len().saturating_sub(1)))
+        .copied()
+        .unwrap_or("")
 }
 
 /// A loop over frames s..e−1 (FUN_0006bb64), `t` frames in.
@@ -77,9 +195,8 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         match g {
             ..500 => out.push(item(GAUGES, base, (g.max(0) * 180 / 500) as f32)),
             500..1000 => {
-                // shortcut: ring 1 keeps the frame of the last value under 500 the gauge passed (it rises by 10 a
-                // frame); 499 is used
-                out.push(item(GAUGES, base, (499 * 180 / 500) as f32));
+                let u = v.under[side].clamp(0, 499);
+                out.push(item(GAUGES, base, (u * 180 / 500) as f32));
                 let f = ((g * 180 - 90000) / 500) as f32 + 1.0;
                 out.push(item(GAUGES, base + 1, f.min(180.0)));
             }
@@ -114,6 +231,28 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             ..item(CARD_TEXT, 0, 0.0)
         });
     }
+    // FUN_00075f50: the matchup banner, each part played once from the card and held on its last frame (faded
+    // out). Side 1's: the type icon (anim 14 + 6 × type, frames 0–48), 属性 (54) with ○ / ✕ / △ (55–57) and 相性
+    // (58) with above / below 100 (59 / 60), frames 0–54; at exactly 100 相性 is hidden. Side 0's are the same
+    // parts on the left: icon 13 + 6 × type (it flies from the hand, 66 frames) and anims 46–52.
+    // shortcut: side 0's parts start with its hand's play animation (FUN_000751b8); they are started at the card
+    if let Some((b, t)) = v.banner {
+        let (icon, end, base) = if b.side == 0 {
+            (13, 65.0, 46)
+        } else {
+            (14, 48.0, 54)
+        };
+        if let Ok(k @ 0..=2) = usize::try_from(b.kind) {
+            out.push(item(CARDS, icon + 6 * k, t.min(end)));
+        }
+        let f = t.min(54.0);
+        out.push(item(CARDS, base, f));
+        out.push(item(CARDS, base + 1 + b.matchup.min(2), f));
+        if b.pct != 100 {
+            out.push(item(CARDS, base + 4, f));
+            out.push(item(CARDS, base + if b.pct > 100 { 5 } else { 6 }, f));
+        }
+    }
     // the bar-tip icon: anims 1.. drawn at anim 0's node, which the bar's frame moves (FUN_0006eccc)
     let icon = ICONS[v.chr];
     if icon != 0 {
@@ -123,6 +262,13 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             ..item(icon, 1, looped(v.t, 0.0, 16.0))
         });
     }
+    // FUN_000710c0 (story battles): the round's title for 30 frames, then 開始 for 30, over the letterbox; shown,
+    // not played, so each stays on frame 0 (FUN_00070e94). A free battle opens with "×" first (not reachable here)
+    if let Some((round, t)) = v.round.filter(|r| r.1 < 60.0) {
+        let anim = if t < 30.0 { round.min(2) + 1 } else { 4 };
+        out.push(item(ROUND, anim, 0.0));
+        out.push(item(ROUND, 5, 0.0));
+    }
     out
 }
 
@@ -130,13 +276,93 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
 mod tests {
     use super::*;
 
+    /// The bar waits 30 frames, moves for 30 and the widget lands 4 frames after the battle's value; gauges step 10.
+    #[test]
+    fn meters_ease() {
+        let mut s = Shown::default();
+        s.set(
+            Meters {
+                bar: 300,
+                gauge: [25, 0],
+            },
+            false,
+        );
+        let mut bars = vec![];
+        for _ in 0..70 {
+            s.step();
+            bars.push(s.meters.bar);
+        }
+        assert!(bars[..30].iter().all(|&b| b == 0));
+        // frame 31: the battle's bar is 300 × 3 / 100 = 9, the widget shows a fifth of it
+        assert_eq!(bars[30], 1);
+        assert!(bars.windows(2).all(|w| w[0] <= w[1]));
+        assert!(bars[58] < 300);
+        assert_eq!(bars[63], 300);
+        assert_eq!(s.meters.gauge, [25, 0]);
+        // a round's start jumps
+        s.set(Meters::default(), true);
+        assert_eq!(s.meters, Meters::default());
+    }
+
+    #[test]
+    fn meters_ease_as_live() {
+        // testing.md test 35: the tutorial's second card moves the bar from -302 to 50; the bar widget's value on
+        // each frame of the move, read from the game
+        let mut s = Shown::default();
+        s.set(
+            Meters {
+                bar: -302,
+                gauge: [0, 0],
+            },
+            true,
+        );
+        s.set(
+            Meters {
+                bar: 50,
+                gauge: [0, 0],
+            },
+            false,
+        );
+        let shown: Vec<i32> = (0..64)
+            .map(|_| {
+                s.step();
+                s.meters.bar
+            })
+            .collect();
+        let game = [
+            -300, -296, -290, -283, -275, -266, -257, -247, -237, -226, -216, -205, -194, -183,
+            -171, -160, -149, -137, -125, -114, -102, -90, -79, -67, -55, -44, -32, -20, -9, 2, 14,
+            26, 38, 50,
+        ];
+        assert!(shown[..30].iter().all(|&b| b == -302));
+        assert_eq!(shown[30..], game);
+    }
+
+    #[test]
+    fn subtitle_pages() {
+        let t = "a\nb\nc\nd\ne";
+        assert_eq!(subtitle_page(t, 0.0, 10), "a\nb");
+        assert_eq!(subtitle_page(t, 10.0, 10), "a\nb");
+        assert_eq!(subtitle_page(t, 11.0, 10), "c\nd");
+        assert_eq!(subtitle_page(t, 500.0, 10), "e");
+        // no time: 12 frames a page; two rows are one page
+        assert_eq!(subtitle_page(t, 13.0, -1), "c\nd");
+        assert_eq!(subtitle_page("a\nb", 500.0, -1), "a\nb");
+        // past three pages the text is dropped
+        assert_eq!(subtitle_page("1\n2\n3\n4\n5\n6\n7", 500.0, 1), "5\n6");
+        assert_eq!(subtitle_page("", 0.0, 1), "");
+    }
+
     #[test]
     fn meters_pick_frames() {
         let view = |bar, gauge| View {
             meters: Meters { bar, gauge },
+            under: [499; 2],
             chr: 0,
             hand: None,
             subtitle: false,
+            round: None,
+            banner: None,
             t: 0.0,
         };
         let it = items(&view(0, [104, 500]), |_, _, _, _| [240.0, 15.0]);
@@ -156,9 +382,12 @@ mod tests {
     fn card_text_sits_above_the_front_cards_node() {
         let v = View {
             meters: Meters::default(),
+            under: [0; 2],
             chr: 9,
             hand: Some(([Some(0), None, None], 0)),
             subtitle: false,
+            round: None,
+            banner: None,
             t: 0.0,
         };
         let it = items(&v, |id, _, _, node| match (id, node) {

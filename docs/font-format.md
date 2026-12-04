@@ -64,8 +64,10 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   fits 0.65, 13 / 20 ([vertical text](#vertical-text)), so one rule for both is not yet known.
 - **Subtitle** ([battle-screen.md](battle-screen.md)): centred on x 240. The line box's bottom is at y 268, so the
   baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with a black outline. The engine draws the
-  outline one font pixel wide; its exact width in the game is not yet known. The game types the text out one
-  character at a time; the engine shows it whole from the scene's start. The engine skips characters the font lacks.
+  outline one font pixel wide; its exact width in the game is not yet known. The text is not typed out:
+  it shows in pages of two rows, each page whole, its rows stacked up from the line box's bottom, 26 pixels apart
+  (fitted, test 33; the page timing is in [battle-screen.md](battle-screen.md#other-widgets-read)).
+  The engine skips characters the font lacks.
 - **Vertical text** (the hand's card text; see below).
 
 ## Vertical text
@@ -109,7 +111,9 @@ characters itself.
   (13 / 20), not 13 / 24 as the subtitle's rule would give (see [testing.md](testing.md), test 32). Where the size
   becomes a scale is not yet known.
 
-`Font::column` in `engine/src/pgf.rs` sets a column this way.
+`Font::column` in `engine/src/pgf.rs` sets a column this way. How the game sets a card text with line breaks is
+not yet known; the engine sets one column per row, right to left, centred on the node, 31.2 font pixels apart (20.3
+screen pixels at 0.65; the subtitle's row pitch, `LINE_PITCH` in `main.rs`; not yet checked in the game).
 
 The table and glyph layout follows PPSSPP's PGF reader (`Core/Font/PGF.cpp`), checked against this file. The
 engine's reader is written from that description.

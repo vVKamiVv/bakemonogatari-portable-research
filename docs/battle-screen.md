@@ -2,11 +2,12 @@
 
 The battle screen is drawn from sprite files in the [`#AMA` format](sprite-format.md). They are unnamed files of
 the `menu` group. A HUD manager plays their animations and sets their frames from the battle's values. The engine
-draws the bar, the gauges, the bar-tip icon and the hand (`engine/src/hud.rs`), and the subtitle and the front card's
-text with the game's font ([font-format.md](font-format.md), checked in tests 31 and 32).
+draws the bar, the gauges, the bar-tip icon, the hand, the round title and the matchup banner (`engine/src/hud.rs`),
+and the subtitle and the front card's text with the game's font ([font-format.md](font-format.md), checked in tests
+31–33).
 
 Found from the EBOOT (module addresses, base 0x08804000 at run time). Marks: **checked** = compared with a frame
-of the running game ([testing.md](testing.md), tests 30–32, 2026-12-04); **read** = read in the decompiled code, not yet
+of the running game ([testing.md](testing.md), tests 30–35, 2026-12-04); **read** = read in the decompiled code, not yet
 checked in the game.
 
 ## Files
@@ -51,8 +52,13 @@ The battle's bar (battle +0x44, −1000 to 1000) drives two animations of ID1370
 - anim 1: the fill. Its frame is (bar + 1000) × 200 / 2000, with the bar negated when the player is side 1
   (**checked** at bar 0).
 
-The battle eases the bar to a new value over 30 frames (`FUN_00037114`) and the widget eases after it in 5 more
-(read). When battle +100 is set, the strip shakes by ±2 pixels for 10 frames (read).
+**Moving** (read; checked live, [testing.md](testing.md) test 35; the engine does this, `hud::Shown`). When a card
+is played, `FUN_00036830` sets a wait of 30 frames (battle +0x60). When it runs out, `FUN_0003a2bc` takes the push: from the bar's value (+0x4C) by the push (+0x54) over
+30 frames (+0x5C). Each frame `FUN_00037114` sets the bar to start + push × ((30 − frames left) × 100 / 30) / 100, in
+integers, and hands it to the widget. The widget (`FUN_0006f4e0`, `FUN_0006eef4`) blends from what it shows to that
+value, a fifth more each frame, starting again whenever the value changes. So the shown bar starts moving 30 frames
+after the card and settles about 34 frames later. When battle +100 is set, the strip shakes by ±2 pixels for 10
+frames (read).
 
 **Bar-tip icon** (the player side's icon file): its anim 0 is an invisible node whose frame is the bar's frame, so
 it moves along the bar ((60, 15) at frame 0, (240, 15) at 100, (420, 15) at 200). Anims 1–14 are drawn at that node
@@ -80,8 +86,9 @@ ID13713 (`FUN_00073d4c`, called with each new gauge value): anims 0–2 are the 
 | 1000 | the full glow, looping frames 20–108 |
 
 **Checked**: gauge 104 shows a small orange arc and 500 a green half ring, as in the game. Ring 1 keeps the frame of
-the last value under 500 that the shown value passed. The shown value moves 10 a frame towards the gauge, playing
-sound effect 0x14 when it rises and 0x15 when it falls (read).
+the last value under 500 that the shown value passed. The shown value (widget +0x28) moves at most 10 a frame towards
+the gauge (+0x20), playing sound effect 0x14 when it rises and 0x15 when it falls (`FUN_0007373c`, read). The
+attacker's gauge rises when the defender's reply starts (state 6), not with the card. The engine follows both rules.
 
 Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**:
 壹 and 敵 in the tutorial). With a full gauge the player's label is hidden and anim 12, a △ glow, loops frames
@@ -114,33 +121,52 @@ in x, drawn at 0.65 of the font's pixels (fitted). The engine draws the front ca
 it as a combo (or a counter-capable card), ✕ puts the front card back and draws a new one, ending the turn with no
 card, △ starts a special. Up hides or shows the HUD, down the subtitle.
 
-**Matchup banner** (read): after the player's card, the big type icon (anims 13 / 19 / 25, frames 10–64), then
-anims 46–53: 47 win ×1.2, 48 lose ×0.8, 49 draw; 51 / 52 when the line's against-percent is above / below 100.
-The other side's card uses anims 54–61 and icons 14 / 20 / 26 (`FUN_00075f50`). In the game it shows, for example,
-石 and 紙 with "属性: ✕" and "相性: ○" (**checked**: it appears after a card; its frames are not yet compared).
+**Matchup banner**: `FUN_00069de4` → `FUN_00075f50`, called when a card is played (read). For the other side's card
+(side 1 in a CPU battle) it plays, once each from frame 0 and then holding the last frame:
+
+- the type icon, anim 14 + 6 × type (14 石, 20 鋏, 26 紙), frames 0–48;
+- 属性, anim 54, and the type matchup: 55 ○ (wins, ×1.2), 56 ✕ (loses, ×0.8), 57 △ (even), frames 0–54. A
+  defender with no card counts as a win;
+- 相性, anim 58, and 59 / 60 when the card's percent against the defender's character (line +0x28, +0x2E, … by
+  character) is above / below 100, frames 0–54. At exactly 100, anims 58 and 61 are hidden.
+
+The parts fade in over about 10 frames and out by frame 54; the type icon stops at frame 48 of 56, still visible.
+When the player's card is played, `FUN_00075f50` only stores the lines. The hand's state machine plays the player's
+own set on the left: icon 13 + 6 × type, which flies from the hand to the banner over 66 frames, and anims 46–53
+(`FUN_000751b8` starts the icon, frames 0–9; where 46–53 start is not yet found). In the game it shows, for example,
+石 and 紙 with "属性: ✕" and "相性: ○" (**checked**: it appears after a card; its frames are not yet compared). The
+engine draws the attacker's banner (side 0's or side 1's set) during its card or combo scene, started at the card.
+How long the game keeps the icon is not yet known.
 
 ## Other widgets (read)
 
-- **Round title** (`FUN_000710c0`): in a free battle "×" with both player cards for 30 frames, then
-  壹/貳/參試合目 for 30 frames, then 開始 for 30, each with sound effect 0x1C. These animations are shown, not played,
-  so each shows its frame 0.
+- **Round title** (`FUN_000710c0`, from `FUN_00043398` at each round's start): in a free battle (setup words 7
+  and 8, chapter and other battle, both −1) "×" with both player cards for 30 frames, then 壹/貳/參試合目 for 30
+  frames, then 開始 for 30, each over the letterbox (anim 5) and with sound effect 0x1C. Other battles start at the
+  round's title. These animations are shown, not played (`FUN_00070e94` only counts down), so each stays on its
+  frame 0, a full-screen colour card. **Checked** (test 34): shot 42 of test 30 is the olive 壹試合目 card with the
+  letterbox, as the engine draws it. The engine draws the title, then 開始, over the first 60 frames of each
+  round's start line; it does not draw the free battle's "×".
 - **Combo counter** (`FUN_0006f438`): ID13707 anim 4 連 with anims 15 + n (壹…) for n + 1, anim 25 拾; 300 pixels
   to the right for the other side. Anim 2 frames the combo: in 0–9, loop 10–19, out 20–29.
 - **Button prompts** (ID13659, `FUN_0007203c`): a timed press shows its button 39 frames ahead (code 0 △ anim 6,
   1 ○ 4, 2 ✕ 5, 3 □ 7, 4–6 L / R / L+R 8–10) and its timing rings 14 + 15 at 22 frames (21 for the wide window);
   a hit shows anim 19 (20). A combo's button sequence uses slots 22–26 and icons 27–31; 成功 / 失敗 are anims 47 / 48.
   The 12-press race uses anims 51–73.
-- **Subtitle**: the played line's text at (240, 268), size 20, white with a black outline, typed out at line +0x0A
-  frames per character (12 when 0 or less) (`FUN_00037264`, `FUN_0003736c`). (240, 268) is the centre of the line
-  box's bottom edge. Drawn at size / 24 of the font's pixels: a scale of 0.83 matches a game frame (**checked**,
-  test 31). The engine draws it in `--battle --out` and `--battle --window` over each scene whose line has text (the
-  round-start line and some replies have none). It shows the whole text from the scene's start; the typewriter
-  effect is not yet drawn.
+- **Subtitle**: the played line's text at (240, 268), size 20, white with a black outline (`FUN_00037264`,
+  `FUN_0006d880`). (240, 268) is the centre of the line box's bottom edge. Drawn at size / 24 of the font's pixels:
+  a scale of 0.83 matches a game frame (**checked**, test 31). It is not typed out. The text keeps its line breaks:
+  it splits at every second break into at most 3 pages (`FUN_00022320`; the rest is dropped). Each page but the
+  last shows for line +0x0A frames and one more, 12 when +0x0A is 0 or less (`FUN_0006d92c`, `FUN_000214b0`).
+  In the line files, 3,555 of the 3,567 texts of one or two rows have +0x0A = −1, and 181 of the 182 longer ones
+  60–270. A page's rows are centred and stack upwards from the line box's bottom, 26 pixels apart (fitted, test
+  33). The engine draws it in `--battle --out` and `--battle --window` over each scene whose line has text (the
+  round-start line and some replies have none).
 - **Match end** (`FUN_00035a84`): 壹 / 貳 or 敵 by the winner, with 勝者.
 
 ## Not yet known
 
-- The rock-paper-scissors widget's animations, and when the versus intro appears.
-- Where the text size becomes a scale (the card text fits 13 / 20, the subtitle 20 / 24), the subtitle's timing,
-  and which sound each effect number is.
-- Whether the round title really stays on frame 0.
+- The rock-paper-scissors widget's animations.
+- Where the text size becomes a scale (the card text fits 13 / 20, the subtitle 20 / 24), the rows' spacing in
+  the code, and which sound each effect number is.
+- Where the player's banner (anims 46–53) starts in the hand's state machine, and when the banners are hidden.

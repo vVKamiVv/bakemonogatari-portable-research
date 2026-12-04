@@ -35,6 +35,7 @@ A line file is a u32 count, then 0x7E-byte records (`FUN_0004adb0`):
 | 0x00 | 2 × u8 | story order |
 | 0x04 | 4 × s8 | alphabetical order (the in-game line list; the English patch rewrites it) |
 | 0x08 | s16 | text: 1-based index in the text file |
+| 0x0A | s16 | subtitle page time: frames each page of the text but the last shows (12 when 0 or less), −1 on most texts of one or two rows (`FUN_00037264`; [battle-screen.md](battle-screen.md#other-widgets-read)) |
 | 0x20 | s16 | the patch tool calls it the type (paper/rock/scissors); the battle's type matchup uses +0x12 instead ([battle-flow.md](battle-flow.md#the-rules)) |
 | 0x6A, 0x6C | s16 | rows of `RANDOM_MOTION`'s default-category tables ID08180 (side 0) and ID08188 (side 1), −1 none; they become player +0x64 / +0x68 ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)). TUB line 8: (5, −1), read live |
 | 0x6E | s16 | voice: index in the 4,020-entry voice list, registry category 0 (ID array at address 0x168358, EBOOT file offset 0x168418; [audio-format.md](audio-format.md#the-file-registrys-sound-categories)) |
