@@ -20,13 +20,9 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   drops them with the scene; whether the game carries them into the next scene is not yet known. Check: in the
   test PPSSPP, enter a combo's last button in its scene's last frames and watch the next scene.
 - **Volume.** The pan is settled: every sound plays centred, in the game and the engine (test 49). Test 48 measured the game's levels and the engine now plays them: stereo ADX at full level,
-  mono ADX at −3 dB a side, `es_s_btl` tones at word 8 / 8192 ([audio-format.md](audio-format.md#levels)). Still
-  open:
-  - the nine character banks other than KYM's and TUB's (tests 49–51) were not measured; the engine uses word 8 /
-    8192 for them too. Swapping characters into the tutorial battle loads them, but their banks then start an
-    effect only about once a minute (test 51). Check: test 50's recording in a real battle with those
-    characters (a later chapter's save);
-  - the volume options: all three are taken at their default, 100. Check: set an option lower, record, and fit.
+  mono ADX at −3 dB a side, every bank's tones at word 8 / 8192, the character banks included (tests 48–52;
+  [audio-format.md](audio-format.md#levels)). Still open: the volume options, all three taken at their default,
+  100. Check: set an option lower, record, and fit.
 
 ## Start screen and match end
 

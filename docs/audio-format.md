@@ -61,7 +61,7 @@ A tone is 24 words. Tone i is sound id i of `SE_PLAY`.
 |---|---|
 | 0 | sample index in `PPVA` |
 | 5 | 127 in the tones seen; meaning not yet known |
-| 8 | volume: the game plays the tone at word 8 / 8192 on each side ([Levels](#levels), tests 48 and 49). It varies per tone: 1500, 2000, 3200 and 4000 in `es_s_btl`, 500 to 4000 in the character banks |
+| 8 | volume: the game plays the tone at word 8 / 8192 on each side ([Levels](#levels), tests 48–52). It varies per tone: 1500, 2000, 3200 and 4000 in `es_s_btl`, 500 to 4000 in the character banks |
 | 9 | 64 in every tone of the 13 banks: a centred pan (left and right measured equal, test 49) |
 | 10–12 | for example (3200, 64, 64). Meaning not yet known |
 | 16, 17 | 12, 12 |
@@ -154,14 +154,14 @@ the battle plays. The gain is the factor on each side that best fits the source 
 | `es_s_kym` tone 23 (4000), again | 0.482 | −6.3 | 80 % (test 50) |
 | `es_s_btl` tone 14 (word 8 = 1500); tones 19 and 1 (3200) | 0.183; 0.391, 0.398 | −14.8; −8.2, −8.0 | 100 %; 88 % and 84 % (test 50) |
 | `es_s_sys` tone 1 (4000), tone 3 (3200) | 0.488, 0.391 | −6.2, −8.2 | 100 % each (test 51) |
+| The nine other character banks (HTG, MYO, NAD, KAN, BLK, MEM, SNB, KRN, TUK), each tone queued by hand | word 8 / 8192 within 0.02: 0.122 (1000), 0.244 (2000), 0.366 (3000), 0.391 (3200), 0.488 (4000) | −18.3 to −6.2 | 71 of the 72 tones that explain at least 60 % (most 100 %); the one misfit was found at another tone's time (test 52) |
 
 So at the default options:
 
 - a stereo ADX stream plays at full level;
 - a mono ADX stream plays centred at 1/√2 (−3 dB) on each side. Where the code applies the −3 dB is not yet known;
-- a tone plays at word 8 / 8192 on each side (2000 / 8192 = 0.2441, 3200 / 8192 = 0.3906). Only word 8 = 2000
-  1500, 2000 and 3200 in `es_s_btl`, 3200 and 4000 in `es_s_sys`, 2500 and 4000 in `es_s_kym`, 3200 and 4000 in
-  `es_s_tub` were measured. The other nine character banks were not measured (test 51);
+- a tone plays at word 8 / 8192 on each side (2000 / 8192 = 0.2441, 3200 / 8192 = 0.3906), in all 13 banks:
+  word 8 = 1000 to 4000 was measured, in `es_s_btl`, `es_s_sys` and every character bank (tests 48–52);
 - every sound plays centred. The effect queue's only caller passes pan 0x40, every tone's word 9 is 64, and the
   game never sets a stream's pan: `adxt_SetOutPan` (`FUN_000fcf80`, through `FUN_000fc818`) is only called by
   the ADX library itself (`FUN_000fdb1c`), which re-applies each stream's stored pans. Every fit in the table has
@@ -208,8 +208,8 @@ for a single scene).
   23 (KYM's bank), 1 with ids 0–9 (TUB's) and 2 with id 4 (the common bank). `FUN_0004e670` maps argument 0 to
   sound bank 2 (side 0's character), 1 to bank 3 (side 1's) and any other value to bank 1 (`es_s_btl`).
 - The ADX decoder equals ffmpeg's decode sample for sample (`B_TUB_052.adx`).
-- **Measured, 2026-12-04** (the tutorial battle's recorded output; test 48): the BGM, voice and `es_s_btl` tone
-  levels in [Levels](#levels).
+- **Measured, 2026-12-04** (the tutorial battle's recorded output; tests 48–52): the BGM, voice and tone levels
+  of every bank in [Levels](#levels).
 
 ## Not yet known
 
@@ -217,8 +217,7 @@ for a single scene).
 - The BGM of modes other than 2 (`FUN_00033a28`'s word).
 - How a talk line's voice reaches the stream, live.
 - The tones' words other than 0, 8 and 9 (ADSR, key range).
-- The levels of the nine character banks other than KYM's and TUB's (the engine uses word 8 / 8192, as measured
-  in `es_s_btl`, `es_s_sys`, `es_s_kym` and `es_s_tub`).
+- Why some character tones queued by hand do not show in the recording (test 52: 45 of 117).
 - Where the code plays a mono stream at −3 dB a side.
 - How the volume options below 100 sound: the code scales the effect channel linearly (option / 100) and the
   streams by 200 · log10(option / 100) in 0.1 dB, so in the same way; not yet measured.
