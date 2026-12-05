@@ -62,6 +62,11 @@ impl Shown {
     /// shortcut: a gauge's tone plays when the scene sets it; the game plays a landed press's +125 with the hit
     /// (test 53)
     pub fn set(&mut self, m: Meters, jump: bool, banner: Option<&Banner>) {
+        // FUN_00071fdc: 割込 plays 0x1A on the cut frame, the cut card's last (read from the code); here with the
+        // cut-in card's first frame, about a frame later, and before the gauge's tones, as test 57 heard them
+        if banner.is_some_and(|b| b.cut_in) {
+            self.tones.push(0x1A);
+        }
         if jump {
             *self = Shown {
                 target: m,
@@ -175,6 +180,8 @@ pub struct Banner {
     pub pct: i16,
     pub combo: usize,
     pub next: bool,
+    /// a CPU's cut-in card (choice 3)
+    pub cut_in: bool,
 }
 
 /// Side 0's button prompt (HUD +0x3C) during a scene: what it is asked to press, the frames of the buttons it
@@ -664,6 +671,7 @@ mod tests {
             pct: 100,
             combo,
             next: combo == 2,
+            cut_in: false,
         };
         s.set(
             Meters {
@@ -706,6 +714,19 @@ mod tests {
         );
         assert_eq!(s.tones(), [23]);
         assert_eq!(steps(&mut s, 40), [(29, 13)]);
+        // side 1's cut-in card: 割込's 0x1A as it starts (test 57)
+        s.set(
+            Meters {
+                bar: -250,
+                gauge: [0, 0],
+            },
+            false,
+            Some(&Banner {
+                cut_in: true,
+                ..card(1, 0)
+            }),
+        );
+        assert_eq!(s.tones(), [0x1A]);
         assert_eq!(push_tones(0, 0), Vec::<i32>::new());
         assert_eq!(push_tones(299, 1), [13]);
         assert_eq!(push_tones(-299, 1), [17]);
@@ -820,6 +841,7 @@ mod tests {
                 pct: 100,
                 combo,
                 next: false,
+                cut_in: false,
             };
             let v = View {
                 meters: Meters::default(),

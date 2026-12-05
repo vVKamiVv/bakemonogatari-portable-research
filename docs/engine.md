@@ -164,7 +164,8 @@ With `--out` the engine writes `audio.wav` (44,100 Hz, stereo, 16-bit) beside th
 - with `--battle`, side 0's button prompt tones from `es_s_btl`, as its presses and sequences land or miss
   (`hud::Prompt::sounds`; [battle-screen.md](battle-screen.md), test 42);
 - with `--battle`, the battle screen's own tones from `es_s_btl`: a card's bar push, the gauges rising, falling
-  and filling, the round title, 23 at a combo line with a next line queued (`hud::Shown`; tests 53 and 55). In the
+  and filling, the round title, 23 at a combo line with a next line queued, 割込's 0x1A as a CPU cut-in card's scene
+  starts (`hud::Shown`; tests 53, 55 and 57). In the
   window also the hand's: tone 3 while side 0 chooses, cut off on the pick; tone 0 on each cursor move; the chosen
   card's (`battle::Card::tone`), or 23 for a combo; none for △, as in the game (tests 54 and 55,
   [audio-format.md](audio-format.md#how-the-game-plays-sound));
@@ -267,7 +268,7 @@ as the game's and sits about 1 pixel right of it. Checked with a local patch to 
     combo (it plays alone) ([battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)); a cut card's bar eases
     its 60 % over 30 frames rather than stopping part way; a special or counter is allowed once per round (the
     game's flag is cleared at the battle's start; whether once per battle is not yet known);
-  - the race's prompts and 割込; a sequence's prompt starts with its line's first frame (the game starts it on the
+  - the race's prompts and 割込's anim (its tone plays); a sequence's prompt starts with its line's first frame (the game starts it on the
     previous scene's last frame, test 55); the combo glow's play out, combo counts past 19; side 0's matchup banner
     starts with the card's scene, not 10 frames after the choice; the bar-tip icon's state anims (anim 1 is always drawn); the label of side 1's gauge is always 敵 (a CPU). Rock-paper-scissors
     belongs to free battles, which the engine does not play;

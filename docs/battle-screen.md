@@ -94,8 +94,9 @@ the last value under 500 that the shown value passed. The shown value (widget +0
 the gauge (+0x20). Setting a new gauge with its animation plays sound effect 0x14 when it is above the old one and
 0x15 when below, once per change (`FUN_00073bb0`; heard live in test 53), and the shown value reaching 1000 plays
 0x16 (`FUN_00073fd4`). The attacker's gauge rises when the defender's reply starts (state 6), not with the card.
-When no reply follows (a push under 300, test 55), when it rises is not yet known; the engine raises it with the
-next scene.
+When no reply follows (a push under 300, test 55), it rises at the card scene's end, as the next turn starts
+(test 57); the engine raises it with the next scene, so in `--window`, when side 0 attacks next, only after side
+0's choice.
 The engine follows these rules ([audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
 Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**:
@@ -189,7 +190,7 @@ banners are hidden is not yet known.
   the side the player holds (`FUN_000307c8`: `FUN_00069f1c` when the press's side is the local one). The widget
   runs a mode at +0x10: 1 a combo's sequence, 2 a timed press, 3 the 12-press race (anims 51–73, not drawn by the
   engine). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`; [battle-flow.md](battle-flow.md), read
-  from the code; the engine plays a CPU's cut-ins (test 56) without it).
+  from the code; the engine plays a CPU's cut-ins (test 56) and 割込's tone 0x1A, not the anim).
   - *Timed press* (`FUN_0007203c` with the key 0–6, the press's frame and the wide flag; update `FUN_000729bc`). A
     timer counts down from the press's frame. At 39 the button shows (`FUN_00072ea4`: key 0 △ anim 6, 1 ○ 4, 2 ✕ 5,
     3 □ 7, 4 L 8, 5 R 9, 6 L+R 10) with its backing (11 for a face button, 12 for L or R, 13 for L+R). At 22 the

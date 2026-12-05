@@ -261,6 +261,7 @@ impl Data {
                 pct: l.against[against],
                 combo,
                 next,
+                cut_in: false,
             };
         let eb = &self.registry.0;
         let s = battle::setup(eb, arg);
@@ -354,7 +355,7 @@ impl Data {
                     // states 0 -> 2 -> 5: side 1's cut-in card in its own hand slot's scene, its push landing at
                     // frame 30; the reply only after a push of 300 or more. Side 0 attacks next.
                     // shortcut: a cut-in card that can start a combo plays alone; FUN_0003f5e8 would start the combo
-                    // (not yet seen live). 割込 (prompt anim 49) and its tone 0x1A are not drawn or played.
+                    // (not yet seen live). 割込 (prompt anim 49) is not drawn; its tone plays (hud::Shown).
                     let card = hands[1].play(slot).unwrap();
                     hands[1].refill(&mut rng);
                     let l = line_of(1, card);
@@ -369,7 +370,10 @@ impl Data {
                             gauge,
                             ..meters(&b)
                         },
-                        Some(banner(1, l, f, s.chr[0], 0, false)),
+                        Some(hud::Banner {
+                            cut_in: true,
+                            ..banner(1, l, f, s.chr[0], 0, false)
+                        }),
                         None,
                         None,
                     );

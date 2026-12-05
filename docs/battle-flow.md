@@ -88,7 +88,7 @@ In addition to the fields in [talk-lines.md](talk-lines.md#the-files):
 | 0x20 | s16 | the patch tool calls it the type (paper / rock / scissors), but the matchup uses +0x12. The cut-in code only checks whether it is 0: a cut-in is possible only when the attacker's line has 0 here |
 | 0x22 | s16 | a cut-in card's strength bonus, in percent (`FUN_0004d150` with its last argument 1; read from the code) |
 | 0x24, 0x25, 0x26 | u8, u8, s16 | bonus rule and its arguments (`FUN_0003e610`, see below) |
-| 0x28 … 0x68 | s16 × 3 per opponent | strength in percent against each opponent (see below); +4 the combo percent (see [Combos](#combos)); +2 a gauge percent (read from the code, not yet checked) |
+| 0x28 … 0x68 | s16 × 3 per opponent | strength in percent against each opponent (see below); +4 the combo percent (see [Combos](#combos)); +2 a gauge percent (read from the code; 100 in every line file, see [the gauge](#the-rules)) |
 
 Combos chain deck lines of one combo group: see [Combos](#combos).
 
@@ -116,7 +116,9 @@ The bar moves over 30 frames (`FUN_00037114`). In the tutorial it stops at ±999
 
 **The gauge** (player +0x10, 0–1000): every card adds its power (+0x16) × the same factor. The code also reads
 the gauge percent (the against column + 2), the bonus rules and a ×1.5 case, and takes line +0x18 from the
-defender's gauge (read from the code, not yet checked; the engine has none of these).
+defender's gauge (read from the code, not yet checked; the engine has none of these). In the line files of all 11
+characters the gauge percent is 100 everywhere and +0x18 is 0 but on KYM's line 214 (−30, a card with no bonus
+rule), so only that line, the bonus rules and the ×1.5 case can change a gauge (read from the files, 2026-12-04).
 
 **Specials:** with a full gauge (1000), △ starts the player's special (choice 4), unless the player has already
 started one or countered (player +0x28, `FUN_0003d564`). See [Specials](#specials) for the timed presses, counters
@@ -271,7 +273,7 @@ card's slot is refilled in place; the other cards stay where they are.
    unless none does. Then with odds +0x1E the strongest (+0x14), or with odds +0x1E + +0x20 the one with the most power
    (+0x16), or else any of them. Ties are broken at random.
 
-**Interrupts** (read from the code; a special's cut at 60 % seen in test 55): `FUN_0003e3a4` runs only for the defender, in mode 4, which
+**Interrupts** (read from the code; a special's cut at 60 % seen in test 55, a cut-in in test 57): `FUN_0003e3a4` runs only for the defender, in mode 4, which
 the attacker's card start sets (`FUN_0003c654`). It decides once, 45 frames into the attacker's card or first combo
 line, and acts 2 frames later. The special: a CPU playing against KYM (player +0x5AC) starts it with odds +6 when
 its gauge is full (`FUN_0003d564`). Otherwise, with odds +0x10 (+0x12 against a combo), it picks a card that
@@ -286,7 +288,8 @@ traces (test 55) TUB's special cut KYM's card 7 (line 61: 170 × 100 % × 1.2 = 
 `Battle::cut`, `Battle::cut_in`; test 56): the cut scene plays 48 frames. A special decided during a combo plays
 after the combo and its reply; a cut-in cuts the combo's first line (the engine's choice between the two readings
 above). Not modelled: side 0 interrupting, a CPU
-answering side 0's missed special press, a cut-in card starting a combo, and 割込 with its tone.
+answering side 0's missed special press, a cut-in card starting a combo, and 割込's anim (its tone 0x1A plays as the
+cut-in card's scene starts, about a frame after the game's; test 57).
 
 ## The player object
 
@@ -364,7 +367,7 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 | 0, 1 | the attacker chooses (human: buttons; CPU: `FUN_000407b4`; read from the code) |
 | 2 | `FUN_0003829c` plays the chosen card's slot (2–7) and sets the next state from the player's +0x30 (3, 4, 5) |
 | 3 | the hand is refilled: the played card's slot gets a new card ([drawing](#drawing-and-the-cpus-choice)); slots 2–7 are preloaded again and slot 9 gets the defender's reply |
-| 6 | the reply (slot 9) plays, only after a card or combo line whose push was 300 or more while the bar is not at an end (`FUN_0003a7e0`; test 55; the engine checks a combo's last line only, and whether a middle line of 300 or more gets one is not yet known); the attacker's gauge rises |
+| 6 | the reply (slot 9) plays, only after a card or combo line whose push was 300 or more while the bar is not at an end (`FUN_0003a7e0`; test 55; the engine checks a combo's last line only, and whether a middle line of 300 or more gets one is not yet known); the attacker's gauge rises (with no reply too, at the card scene's end; test 57) |
 | 7 | the reply is preloaded again; then the sides swap (state 0xF) and the next turn starts at 0 |
 
 **Rounds:** a battle is best of three rounds.

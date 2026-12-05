@@ -66,8 +66,8 @@ impl Battle {
     }
 
     /// A card or first combo line cut by the defender's interrupt (states 3–5 go to 0xF): the bar's 30-frame move
-    /// from frame 30 freezes at frame 48, 60 % of the way (FUN_00037114; seen in test 55); no gauge is gained and no
-    /// reply follows. Returns the factor.
+    /// from frame 30 freezes at frame 48, 60 % of the way (FUN_00037114; seen in tests 55 and 57); no gauge is gained
+    /// and no reply follows. Returns the factor.
     pub fn cut(&mut self, side: usize, line: &TalkLine, combo: bool) -> f32 {
         self.push(side, line, combo, false, 60)
     }

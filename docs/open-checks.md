@@ -42,16 +42,13 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 
 ## Battle screen
 
-- **Cut-ins, live.** The engine plays a CPU defender's interrupts as the code reads them (test 56). Test 55's
-  traces fit the code for a special: the cut card's push stopped at 60 %. Not yet seen live: a cut-in (割込), its
-  card's push with +0x22, its gauge cost and the cut card's share. Check: a non-tutorial match logged until a CPU
-  cut-in plays.
+- **A cut-in that starts a combo.** A CPU cut-in card that can start a combo would start it (`FUN_0003f5e8`); the
+  engine plays it alone. Tests 55 and 57 saw a special's cut and a single cut-in card only. Check: a match logged
+  until a CPU cut-in plays a combo starter.
 - **One special per battle or per round.** Player +0x28 stops a second special; it is cleared at the battle's start,
   and whether the players are built again each round is not yet known. The engine allows one per round. Check: a
   match where a side's gauge fills again after its special, in a later round.
-- **The gauge without a reply.** After a push under 300 no reply plays (test 55); when the attacker's gauge then
-  rises is not yet known (the engine raises it with the next scene). Check: read the gauges each frame after a
-  small push.
 - **The gauge formula's other terms.** The code also reads a gauge percent, the bonus rules, a ×1.5 case and a drain
-  of the defender by line +0x18 ([battle-flow.md](battle-flow.md#the-rules)); none showed in the traced battle and
-  the engine has none. Check: log the gauges against each card's line in a non-tutorial match.
+  of the defender by line +0x18 ([battle-flow.md](battle-flow.md#the-rules)); the engine has none. The gauge percent
+  is 100 in every line file and the drain is 0 but on KYM's line 214 (−30), so what is left to check is that line,
+  the bonus rules and when the ×1.5 case applies. Check: log the gauges when KYM plays line 214.

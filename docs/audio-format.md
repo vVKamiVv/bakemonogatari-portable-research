@@ -104,7 +104,7 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   | 0x16 | `FUN_00073fd4` | a shown gauge reaching 1000 | 2 | played |
   | 0x1C | `FUN_00070e94` | the round's title and 開始, each on its second frame | 2 | played |
   | 0x17 | `FUN_0003c5dc` | a combo line starting with a next line queued, the first line too (both sides; seen live in test 55) | 0 | played, at the line's start |
-  | 0x1A | `FUN_00071fdc` | 割込, a cut-in ([battle-flow.md](battle-flow.md)) | 1 | not played (the engine's cut-ins have no 割込) |
+  | 0x1A | `FUN_00071fdc` | 割込, a cut-in ([battle-flow.md](battle-flow.md)) | 1 | with the cut-in card's scene start, about a frame after the game's cut frame (read from the code; the tone seen live in test 57) |
   | 3 | `FUN_0007484c` | the player's card choice starts; stopped when it ends (a 5.2 s sample, not a loop: its 4,063 frames' flag bytes are 0, then 1, end with the repeat bit clear, then one padding frame 7; no frame has 3, loop end; read from `es_s_btl.pbd`) | 14 | in the window (test 54) |
   | 0, 1, 2, 0x13, 0xF, 0x17 | `FUN_0003f5e8` | the player's card choice: ✕ or an empty slot 0; a card of strength 300 or more 0xF, else by matchup win 2, lose 0x13, even 1; □ starting a combo 0x17 | 14 | in the window, except ✕'s (the engine has no ✕) (test 54) |
   | bank 1 id 0; bank 0 id 0x11 | `FUN_00078278` | the hand's cursor moving; L opening the spread view | 0 (no cursor keys sent) | the cursor's in the window (test 54); no spread view |
@@ -221,7 +221,7 @@ and kept; a tone is decoded each time it plays. Shortcuts:
   plays a landed press's +125 with the hit), a combo line's 0x17 at its start when a next line is queued, as in the
   game (test 55); the hand's tones (the choice's start, the cursor, the card or combo chosen) play in the window
   only, as its keys are pressed (`--out` has no choice); △ plays none, as in the game (no caller of `FUN_00006c4c`
-  is on the special's start; test 55); a cut-in's 0x1A and the races' tones are not played;
+  is on the special's start; test 55); the races' tones are not played;
 - `VOICE_START_TABLE` (0x44), `VOICE_STOP` and `SE_STOP` are not played;
 - no stage ambience;
 - in `--window` a sound starts when the window draws its frame, so up to a frame late.
