@@ -113,7 +113,8 @@ options. `tools/scripts/start_test.py` reads it to start the program as a double
   combo, TUB's traced hands, the AI record pick, side 0's own rule and `--picks` parsing, and the press windows.
 - `src/audio.rs`: decoders for ADX streams and the sound-effect banks (`.phd` + PS-ADPCM `.pbd`), the mixer and
   the WAV writer ([audio-format.md](audio-format.md)). `battle::bgm` picks a battle's BGM. `audio::Voice` plays one
-  sound, resampled linearly and looped at its loop start; `audio::mix` (the WAV) and `audio::Output` (the window's
+  sound, resampled linearly, at its level (`Pcm::gain`, [Levels](audio-format.md#levels)) and looped at its loop
+  start; `audio::mix` (the WAV) and `audio::Output` (the window's
   sound device, through the `cpal` crate, f32 samples at the device's rate) both use it. `audio::Tap` keeps what
   `Output` hands the device, for `--sound-tap`.
 - `src/main.rs`: command line, loading (stage, characters, the motion and camera tables), building each layout's
@@ -158,13 +159,17 @@ With `--out` the engine writes `audio.wav` (44,100 Hz, stereo, 16-bit) beside th
   (`hud::Prompt::sounds`; [battle-screen.md](battle-screen.md), test 42);
 - with `--battle`, the battle's BGM from frame 0, looped (other modes than 2 give none).
 
-Sounds are placed at 30 frames per second and resampled linearly. Every sound plays at full volume and centred,
-so loud passages clip (0.1 % of the samples in a 900-frame tutorial render). There is no stage ambience.
+Sounds are placed at 30 frames per second and resampled linearly. Each plays at the game's level measured in
+test 48 (`Pcm::gain`: mono ADX 1/√2 a side, stereo ADX 1.0, a tone its word 8 / 8192;
+[audio-format.md](audio-format.md#levels)), centred, with the volume options at their default. Loud passages still
+clip, less than before (`--battle 0:0 --seed 1 --out --frames 5960`: 58 of 198 seconds, 110 at full volume). There
+is no stage ambience.
 
 `--window` plays the same sounds on the default sound device (`audio::Output`: f32 samples at the device's rate,
 volume 0 with `--background`). Each starts when the window draws its frame, so up to a frame late. With no such
 device it prints `no sound: …` and plays none. Test 46 recorded what the device was handed through a whole match
-(`--sound-tap`): no gaps, but clipping in 204 of 402 seconds, worst during the specials ([testing.md](testing.md)).
+(`--sound-tap`): no gaps, but clipping in 204 of 402 seconds, worst during the specials, with every sound then at
+full volume ([testing.md](testing.md)).
 How it sounds to a listener is not yet tested.
 
 With `--out`, to join frames and sound:
@@ -260,7 +265,8 @@ as the game's and sits about 1 pixel right of it. Checked with a local patch to 
     and the game's random swaps of a few common scenes (131 → 130 three times in ten). The automatic blink is
     not needed: no scene switches it on;
   - the motions' type-7 events (sounds, node switches);
-  - sound volume and pan, stage ambience, and side 1's voices (`VOICE_START_TABLE`);
+  - sound pan (all centred), the volume options (taken at 100), the character banks' measured levels, stage
+    ambience, and side 1's voices (`VOICE_START_TABLE`);
   - the skipped scene commands above;
   - sprites: they are cleared when their scene ends, also those with no duration (not yet known whether the
     game keeps them); class B's meter (a6) is ignored; only the unsorted draw order of `FUN_000f2e3c` (no

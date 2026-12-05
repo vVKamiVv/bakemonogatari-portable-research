@@ -7,7 +7,8 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 
 - **How the window's sound sounds.** Test 46 recorded what the window handed the sound device (`--sound-tap`)
   through a whole match: no gaps, so no stutter from the device side, but clipping in 204 of 402 seconds, worst
-  during the specials. The clipping comes from every sound playing at full volume (see "Volume and pan"). Not yet
+  during the specials. That clipping came from every sound playing at full volume; with test 48's levels the
+  `--out` mix clips far less (see "Volume and pan"). Not yet
   checked: how it sounds to a listener at full volume (level, the clipping heard, a short stall when a sound effect
   starts). Check: play a match at full volume and listen.
 - **The prompt tones against the game's own sound.** Test 42 checked that the engine plays the tones the code names
@@ -18,8 +19,14 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   falls past the scene's end (a sequence decided less than 15 frames before it, or missed at the end), the engine
   drops them with the scene; whether the game carries them into the next scene is not yet known. Check: in the
   test PPSSPP, enter a combo's last button in its scene's last frames and watch the next scene.
-- **Volume and pan.** Every sound plays at full volume, centred ([audio-format.md](audio-format.md#in-the-engine)).
-  The game's tone volumes and pans and its BGM volume option are not applied, so loud passages clip (test 46).
+- **Volume and pan.** Test 48 measured the game's levels and the engine now plays them: stereo ADX at full level,
+  mono ADX at −3 dB a side, `es_s_btl` tones at word 8 / 8192 ([audio-format.md](audio-format.md#levels)). Still
+  open:
+  - the pan: every sound plays centred, and the tones' pan and the effect queue's 0x40 are not applied. Check: fit
+    left and right apart for the tones in a recording like test 48's;
+  - the character banks' levels (`es_s_kym`, `es_s_tub`, …) were not measured; the engine uses word 8 / 8192 for
+    them too. Check: fit their tones in test 48's recording or a new one;
+  - the volume options: all three are taken at their default, 100. Check: set an option lower, record, and fit.
 
 ## Start screen and match end
 

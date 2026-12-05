@@ -8,6 +8,8 @@ pub struct Pcm {
     pub samples: Vec<i16>,
     /// sample frame playback jumps back to at the end (looping BGM)
     pub loop_start: Option<usize>,
+    /// the level the game plays it at, on each side (docs/audio-format.md#levels)
+    pub gain: f64,
 }
 
 fn be16(d: &[u8], o: usize) -> u16 {
@@ -63,6 +65,13 @@ pub fn adx(d: &[u8]) -> Option<Pcm> {
         channels,
         samples: out,
         loop_start: looped.then(|| be32(d, 0x28) as usize),
+        // measured in the game's output (test 48): a mono stream (the voices) plays centred at -3 dB a side, a
+        // stereo one (the BGM) at full level
+        gain: if channels == 1 {
+            std::f64::consts::FRAC_1_SQRT_2
+        } else {
+            1.0
+        },
     })
 }
 
@@ -90,14 +99,15 @@ pub fn vag(d: &[u8], rate: u32) -> Pcm {
         channels: 1,
         samples: out,
         loop_start: None,
+        gain: 1.0,
     }
 }
 
 /// A sound-effect bank (`.phd`): tone `t` (= the sound id of `SE_PLAY`) -> (offset, size, rate) of its sample in
-/// the `.pbd`. `PPTN` at 0x40 holds 0x60-byte tones whose word 0 is the sample index in `PPVA` (16-byte
-/// {offset, rate, size, -1} records from +0x20). shortcut: the tones' other words (volume, ADSR, key range) are
-/// not used
-pub fn tone(phd: &[u8], t: usize) -> Option<(usize, usize, u32)> {
+/// the `.pbd`, and the level it plays at. `PPTN` at 0x40 holds 0x60-byte tones whose word 0 is the sample index in
+/// `PPVA` (16-byte {offset, rate, size, -1} records from +0x20) and word 8 the volume: the game plays the tone at
+/// word 8 / 8192 a side (test 48). shortcut: the other words (pan, ADSR, key range) are not used
+pub fn tone(phd: &[u8], t: usize) -> Option<(usize, usize, u32, f64)> {
     // +0x54 / PPVA+0x14: the last tone / sample index
     if usize::try_from(le32(phd, 0x54)? as i32).ok()? < t {
         return None;
@@ -109,7 +119,9 @@ pub fn tone(phd: &[u8], t: usize) -> Option<(usize, usize, u32)> {
     }
     let r = va + 0x20 + 16 * v as usize;
     let (off, rate, size) = (le32(phd, r)?, le32(phd, r + 4)?, le32(phd, r + 8)?);
-    (off != u32::MAX).then_some((off as usize, size as usize, rate))
+    // the banks use 500-4000; a bad word stays within the PSP SAS voice volume's maximum, 0x1000
+    let volume = le32(phd, 0x60 + 0x60 * t + 0x20)?.min(0x1000) as f64 / 8192.0;
+    (off != u32::MAX).then_some((off as usize, size as usize, rate, volume))
 }
 
 /// One sound playing: its samples and the position in them, in source sample frames.
@@ -123,8 +135,8 @@ impl<P: std::borrow::Borrow<Pcm>> Voice<P> {
         Voice { pcm, x: 0.0 }
     }
 
-    /// The next stereo frame at `rate` Hz, resampled linearly, or None once the sound has ended.
-    /// shortcut: every sound at full volume, centred (the game's per-sound volume and pan are not used)
+    /// The next stereo frame at `rate` Hz, resampled linearly and at the sound's gain, or None once it has ended.
+    /// shortcut: every sound centred (the tones' pan words and the effect queue's pan are not used)
     pub fn next(&mut self, rate: f64) -> Option<[f64; 2]> {
         let p = self.pcm.borrow();
         let len = p.samples.len() / p.channels.max(1);
@@ -151,7 +163,7 @@ impl<P: std::borrow::Borrow<Pcm>> Voice<P> {
                 p.samples[j * p.channels + c] as f64,
                 p.samples[next * p.channels + c] as f64,
             );
-            a + (b - a) * x.fract()
+            (a + (b - a) * x.fract()) * p.gain
         }))
     }
 }
@@ -352,21 +364,26 @@ pub fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// A looping sound plays on from its loop start after the last sample; a half-rate one is interpolated.
+    /// A looping sound plays on from its loop start after the last sample; a half-rate one is interpolated; the
+    /// gain scales both sides.
     #[test]
     fn voice_loops_and_resamples() {
-        let pcm = |rate, loop_start| Pcm {
+        let pcm = |rate, loop_start, gain| Pcm {
             rate,
             channels: 1,
             samples: vec![0, 100, 200, 300],
             loop_start,
+            gain,
         };
-        let mut v = Voice::new(pcm(44100, Some(1)));
+        let mut v = Voice::new(pcm(44100, Some(1), 1.0));
         let left: Vec<f64> = (0..6).map(|_| v.next(44100.0).unwrap()[0]).collect();
         assert_eq!(left, [0.0, 100.0, 200.0, 300.0, 100.0, 200.0]);
-        let mut v = Voice::new(pcm(22050, None));
+        let mut v = Voice::new(pcm(22050, None, 1.0));
         let left: Vec<f64> = std::iter::from_fn(|| v.next(44100.0).map(|f| f[1])).collect();
         assert_eq!(left, [0.0, 50.0, 100.0, 150.0, 200.0, 250.0]);
+        let mut v = Voice::new(pcm(44100, None, 0.5));
+        v.next(44100.0);
+        assert_eq!(v.next(44100.0), Some([50.0, 50.0]));
     }
 
     /// A callback that comes after the frames handed over have run out counts one gap, once; louder than full
@@ -406,6 +423,8 @@ mod tests {
         assert_eq!(p.samples[0], 10);
         // later samples add the prediction from the first
         assert!(p.samples[1] > -10 && p.samples[1] < 10);
+        // mono: -3 dB a side
+        assert_eq!(p.gain, std::f64::consts::FRAC_1_SQRT_2);
     }
 
     #[test]
@@ -415,6 +434,7 @@ mod tests {
             channels: 1,
             samples: vec![0, 1, 2, 3],
             loop_start: Some(1),
+            gain: 1.0,
         };
         let m = mix(&[(0.0, p)], 8.5 / 44100.0);
         let left: Vec<i16> = m.iter().step_by(2).copied().collect();

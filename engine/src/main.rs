@@ -567,8 +567,11 @@ impl Data {
                     let bank = |ext| self.named(&format!("rom/sound/sebank/es_s_{n}.{ext}"));
                     (bank("phd"), bank("pbd"))
                 });
-                let (off, size, rate) = audio::tone(phd, usize::try_from(id).ok()?)?;
-                Some(audio::vag(pbd.get(off..off + size)?, rate))
+                let (off, size, rate, gain) = audio::tone(phd, usize::try_from(id).ok()?)?;
+                Some(audio::Pcm {
+                    gain,
+                    ..audio::vag(pbd.get(off..off + size)?, rate)
+                })
             }
         }
     }

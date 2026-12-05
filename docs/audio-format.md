@@ -61,7 +61,8 @@ A tone is 24 words. Tone i is sound id i of `SE_PLAY`.
 |---|---|
 | 0 | sample index in `PPVA` |
 | 5 | 127 in the tones seen; meaning not yet known |
-| 8–12 | for example (3200, 64, 3200, 64, 64); word 8 varies per tone (500 and 4000 in `es_s_kym`'s first two). Meaning not yet known |
+| 8 | volume: the game plays the tone at word 8 / 8192 on each side ([Levels](#levels), test 48). It varies per tone: 1500, 2000, 3200 and 4000 in `es_s_btl`, 500 and 4000 in `es_s_kym`'s first two |
+| 9–12 | for example (64, 3200, 64, 64). Meaning not yet known |
 | 16, 17 | 12, 12 |
 | 20, 21 | 0x800F, 0x9FE0. They look like SPU ADSR words; not yet confirmed |
 
@@ -92,7 +93,7 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   files is below its bank's tone count: character banks up to 26 of KYM's 27 and 9 of TUB's 10, the common
   bank up to 49 of `es_s_btl`'s 50.
 - **BGM:** `FUN_00033198(x, index)` starts category 29 entry `index` on stream 0, at volume save data +0x11D4 /
-  100. `FUN_00033520` picks a battle's index. For mode 2 (every story battle, [battle-flow.md](battle-flow.md#battle-setups)):
+  100 ([Levels](#levels)). `FUN_00033520` picks a battle's index. For mode 2 (every story battle, [battle-flow.md](battle-flow.md#battle-setups)):
 
   | Chapter | Battle 0 | 1 | 2 | 3 |
   |---|---|---|---|---|
@@ -113,6 +114,48 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   how a line's voice (+0x6E) reaches its file is not yet checked live. The engine plays category 0 entry +0x6E.
   Nearly all voiced lines use the speaker's own folder ([talk-lines.md](talk-lines.md#checked)).
 
+## Levels
+
+How loud each kind of sound plays: read in the code, then measured in the game's output (test 48, 2026-12-04;
+the method is in [testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input)).
+
+**The options.** Save data +0x11D0 is the sound-effect volume option, +0x11D4 the BGM's and +0x11D8 the voices'.
+New save data sets all three to 100 (`FUN_0002e944` sets save words 0x474–0x476 to 100). The options menu changes them in
+steps of 20 (0x14), up to 100.
+
+**Streams.** `FUN_000eb398(volume, stream)` multiplies the volume by a master level (the float at module address
+0x203368, 1.0) and turns it into ADX's units of 0.1 dB: 200 · log10(v), or −999 when v ≤ 0.0001. It passes that to
+`adxt_SetOutVol` (`FUN_000fc86c`). Streams 0 and 1 take the BGM option, 2 and 3 the voice option: the code around
+`FUN_00032d6c` reads +0x11D4 for a stream below 2 and +0x11D8 otherwise, and the start-up calls `FUN_00033068`
+with save word 0x475 for stream 0 and 0x476 for streams 2 and 3. So at the default options the BGM and the voices
+play at 0 dB.
+
+**Sound effects.** `FUN_00006cd4(v)`, called with the effect option / 100 (save +0x11D0), sets the effect channel's
+volume to v · 32768 on both sides
+(`FUN_000e8b08(2, l, r)`). The effect mixer thread (`FUN_000e8c60`) outputs each mixed buffer on PSP audio
+channel 2 at those volumes (`FUN_0013a934(2, l, r, buf)`). `FUN_000e8b24` plays the queued effects through
+`FUN_0013bf8c(…, 0x40, handle, &{volume 0x7F, pan 0x40, …})`.
+
+**Measured.** The tutorial battle's output, recorded in PPSSPP (44,100 Hz stereo, 196 s), against the source files
+the battle plays. The gain is the factor on each side that best fits the source to the recording:
+
+| Sound | Gain a side | dB | Fit |
+|---|---|---|---|
+| BGM `bgm08_efx.adx` (stereo ADX) | 1.038 | +0.3 | median of 53 one-second windows, interquartile range 1.026–1.057 |
+| 11 voice lines (mono ADX): `B_KYM_001`, `002`, `006`, `007`, `B_TUB_000`, `003`, `005`–`009` | 0.695–0.723 | −3.2 to −2.8 | each explains 58–80 % of its stretch once the BGM is taken out; left and right equal (`B_TUB_003`: 0.707 and 0.711) |
+| `es_s_btl` tone 28 (word 8 = 2000) | 0.244 | −12.3 | explains 100 % (it plays before the BGM starts) |
+| `es_s_btl` tones 19 and 22 (word 8 = 3200) | 0.388–0.389 | −8.2 | voices play over them (26–29 % explained) |
+
+So at the default options:
+
+- a stereo ADX stream plays at full level;
+- a mono ADX stream plays centred at 1/√2 (−3 dB) on each side. Where the code applies the −3 dB is not yet known;
+- a tone plays at word 8 / 8192 on each side (2000 / 8192 = 0.2441, 3200 / 8192 = 0.3906). Only word 8 = 2000
+  and 3200 were measured, and only in `es_s_btl`; the character banks' levels are not yet measured.
+
+The game's own output clips too: 960 stereo frames in 44 of its 196 seconds. The RMS of its sounding seconds is
+−13.5 dBFS; the 99th percentile of |sample| is 21,440.
+
 ## In the engine
 
 With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) beside the frames
@@ -125,14 +168,18 @@ With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) besid
 
 `--window` plays the same sounds on the default sound device (`audio::Output`), each as the window draws its
 frame. `--sound-tap FILE` writes what the device was handed to a WAV (test 46: a whole match without gaps, but
-clipping in 204 of 402 seconds; [testing.md](testing.md)). How it sounds to a listener is not yet tested.
+clipping in 204 of 402 seconds, with every sound still at full volume; [testing.md](testing.md)). How it sounds to a listener is not yet tested.
 
 Sounds are placed at 30 frames per second and resampled linearly. Each bank's `.phd` and `.pbd` are read once
 and kept; a tone is decoded each time it plays. Shortcuts:
 
-- every sound plays at full volume, centred: the tones' volume and pan, the BGM volume option and the queue's
-  0x7F / 0x40 are not applied. Loud passages clip (0.1 % of the samples in a 900-frame render of the tutorial; in
-  110 of 199 seconds of `--battle 0:0 --seed 1 --out`'s WAV, test 46);
+- each sound plays at the level measured in test 48 ([Levels](#levels)): a mono ADX at 1/√2 on each side, a
+  stereo ADX at 1.0, a tone at its word 8 / 8192 (`Pcm::gain`, applied in `Voice::next`, so in `--out` and in the
+  window). The tones' other words (pan, ADSR, key range) are not used. Every sound is centred: the tones' pan and
+  the queue's 0x40 are not applied, nor the queue's 0x7F on its own (the measured tone level holds it). The
+  volume options are taken at their default, 100. `--battle 0:0 --seed 1 --out --frames 5960` still clips, less
+  than at full volume: 2,687 stereo frames in 58 of 198 seconds (46,808 frames in 110 seconds before), RMS
+  −14.4 dBFS (−12.4 before), 99th percentile of |sample| 19,511 (27,589 before);
 - `VOICE_START_TABLE` (0x44), `VOICE_STOP` and `SE_STOP` are not played;
 - no stage ambience;
 - in `--window` a sound starts when the window draws its frame, so up to a frame late.
@@ -147,11 +194,17 @@ for a single scene).
   23 (KYM's bank), 1 with ids 0–9 (TUB's) and 2 with id 4 (the common bank). `FUN_0004e670` maps argument 0 to
   sound bank 2 (side 0's character), 1 to bank 3 (side 1's) and any other value to bank 1 (`es_s_btl`).
 - The ADX decoder equals ffmpeg's decode sample for sample (`B_TUB_052.adx`).
+- **Measured, 2026-12-04** (the tutorial battle's recorded output; test 48): the BGM, voice and `es_s_btl` tone
+  levels in [Levels](#levels).
 
 ## Not yet known
 
 - When stage ambience (category 29, 31 + stage) plays in a battle. It was not heard in the tutorial start.
 - The BGM of modes other than 2 (`FUN_00033a28`'s word).
 - How a talk line's voice reaches the stream, live.
-- The tones' words other than 0 (volume, pan, ADSR, key range).
+- The tones' words other than 0 and 8 (pan, ADSR, key range), and the sounds' pan in the game's output.
+- The character banks' tone levels (not measured; the engine uses word 8 / 8192 for them too).
+- Where the code plays a mono stream at −3 dB a side.
+- How the volume options below 100 sound: the code scales the effect channel linearly (option / 100) and the
+  streams by 200 · log10(option / 100) in 0.1 dB, so in the same way; not yet measured.
 - The third argument of `FUN_00010be4`.
