@@ -106,7 +106,8 @@ pub fn vag(d: &[u8], rate: u32) -> Pcm {
 /// A sound-effect bank (`.phd`): tone `t` (= the sound id of `SE_PLAY`) -> (offset, size, rate) of its sample in
 /// the `.pbd`, and the level it plays at. `PPTN` at 0x40 holds 0x60-byte tones whose word 0 is the sample index in
 /// `PPVA` (16-byte {offset, rate, size, -1} records from +0x20) and word 8 the volume: the game plays the tone at
-/// word 8 / 8192 a side (tests 48, 49: `es_s_btl` and `es_s_kym`). Word 9, 64 in every tone, is a centred pan.
+/// word 8 / 8192 a side (tests 48–50: `es_s_btl`, `es_s_kym`, `es_s_tub`). Word 9, 64 in every tone, is a centred
+/// pan.
 /// shortcut: the other words (ADSR, key range) are not used
 pub fn tone(phd: &[u8], t: usize) -> Option<(usize, usize, u32, f64)> {
     // +0x54 / PPVA+0x14: the last tone / sample index

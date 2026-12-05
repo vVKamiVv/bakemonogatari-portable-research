@@ -22,9 +22,8 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 - **Volume.** The pan is settled: every sound plays centred, in the game and the engine (test 49). Test 48 measured the game's levels and the engine now plays them: stereo ADX at full level,
   mono ADX at −3 dB a side, `es_s_btl` tones at word 8 / 8192 ([audio-format.md](audio-format.md#levels)). Still
   open:
-  - the character banks other than `es_s_kym` (test 49) were not measured; the engine uses word 8 / 8192 for them
-    too. Check: a recording that logs each `SE_PLAY` (bank, tone) on a breakpoint, so each tone can be fitted
-    where it starts;
+  - the ten character banks other than KYM's and TUB's (tests 49, 50) were not measured; the engine uses word 8 /
+    8192 for them too. Check: test 50's recording in a battle with those characters;
   - the volume options: all three are taken at their default, 100. Check: set an option lower, record, and fit.
 
 ## Start screen and match end
