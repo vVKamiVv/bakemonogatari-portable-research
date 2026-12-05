@@ -464,8 +464,8 @@ impl Data {
                         };
                         // FUN_0003039c / FUN_00030628: with each of side 0's presses a CPU with a full gauge and +0x28
                         // clear (FUN_0003d58c) presses a counter of its own (AI +2); a landed one starts the race
-                        // (choice 5, FUN_00036064). shortcut: side 0 never counters; the race plays over the press's
-                        // own scene (which scenes the game plays then is not yet known), without the widget's start
+                        // (choice 5, FUN_00036064). shortcut: side 0 never counters; the race (with the widget's start
+                        // and result) plays over the press's own scene, held on its last frame
                         if side == 0 && cpu_specials && b.can_special(1) && roll(&mut rng, ai.counter) {
                             let race = battle::Input::Race {
                                 prompts: battle::race_prompts(&mut rng),
@@ -473,7 +473,7 @@ impl Data {
                             };
                             let mut m = meters(b);
                             m.gauge = [0, 0];
-                            show(side, press - 1, m, None, Some(race.clone()), Some(battle::RACE));
+                            show(side, press - 1, m, None, Some(race.clone()), None);
                             let won = me.landed(&race);
                             println!("{} counters: {} {} the race", name[1], name[0], if won { "wins" } else { "loses" });
                             lost = !won;
@@ -1706,6 +1706,7 @@ fn main() {
         &mut r,
         &mut scene,
         frames,
+        frames,
         name,
         &mut |_, _| vec![],
     );
@@ -1715,12 +1716,14 @@ fn main() {
 
 /// Renders `frames` frames of a scene from its first to `a.out`, each as `name(scene frame)`.png, with `overlay`'s
 /// sprites for each frame index on top. Returns the sounds started, with the index of the frame they start on.
+#[allow(clippy::too_many_arguments)]
 fn write_frames(
     a: &Args,
     data: &Data,
     r: &mut render::Renderer,
     scene: &mut Scene,
     frames: u32,
+    held: u32,
     name: impl Fn(i32) -> String,
     overlay: &mut dyn FnMut(&mut render::Renderer, u32) -> Vec<SpriteDraw>,
 ) -> Vec<(u32, scene::Sound)> {
@@ -1731,15 +1734,16 @@ fn write_frames(
         w * 4 % 256 == 0,
         "--scale must make the width a multiple of 64 (use an even scale)"
     );
+    // frames past `held` show the scene's last one
     for i in 0..frames as i32 {
-        let f = scene.first + i;
+        let f = scene.first + i.min(held as i32 - 1);
         scene.advance_to(data, f);
         heard.extend(scene.player.sounds.drain(..).map(|s| (i as u32, s)));
         let posed = scene.posed(f);
         let mut sprites = scene.sprites(data, r, f);
         sprites.extend(overlay(r, i as u32));
         let rgba = r.draw_to_image(&scene.frame(f, &posed, &sprites), w, h);
-        let path = format!("{}/{}.png", a.out, name(f));
+        let path = format!("{}/{}.png", a.out, name(scene.first + i));
         image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
     }
     heard
@@ -1802,9 +1806,11 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         let starts = line == ROUND_START_LINE;
         screen.set(meters, starts, banner.as_ref());
         round += starts as usize;
-        let frames = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line)
-            .min(left)
+        let held = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line)
             .min(cut.unwrap_or(u32::MAX));
+        // a race's scene lasts until its result has shown, held on its last frame if shorter
+        let race = input.clone().and_then(|p| hud::Prompt::landed(p).race_over());
+        let frames = race.map_or(held, |e| e as u32).min(left);
         let base = n;
         println!("  frames {base}-{}", base + frames - 1);
         let name = |f| format!("frame_{:05}", base + f as u32);
@@ -1828,7 +1834,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
             let shown = hud::subtitle_page(&subtitle, i as f32, page);
             hud.draws(data, r, &v, shown, "")
         };
-        let h = write_frames(a, data, &mut r, &mut sc, frames, name, &mut overlay);
+        let h = write_frames(a, data, &mut r, &mut sc, frames, held, name, &mut overlay);
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
         let se = |id| scene::Sound::Se { chr: None, id };
         heard.extend(screen_tones.into_iter().map(|(i, id)| (i, se(id))));
@@ -2000,8 +2006,10 @@ mod window {
             // the prompt's result goes to the battle thread as soon as it is decided, at the latest at the line's end
             if let Some(p) = &mut self.prompt {
                 // a race runs to its own end, the scene held on its last frame
-                if f >= p.input.race_end().map_or(self.len, |e| e as i32) {
-                    p.over(f as f32);
+                let race_end = p.input.race_end().map(|e| (battle::RACE_INTRO + e) as i32);
+                if f >= race_end.unwrap_or(self.len) {
+                    // a race stops on its own frame, as --out has it, whenever this frame was drawn
+                    p.over(race_end.unwrap_or(f) as f32);
                 }
                 if let (false, Some(r)) = (self.sent, p.result()) {
                     println!("{}", if r { "landed" } else { "missed" });
@@ -2009,7 +2017,9 @@ mod window {
                     self.sent = true;
                 }
             }
-            if f >= self.len && self.ask.is_none() {
+            // a race's scene lasts until its result has shown
+            let race_over = self.prompt.as_ref().and_then(|p| p.race_over());
+            if f >= race_over.map_or(self.len, |e| e as i32) && self.ask.is_none() {
                 // nothing yet: the battle thread is still playing the CPU's turn, or the match is over
                 match self.ev.try_recv() {
                     Ok(Ev::Show(side, line, meters, banner, input, cut)) => {

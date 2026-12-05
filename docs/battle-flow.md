@@ -177,8 +177,9 @@ the code, seen live in test 65):
   (`FUN_0007319c`): 153 frames in all, 0x39 taking 33 (test 69). Then the 12 prompts show and anim 0x3A runs frames
   0–240 (stage +0xC = 1); the battle takes presses from then (in test 69 the same frame or 2 later). The race stops at
   frame 240 or when a side makes its 12th press (`FUN_00072418`); test 69 timed 240 frames on the widget's clock.
-- The result (0x35 with tone 0xB for a win by the widget's side, else 0x34 with 0xA) shows for 45 frames
-  (`FUN_000724b8`) before the battle goes on.
+- The result shows for 45 frames before the battle goes on (`FUN_000724b8`, given 1 for the winner and 0 for the
+  loser by `FUN_00039854`; only the player's side shows it, `FUN_00030428`): 0x34 with tone 0xA for a win, 0x35 with tone 0xB and
+  the prompts on frames 50–80 (壊) for a loss.
 - The winner (`FUN_00039854`, `FUN_000361d8`): the attacker if it finished first or on the same frame; else the
   defender if it finished; else whoever made more presses, a tie going to the attacker.
 - Both gauges empty and the defender's +0x28 is set. If the attacker wins, the press counts as landed

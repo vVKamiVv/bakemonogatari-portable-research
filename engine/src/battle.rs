@@ -704,9 +704,16 @@ impl From<bool> for Pressed {
     }
 }
 
-/// The counter's race: the race widget's anim 0x3A runs frames 0–240 (FUN_0007319c, after its 153-frame start:
-/// 30 + 30 + 60 + anim 0x39's 33; test 69), and stops early when a side has made its 12 (FUN_00072418).
+/// The counter's race: the race widget's anim 0x3A runs frames 0–240 (FUN_0007319c), and stops early when a side
+/// has made its 12 (FUN_00072418). Race frames count from the end of its start (`RACE_INTRO`).
 pub const RACE: u32 = 240;
+
+/// The race widget's start (FUN_00072370, FUN_0007319c): anim 0x33 and a 30-frame wait, 0x36 and 0x37 for 30,
+/// 0x38 for 60, then 0x39 to its end, 33 frames (test 69): the race's frame 0 is this many frames into its scene.
+pub const RACE_INTRO: u32 = 153;
+
+/// How long the race's result (0x34 won, 0x35 lost) shows before the battle goes on (FUN_000724b8: 0x2D).
+pub const RACE_RESULT: u32 = 45;
 
 /// FUN_00030a6c: the attacker's 12 race prompts, one random face button (the defender's have two swapped for another).
 pub fn race_prompts(rng: &mut Rng) -> Vec<u32> {
