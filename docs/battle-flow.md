@@ -166,7 +166,7 @@ Codes 14 and 15 are taken as L and R, since 16 also counts when both are held; w
 **Counters:** if the defender's gauge is full (`FUN_0003d58c`), the defender gets a press of its own with each of
 the attacker's (`FUN_0003039c`, `FUN_00030628`: input code 8, △). If it lands (+0x6C = 1), both gauges empty and
 both sides race through 12 button prompts (choice 5; `FUN_00036064`, `FUN_00030a6c`, `FUN_00031438`; read from
-the code):
+the code, seen live in test 65):
 
 - Each side's row is 12 of one random face button (random & 3). In the defender's row two prompts, at random places,
   are another random button.
@@ -191,8 +191,9 @@ special or counters (`FUN_0003cdc0`, `FUN_0003ceac`; not in the tutorial), so a 
 per battle. The players are made once, at the battle's start (`FUN_00034854`), and the set-up that shows a round's title
 (`FUN_00043398` step 3: `FUN_000350d8` → `FUN_00034b70` → `FUN_0003c048` → `FUN_0003c18c`) clears +0x28 only while
 battle +0x2C (the rounds played, [The round](#the-round)) is 0.
-That set-up runs at every round's start (test 60), so +0x28 lasts the battle (read from the code, not yet seen
-live).
+That set-up runs at every round's start (test 60), so +0x28 lasts the battle (read from the code; seen live in
+test 65: both sides' +0x28 were still set in round 2, and with both gauges full for 150 s neither side started a
+special).
 
 The CPU's AI record (`FUN_0004cdf4` → `FUN_0004d818`):
 
@@ -401,12 +402,12 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 | 25, 26 | system line 0 | " |
 | 27, 28 | system line 4 | the attacker, state 10 |
 | 29, 30 | system line 33 (TUB: 35) | the defender, state 10 |
-| 31–34, 35–38 | system lines 39–42 of side 0 / side 1 | battle end (state 0xD) |
+| 31–34, 35–38 | system lines 39–42 of side 0 / side 1 | state 0xD, the counter's race (test 65; first taken for the battle's end) |
 
 Slots in pairs are side 0, side 1. The line numbers are the ones preloaded for KYM and TUB in the tutorial.
 
 `kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9, each combo line (slot 8) and
-each special's lines (start, press scenes, line 3) in turn ([engine.md](engine.md)); the battle end's slots are not
+each special's lines (start, press scenes, line 3) in turn ([engine.md](engine.md)); slots 31–38 are not
 drawn. `kamimashita_engine --battle … --window` plays the same scenes in a window and asks for side 0's choice on its
 turn: ←/→ move the cursor over the hand, Z plays the cursor's card (○), X starts a combo with it (□) and C a special
 (△). During side 0's press scenes and combo lines it takes the presses and button sequences from the keys (Z ○, X □,
@@ -445,8 +446,8 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 the chapter and the other number at −1 (none in the tables) takes the first attacker from a choice on screen
 (`FUN_000696fc`).
 
-States 8–0xB run a special (slots 23–30 and 10; seen in the whole-battle trace), 0xC–0xE the end of the battle,
-and 0x10–0x13 the tutorial's lesson steps.
+States 8–0xB run a special (slots 23–30 and 10; seen in the whole-battle trace), 0xC–0xE a counter: 0xC as it
+lands, 0xD the race (set by `FUN_00036064`), 0xE its result (test 65). 0x10–0x13 are the tutorial's lesson steps.
 
 **Gauge:** each card adds its power (+0x16) × the type factor, as in [the rules](#the-rules).
 
@@ -492,6 +493,21 @@ Draws, live (PPSSPP, 2026-12-03, the same match again with `battle_trace.py --au
 The save's decks, live (PPSSPP, 2026-12-03, a save with only the tutorial played): all 33 decks (11 characters ×
 3) in RAM equal the new-game decks computed from the table at 0x150B80, and every current deck number is 0.
 
+Counters and races, live (PPSSPP, 2026-12-05, test 65): the tutorial match with setup +0x28 and both players' +0x34
+cleared; at KYM's choices both gauges were set to 1000 and both +0x28 cleared, then △:
+
+- Each time (4 specials over two runs) TUB's counter press landed on KYM's press 1. The states went 9 (start line),
+  0xA (press 1), 0xC (counter), 0xD (race), 0xE (result). Both gauges were 0 from 0xD; the attacker's +0x28 was set
+  as its special started, the defender's as its counter landed.
+- The prompts: KYM's rows were 12 × □, 12 × △ and 12 × ○; TUB's 12 × △ with two □, 12 × ○ with two ✕, and 12 × ✕
+  with two ○. The same game start gave the same rows in a second run.
+- KYM pressing each prompt won 12–1 and 12–0 (KYM's widget +0xAC = 1, TUB's 2). Each counted as press 1 landing:
+  the bar moved +667 and TUB's gauge +125.
+- KYM pressing nothing lost 0–1, after the race's time ran out. TUB's special started at once with its gauge at 0;
+  its presses took the bar from 34 to −633 and stopped at −999, KYM's gauge rising 125 each, and KYM attacked next.
+- The hidden emulator ran below full speed (a bar move of 30 frames took about 1.2 s), so the race's frames were not
+  measured: the time-out came 12.4 s into the race, the start about 9 s after the counter.
+
 A combo, live (PPSSPP, 2026-12-03, the same match; during TUB's turn cards 96, 97 and 98 were written into KYM's
 RAM deck at positions 1, 28 and 29, card 96 into every hand slot and the gauge set to 600; then □, and each
 sequence button as it was shown):
@@ -531,7 +547,8 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 
 ## Not yet known
 
-- The counter and the 12-press race in play (read from the code), a combo percent other than 100, a CPU's combo
+- The race's timing in frames (the 120-frame start and 240-frame limit are read from the code; test 65's emulator
+  ran below full speed), a combo percent other than 100, a CPU's combo
   and a cut-in combo in play, and rules 1, 2, 5, 6, 10–15, 17 and 18 live. (A press's t is the scene's frame + 1, and a
   missed sequence plays 失敗 and ends the combo: both seen in test 55.)
 - What the event recorder that `FUN_000561e0` writes to is for (probably the replays).

@@ -42,9 +42,6 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   `FUN_0003cc30`; [battle-flow.md](battle-flow.md#combos)), and the engine does so. Only KYM's line 200 and MEM's
   line 53 can, and no CPU is dealt either in a story or other battle, so a normal match never shows it. Check: in
   the test PPSSPP, write MEM's line 53 card into a CPU MEM's deck and log the match until it cuts in.
-- **The counter's race, live.** The race's prompts, timing and winner are read from the code (choice 5,
-  [battle-flow.md](battle-flow.md#specials)) and the engine plays them; tests 55 and 57 saw no counter. Check: a
-  match where KYM's special meets a CPU with a full gauge, logging the race widget (anim 0x3A) and the winner.
-- **One special per battle, live.** The code allows a side one special or counter per battle (player +0x28, cleared
-  only before the first round; [battle-flow.md](battle-flow.md#specials)), and the engine follows it (test 59). Not
-  yet seen live. Check: a match where a side's gauge fills again in a later round after its special.
+- **The race's frames.** Test 65 saw the race's prompts, winner and result live, but the hidden emulator ran below
+  full speed, so the start (120 frames in the code) and the 240-frame limit were not measured; the engine uses the
+  code's numbers. Check: count frames with a breakpoint on the race widget's update (`FUN_00031438`).
