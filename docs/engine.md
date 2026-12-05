@@ -110,12 +110,13 @@ options. `tools/scripts/start_test.py` reads it to start the program as a double
   (ID14307) and `battle::Press` holds the game's window rule, on the scene's clock (its frame is the table's − 1,
   test 55). `Battle::replies` says whether the defender's reply follows: a push of 300 or more that did not end the
   round (`FUN_0003a7e0`, test 55). Port-only: side 0 wins every race. A combo stops at a
-  win. Bonus rules are not applied. `battle::strength` is a line's strength against a character, int(strength ×
+  win. Bonus rules are not applied, nor the gauge percent (100 in every line file). The defender's gauge loses
+  line +0x18 × the type factor (KYM's line 214 gives it 30 × factor; test 62). `battle::strength` is a line's strength against a character, int(strength ×
   against% / 100) (`FUN_0004d150`); `battle::Card::tone` picks the `es_s_btl` tone a hand card plays when chosen
-  (`FUN_0003f5e8`: 15 for a strength of 300 or more, else 2 / 19 / 1 by its type matchup).
+  (`FUN_0003f5e8`: 15 for a strength of 300 or more, else 2 / 19 / 1 by its type matchup; the strength before the type factor, test 61).
   Unit tests replay the 20 cards of the traced battle (every bar and gauge value), its two specials, the live
   combo, TUB's traced hands, the AI record pick, side 0's own rule, the hand cards' tones and `--picks` parsing,
-  the press windows, the reply rule, the CPU's interrupts and the cut cards' pushes.
+  the press windows, the reply rule, the CPU's interrupts, the cut cards' pushes and line +0x18's gauge drain.
 - `src/audio.rs`: decoders for ADX streams and the sound-effect banks (`.phd` + PS-ADPCM `.pbd`), the mixer and
   the WAV writer ([audio-format.md](audio-format.md)). `battle::bgm` picks a battle's BGM. `audio::Voice` plays one
   sound, resampled linearly, at its level (`Pcm::gain`, [Levels](audio-format.md#levels)) and looped at its loop

@@ -80,6 +80,7 @@ In addition to the fields in [talk-lines.md](talk-lines.md#the-files):
 | 0x12 | s16 | **type** for the rock-paper-scissors matchup: 0, 1, 2 (3 = always a draw); also shown when played |
 | 0x14 | s16 | strength: how far the line pushes the bar |
 | 0x16 | s16 | power: what the line adds to the gauge |
+| 0x18 | s16 | taken from the defender's gauge (`FUN_0003af30`, see [the gauge](#the-rules)); 0 in every line file but KYM's line 214 (−30, so it adds 30 × the type factor; test 62) |
 | 0x1A | s16 | gauge a combo's first line or a line with +0x1F set needs (10000 = never); a threshold, not paid |
 | 0x1C | u8 | combo group (0 = not part of a combo) |
 | 0x1D | u8 | combo step |
@@ -115,10 +116,14 @@ a draw (the same type, or the defender's type is 3) 1.0. If the defender has pla
 The bar moves over 30 frames (`FUN_00037114`). In the tutorial it stops at ±999.
 
 **The gauge** (player +0x10, 0–1000): every card adds its power (+0x16) × the same factor. The code also reads
-the gauge percent (the against column + 2), the bonus rules and a ×1.5 case, and takes line +0x18 from the
-defender's gauge (read from the code, not yet checked; the engine has none of these). In the line files of all 11
-characters the gauge percent is 100 everywhere and +0x18 is 0 but on KYM's line 214 (−30, a card with no bonus
-rule), so only that line, the bonus rules and the ×1.5 case can change a gauge (read from the files, 2026-12-04).
+the gauge percent (the against column + 2) and the bonus rule (`FUN_0003ea38`). At the card scene's end
+(`FUN_0003af30`) the defender's gauge also loses line +0x18, after the same bonus rule (`FUN_0003ed70`), × the
+same factor; each gauge stays within 0–1000 (`FUN_0003d490`). The code has a ×1.5 factor for a matchup result of
+3, which `FUN_0004d718` never returns, so it never applies. In the line files of all 11 characters the gauge
+percent is 100 everywhere and +0x18 is 0 but on KYM's line 214 (−30, a card with no bonus rule), so only that line
+and the bonus rules change a gauge (read from the files, 2026-12-04). Line 214 gives the defender 30 × factor: test
+62 saw it live, and the engine plays it. It is in none of KYM's deck table columns, so only a deck edited in the
+game can hold it; which cards the deck editor offers is not yet known.
 
 **Specials:** with a full gauge (1000), △ starts the player's special (choice 4), unless the player has already
 started one or countered (player +0x28, `FUN_0003d564`). See [Specials](#specials) for the timed presses, counters
@@ -464,8 +469,10 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 
 ## Not yet known
 
-- Whether a timed press's t is its scene's frame or one more (the press scenes' lengths suggest one more), the counter and the 12-press race in play, choice 5,
-  the bonus rules in practice, a missed combo sequence, a combo percent other than 100 and a CPU's combo in play.
+- The counter and the 12-press race in play, choice 5, the bonus rules in practice, a combo percent other than 100
+  and a CPU's combo in play. (A press's t is the scene's frame + 1, and a missed sequence plays 失敗 and ends the
+  combo: both seen in test 55.)
+- Which cards the deck editor offers, and so whether a deck can hold KYM's line 214 (see [the gauge](#the-rules)).
 - The system lines' meanings (only their slots are known).
 - A whole round 3 and a match's end, live.
 - Setup words 4–6 beyond the tutorial, and how `SDGAME.BIN` is encrypted and laid out.

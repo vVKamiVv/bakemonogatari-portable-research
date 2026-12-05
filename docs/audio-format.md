@@ -106,7 +106,7 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   | 0x17 | `FUN_0003c5dc` | a combo line starting with a next line queued, the first line too (both sides; seen live in test 55) | 0 | played, at the line's start |
   | 0x1A | `FUN_00071fdc` | 割込, a cut-in ([battle-flow.md](battle-flow.md)) | 1 | with the cut-in card's scene start, about a frame after the game's cut frame (read from the code; the tone seen live in test 57) |
   | 3 | `FUN_0007484c` | the player's card choice starts; stopped when it ends (a 5.2 s sample, not a loop: its 4,063 frames' flag bytes are 0, then 1, end with the repeat bit clear, then one padding frame 7; no frame has 3, loop end; read from `es_s_btl.pbd`) | 14 | in the window (test 54) |
-  | 0, 1, 2, 0x13, 0xF, 0x17 | `FUN_0003f5e8` | the player's card choice: ✕ or an empty slot 0; a card of strength 300 or more 0xF, else by matchup win 2, lose 0x13, even 1; □ starting a combo 0x17 | 14 | in the window, except ✕'s (the engine has no ✕) (test 54) |
+  | 0, 1, 2, 0x13, 0xF, 0x17 | `FUN_0003f5e8` | the player's card choice: ✕ or an empty slot 0; a card of strength 300 or more 0xF (int(strength × against% / 100), before the type factor; test 61), else by matchup win 2, lose 0x13, even 1; □ starting a combo 0x17 | 14 | in the window, except ✕'s (the engine has no ✕) (test 54) |
   | bank 1 id 0; bank 0 id 0x11 | `FUN_00078278` | the hand's cursor moving; L opening the spread view | 0 (no cursor keys sent) | the cursor's in the window (test 54); no spread view |
   | 4; 0x17 / 0x19; 0x1F, 0x20; 10 / 0xB | `FUN_000722d0`, `FUN_00031438`, `FUN_0007319c`, `FUN_000724b8` | a counter's △ landing; the 12-press race's right / wrong presses, its countdown, won / lost | 0 | no race |
 

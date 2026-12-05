@@ -15,10 +15,6 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   each mash after the wide window's landing press is read from the code (0x17, `FUN_00069f44` in `FUN_00030efc`),
   but test 55's tone breakpoint gave nothing in that run. Check: test 53's logging with the tone breakpoint alone and
   ○ sent during the wide window after its landing press.
-- **The card tones' strength rule against the game.** Test 54 checked that the window plays the hand's tones on its
-  keys, and test 55 that △ plays none, as in the game. Not compared live: the card tones' strength rule
-  (`FUN_0004d150` taken as the engine's int(strength × against% / 100)). Check: test 53's logging with cards of each
-  matchup played.
 - **成功 / 失敗 near a scene's end.** Both show and sound 15 frames after a combo's buttons are decided. When that
   falls past the scene's end (a sequence decided less than 15 frames before it, or missed at the end), the engine
   drops them with the scene; whether the game carries them into the next scene is not yet known. Check: in the
@@ -48,7 +44,7 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 - **One special per battle, live.** The code allows a side one special or counter per battle (player +0x28, cleared
   only before the first round; [battle-flow.md](battle-flow.md#specials)), and the engine follows it (test 59). Not
   yet seen live. Check: a match where a side's gauge fills again in a later round after its special.
-- **The gauge formula's other terms.** The code also reads a gauge percent, the bonus rules, a ×1.5 case and a drain
-  of the defender by line +0x18 ([battle-flow.md](battle-flow.md#the-rules)); the engine has none. The gauge percent
-  is 100 in every line file and the drain is 0 but on KYM's line 214 (−30), so what is left to check is that line,
-  the bonus rules and when the ×1.5 case applies. Check: log the gauges when KYM plays line 214.
+- **The bonus rules.** The code applies a line's bonus rule (+0x24) to its push (`FUN_0003e610`: ×1.2 to ×10, or
+  4000) and to its gauge gain and drain (`FUN_0003ea38`, `FUN_0003ed70`; [battle-flow.md](battle-flow.md#combos));
+  the engine applies none. The gauge's other terms are settled (test 62). Check: log a match where a bonus rule's
+  condition is met (rules 1–3: line +0x26 − 1 matched by `FUN_0004cc5c`; rules 4–6: the same line played again).

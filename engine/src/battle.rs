@@ -57,8 +57,11 @@ impl Battle {
         f
     }
 
+    /// FUN_0003af30: the attacker gains power × factor, then the defender loses +0x18 × factor.
     fn gain(&mut self, side: usize, line: &TalkLine, f: f32) {
         self.gauge[side] = (self.gauge[side] + (line.power as f32 * f) as i32).clamp(0, FULL);
+        let o = 1 - side;
+        self.gauge[o] = (self.gauge[o] - (line.drain as f32 * f) as i32).clamp(0, FULL);
     }
 
     /// FUN_0003d564: a special can start (a full gauge, none used yet).
@@ -809,6 +812,18 @@ mod tests {
         b.cut_in(1, &tub);
         // 230 × 120 % = 276, × 120 % = 331, × 1.0 against type 1 = 331; gauge 1000 − 100 + 30
         assert_eq!((b.bar, b.gauge[1], b.push), (-331, 930, 331));
+    }
+
+    /// FUN_0003af30: line +0x18 comes off the defender's gauge × the type factor; KYM's line 214 (−30) gives it.
+    #[test]
+    fn gauge_drain() {
+        let mut b = Battle::new([0, 4]);
+        (b.gauge, b.last[1]) = ([0, 900], Some(2));
+        let mut l214 = line(1, 190, 50, 4, 100);
+        l214.drain = -30;
+        assert_eq!((b.play(0, &l214), b.gauge), (1.2, [60, 936]));
+        (b.gauge, b.last[1]) = ([0, 990], Some(0));
+        assert_eq!((b.play(0, &l214), b.gauge), (0.8, [40, 1000]));
     }
 
     /// FUN_0003e3a4: the special first (a full gauge not yet used), else a cut-in on a cuttable line, among the

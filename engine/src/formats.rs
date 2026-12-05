@@ -640,6 +640,8 @@ pub struct TalkLine {
     pub kind: i16,
     pub strength: i16,
     pub power: i16,
+    /// +0x18: taken from the defender's gauge × the type factor (FUN_0003af30); −30 on KYM's line 214, else 0
+    pub drain: i16,
     /// strength in percent against each battle character (FUN_0004d150; index 9 is unused: 100)
     pub against: [i16; 12],
     /// a combo line's extra percent against each battle character (the against column + 4)
@@ -679,6 +681,7 @@ pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
             kind: s(r, 0x12),
             strength: s(r, 0x14),
             power: s(r, 0x16),
+            drain: s(r, 0x18),
             against: AGAINST.map(|o| if o == 0 { 100 } else { s(r, o) }),
             combo_pct: AGAINST.map(|o| if o == 0 { 100 } else { s(r, o + 4) }),
             cost: s(r, 0x1A),
