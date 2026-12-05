@@ -232,13 +232,14 @@ impl Data {
     /// (battle::Auto: the engine's own rule, which lands them all). port-only: side 0 wins every 12-press race; the
     /// tutorial's lessons are not played. Side 1 starts, as in every story and other battle (FUN_000353a4). `show`
     /// gets the (side, talk line) of every scene shown, in order, with the bar and gauges after the card it follows,
-    /// its card's banner, and what side 0 is asked to press during it.
+    /// its card's banner, what side 0 is asked to press during it, and its frames when an interrupt cuts it.
+    #[allow(clippy::type_complexity)]
     fn battle(
         &self,
         arg: &str,
         seed: u32,
         me: &mut dyn battle::Me,
-        show: &mut dyn FnMut(usize, usize, hud::Meters, Option<hud::Banner>, Option<battle::Input>),
+        show: &mut dyn FnMut(usize, usize, hud::Meters, Option<hud::Banner>, Option<battle::Input>, Option<u32>),
     ) -> (battle::Setup, [usize; 2]) {
         let meters = |b: &battle::Battle| hud::Meters {
             bar: b.bar,
@@ -321,20 +322,73 @@ impl Data {
                 .expect("AI record");
             let mut b = battle::Battle::new(s.chr);
             let mut side = 1;
+            // the CPU's interrupt, decided during side 0's turn (battle::interrupt): a special starts side 1's next
+            // turn, a cut-in card (the hand slot) is played as it (choice 3 is kept through the swap)
+            let (mut special_next, mut cut_next) = (false, None);
+            // port-only: side 0, the engine's or a human player, never interrupts; nor does a CPU answer side 0's
+            // missed special press (state 10 puts it in mode 4 again)
+            let interrupt =
+                |b: &battle::Battle, l: &TalkLine, combo: bool, rng: &mut battle::Rng, h: &battle::Hand| {
+                    let hand = [0, 1, 2].map(|i| h.slots[i].map(|p| line_of(1, h.deck[p])));
+                    battle::interrupt(b, 1, cpu_specials, l, combo, &ai, hand, rng)
+                };
             println!("round {}", won[0] + won[1] + 1);
             // slots 17/18: the first attacker's system line 8
-            show(1, ROUND_START_LINE, meters(&b), None, None);
-            while b.winner().is_none() {
+            show(1, ROUND_START_LINE, meters(&b), None, None, None);
+            // state 0xF skips the win check while a cut-in waits: the cut-in card plays first
+            while b.winner().is_none() || cut_next.is_some() {
+                let say = |side: usize, card: i32, kind: &str, f: f32, b: &battle::Battle| {
+                    let l = line_of(side, card);
+                    let n = card as usize + battle::first_card_line(s.chr[side]);
+                    println!(
+                        "{}:{n:<3} {kind}type {} x{f:.1}  bar {:>5}  gauge {:>4} {:>4}  {}",
+                        name[side],
+                        l.kind,
+                        b.bar,
+                        b.gauge[0],
+                        b.gauge[1],
+                        text_of(side, l).replace('\n', " ")
+                    );
+                };
+                if let Some(slot) = cut_next.take() {
+                    // states 0 -> 2 -> 5: side 1's cut-in card in its own hand slot's scene, its push landing at
+                    // frame 30; the reply only after a push of 300 or more. Side 0 attacks next.
+                    // shortcut: a cut-in card that can start a combo plays alone; FUN_0003f5e8 would start the combo
+                    // (not yet seen live). 割込 (prompt anim 49) and its tone 0x1A are not drawn or played.
+                    let card = hands[1].play(slot).unwrap();
+                    hands[1].refill(&mut rng);
+                    let l = line_of(1, card);
+                    let mut gauge = b.gauge;
+                    gauge[1] = (gauge[1] - 100).max(0);
+                    let f = b.cut_in(1, l);
+                    say(1, card, "cut-in ", f, &b);
+                    show(
+                        1,
+                        card as usize + battle::first_card_line(s.chr[1]),
+                        hud::Meters {
+                            gauge,
+                            ..meters(&b)
+                        },
+                        Some(banner(1, l, f, s.chr[0], 0, false)),
+                        None,
+                        None,
+                    );
+                    if b.replies() {
+                        show(0, battle::first_card_line(s.chr[0]) - 1, meters(&b), None, None, None);
+                    }
+                    side = 0;
+                    continue;
+                }
                 // shortcut: a later round with both hands still empty ends at once (bar 0, so side 0 wins it); what
-                // the game does then is not checked
-                if hands.iter().all(|h| h.is_empty()) {
+                // the game does then is not checked; a special decided as an interrupt still plays first
+                if !special_next && hands.iter().all(|h| h.is_empty()) {
                     b.out_of_cards();
                     println!("both out of cards");
                     break;
                 }
                 let h = &hands[side];
                 let gauge = b.gauge[side];
-                let full = gauge >= battle::FULL;
+                let full = b.can_special(side);
                 // FUN_000407b4: a hand card that starts a combo and has a next line; the CPU rolls for it first
                 let starters: Vec<usize> = (0..3)
                     .filter(|&i| {
@@ -367,18 +421,18 @@ impl Data {
                         );
                         c
                     });
-                if full
-                    && (pick == Some(battle::Choice::Special)
-                        || (side == 1 && cpu_specials && roll(&mut rng, ai.special)))
-                {
+                // outside the tutorial a CPU starts its special only as an interrupt (FUN_0003e3a4, mode 4)
+                if (full && pick == Some(battle::Choice::Special)) || (side == 1 && special_next) {
+                    special_next = false;
                     // shortcut: the counter is rolled once, before press 1; the game rolls before every press while the
                     // defender's gauge is full. A counter starts a 12-press race, which empties both gauges.
                     if side == 0
                         && cpu_specials
-                        && b.gauge[1] >= battle::FULL
+                        && b.can_special(1) // FUN_0003d58c: a full gauge, +0x28 clear
                         && roll(&mut rng, ai.counter)
                     {
                         b.gauge[1] = 0;
+                        b.used[1] = true;
                         println!("{} counters; {} wins the race", name[1], name[0]);
                     }
                     // the start line, then a scene per press, side 0's asking for its press; line 3 after press 3
@@ -386,18 +440,18 @@ impl Data {
                     // step 0 empties the attacker's gauge with the start line
                     let mut start = meters(&b);
                     start.gauge[side] = 0;
-                    show(side, battle::special_line(side, cpu), start, None, None);
+                    show(side, battle::special_line(side, cpu), start, None, None, None);
                     let landed = b.special(side, |press, b| {
                         let input =
                             (side == 0).then(|| battle::Input::Press(presses[side][press - 1]));
-                        show(side, press - 1, meters(b), None, input.clone());
+                        show(side, press - 1, meters(b), None, input.clone(), None);
                         match input {
                             Some(i) => me.landed(&i),
                             None => roll(&mut rng, ai.press[press - 1]),
                         }
                     });
                     if landed == 3 {
-                        show(side, 3, meters(&b), None, None);
+                        show(side, 3, meters(&b), None, None, None);
                     }
                     println!(
                         "{} special: {landed} of 3 presses  bar {:>5}  gauge {:>4} {:>4}",
@@ -414,27 +468,26 @@ impl Data {
                     (0, Some(battle::Choice::Combo(slot))) => Some(slot),
                     _ => None,
                 };
-                let say = |side: usize, card: i32, kind: &str, f: f32, b: &battle::Battle| {
-                    let l = line_of(side, card);
-                    let n = card as usize + battle::first_card_line(s.chr[side]);
-                    println!(
-                        "{}:{n:<3} {kind}type {} x{f:.1}  bar {:>5}  gauge {:>4} {:>4}  {}",
-                        name[side],
-                        l.kind,
-                        b.bar,
-                        b.gauge[0],
-                        b.gauge[1],
-                        text_of(side, l).replace('\n', " ")
-                    );
-                };
                 if let Some(slot) = combo {
                     // choice 2: each line pushes; a landed button sequence (gauge −100) plays the next one
                     let mut card = hands[side].play(slot).unwrap();
                     let mut done = vec![];
+                    // decided 45 frames into the first line: a special waits for the combo's end, a cut-in cuts it
+                    let cut = match side {
+                        0 => interrupt(&b, line_of(0, card), true, &mut rng, &hands[1]),
+                        _ => None,
+                    };
+                    special_next = cut == Some(battle::Cut::Special);
+                    if let Some(battle::Cut::CutIn(c)) = cut {
+                        cut_next = Some(c);
+                    }
                     loop {
                         let l = line_of(side, card);
-                        let f = b.combo_line(side, l);
-                        say(side, card, "combo ", f, &b);
+                        let f = match cut_next {
+                            Some(_) => b.cut(side, l, true),
+                            None => b.combo_line(side, l),
+                        };
+                        say(side, card, if cut_next.is_some() { "cut combo " } else { "combo " }, f, &b);
                         // the next line and its buttons, which side 0 presses during this line's scene
                         // shortcut: the combo stops at a win; the game's check there is not read yet
                         let next = match b.winner() {
@@ -443,7 +496,10 @@ impl Data {
                                 hands[side].next_line(l, b.gauge[side], &done, |c| line_of(side, c))
                             }
                         };
-                        let buttons = next.map(|_| battle::sequence(l.class, &mut rng));
+                        // shortcut: a cut line's sequence is not drawn (the cut-in cancels it at frame 48)
+                        let buttons = next
+                            .filter(|_| cut_next.is_none())
+                            .map(|_| battle::sequence(l.class, &mut rng));
                         let input = buttons
                             .clone()
                             .filter(|_| side == 0)
@@ -454,6 +510,7 @@ impl Data {
                             meters(&b),
                             Some(banner(side, l, f, s.chr[side ^ 1], done.len() + 1, next.is_some())),
                             input.clone(),
+                            cut_next.map(|_| battle::CUT),
                         );
                         let (Some(p), Some(buttons)) = (next, buttons) else {
                             break;
@@ -477,12 +534,13 @@ impl Data {
                         b.gauge[side] -= 100;
                         card = next;
                     }
-                    // slot 9 after the combo's last line, as after a card
-                    if b.replies() {
+                    // slot 9 after the combo's last line, as after a card; none after a cut line
+                    if cut_next.is_none() && b.replies() {
                         show(
                             side ^ 1,
                             battle::first_card_line(s.chr[side ^ 1]) - 1,
                             meters(&b),
+                            None,
                             None,
                             None,
                         );
@@ -501,8 +559,16 @@ impl Data {
                     hands[side].refill(&mut rng);
                     let gauge = b.gauge;
                     let l = line_of(side, card);
-                    let f = b.play(side, l);
-                    say(side, card, "", f, &b);
+                    // a CPU defender decides 45 frames into side 0's card; an interrupt cuts it at frame 48
+                    let cut = match side {
+                        0 => interrupt(&b, l, false, &mut rng, &hands[1]),
+                        _ => None,
+                    };
+                    let f = match cut {
+                        Some(_) => b.cut(side, l, false),
+                        None => b.play(side, l),
+                    };
+                    say(side, card, if cut.is_some() { "cut " } else { "" }, f, &b);
                     // the card moves the bar; the attacker's gauge rises with the reply (state 6)
                     show(
                         side,
@@ -513,17 +579,23 @@ impl Data {
                         },
                         Some(banner(side, l, f, s.chr[side ^ 1], 0, false)),
                         None,
+                        cut.map(|_| battle::CUT),
                     );
                     // slot 9: the defender's reply, its last system line (KYM 53, TUB 44), only after a push of 300 or
-                    // more (Battle::replies); the attacker's gauge then rises with the next scene
-                    if b.replies() {
+                    // more (Battle::replies) and not after a cut card; the attacker's gauge then rises with the next scene
+                    if cut.is_none() && b.replies() {
                         show(
                             side ^ 1,
                             battle::first_card_line(s.chr[side ^ 1]) - 1,
                             meters(&b),
                             None,
                             None,
+                            None,
                         );
+                    }
+                    special_next = cut == Some(battle::Cut::Special);
+                    if let Some(battle::Cut::CutIn(c)) = cut {
+                        cut_next = Some(c);
                     }
                 }
                 side ^= 1;
@@ -1548,8 +1620,8 @@ fn main() {
         }
         let mut shown = vec![];
         let mut me = battle::Auto(std::mem::take(&mut a.picks));
-        let (setup, _) = data.battle(&b, a.seed, &mut me, &mut |side, line, m, banner, input| {
-            shown.push((side, line, m, banner, input))
+        let (setup, _) = data.battle(&b, a.seed, &mut me, &mut |side, line, m, banner, input, cut| {
+            shown.push((side, line, m, banner, input, cut))
         });
         if a.out_given {
             render_battle(&mut a, data, &setup, &shown);
@@ -1635,13 +1707,15 @@ fn write_audio(a: &Args, data: &Data, heard: Vec<(u32, scene::Sound)>, frames: u
     println!("{} sounds -> {}/audio.wav", pcm.len(), a.out);
 }
 
-/// A scene `Data::battle` shows: side, talk line, meters, the card's banner and side 0's input.
+/// A scene `Data::battle` shows: side, talk line, meters, the card's banner, side 0's input and the frames it plays
+/// when an interrupt cuts it.
 type BattleScene = (
     usize,
     usize,
     hud::Meters,
     Option<hud::Banner>,
     Option<battle::Input>,
+    Option<u32>,
 );
 
 /// --battle with --out: the match's scenes one after another in one frame sequence, as the battle shows them: the
@@ -1667,7 +1741,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
     let mut hud = Hud::default();
     let mut screen = hud::Shown::default();
     let mut round = 0;
-    for (side, line, meters, banner, input) in shown.iter().cloned() {
+    for (side, line, meters, banner, input, cut) in shown.iter().cloned() {
         let left = a.frames.map_or(u32::MAX, |f| f.saturating_sub(n));
         if left == 0 {
             break;
@@ -1676,7 +1750,9 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         let starts = line == ROUND_START_LINE;
         screen.set(meters, starts, banner.as_ref());
         round += starts as usize;
-        let frames = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line).min(left);
+        let frames = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line)
+            .min(left)
+            .min(cut.unwrap_or(u32::MAX));
         let base = n;
         println!("  frames {base}-{}", base + frames - 1);
         let name = |f| format!("frame_{:05}", base + f as u32);
@@ -1785,6 +1861,7 @@ mod window {
             hud::Meters,
             Option<hud::Banner>,
             Option<battle::Input>,
+            Option<u32>,
         ),
         Ask(Ask),
         /// the match is over: rounds won by each side
@@ -1874,7 +1951,7 @@ mod window {
             if f >= self.len && self.ask.is_none() {
                 // nothing yet: the battle thread is still playing the CPU's turn, or the match is over
                 match self.ev.try_recv() {
-                    Ok(Ev::Show(side, line, meters, banner, input)) => {
+                    Ok(Ev::Show(side, line, meters, banner, input, cut)) => {
                         (self.prompt, self.sent, self.played) =
                             (input.map(hud::Prompt::new), false, 0);
                         let starts = line == ROUND_START_LINE;
@@ -1886,7 +1963,8 @@ mod window {
                         sc.advance_to(data, self.len - 1);
                         sc.now = self.len - 1;
                         let (s, rng, speaker) = (&self.setup, &mut self.rng, &mut self.speaker);
-                        self.len = start_line(sc, data, s, rng, speaker, side, line) as i32;
+                        self.len = start_line(sc, data, s, rng, speaker, side, line)
+                            .min(cut.unwrap_or(u32::MAX)) as i32;
                         (self.start, f, self.stepped) = (Instant::now(), 0, 0);
                         const KEYS: [&str; 7] = [
                             "△ (C)",
@@ -2166,8 +2244,8 @@ mod window {
                 &owned,
                 seed,
                 &mut me,
-                &mut |side, line, m, banner, input| {
-                    let _ = ev_tx.send(Ev::Show(side, line, m, banner, input));
+                &mut |side, line, m, banner, input, cut| {
+                    let _ = ev_tx.send(Ev::Show(side, line, m, banner, input, cut));
                 },
             );
             let _ = ev_tx.send(Ev::End(won));

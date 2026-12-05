@@ -42,10 +42,13 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 
 ## Battle screen
 
-- **Interrupts.** The code reads that a CPU defender decides 45 frames into the attacker's card whether to cut in
-  or start its special ([battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)); the engine has neither, and
-  starts CPU specials on their own turn. Test 55's traces fit the code for a special: the cut card's push stopped at 60 %. Not
-  yet seen live: a cut-in (割込) and its push. Check: a non-tutorial match logged until a CPU cut-in plays.
+- **Cut-ins, live.** The engine plays a CPU defender's interrupts as the code reads them (test 56). Test 55's
+  traces fit the code for a special: the cut card's push stopped at 60 %. Not yet seen live: a cut-in (割込), its
+  card's push with +0x22, its gauge cost and the cut card's share. Check: a non-tutorial match logged until a CPU
+  cut-in plays.
+- **One special per battle or per round.** Player +0x28 stops a second special; it is cleared at the battle's start,
+  and whether the players are built again each round is not yet known. The engine allows one per round. Check: a
+  match where a side's gauge fills again after its special, in a later round.
 - **The gauge without a reply.** After a push under 300 no reply plays (test 55); when the attacker's gauge then
   rises is not yet known (the engine raises it with the next scene). Check: read the gauges each frame after a
   small push.

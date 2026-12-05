@@ -29,6 +29,10 @@ pub struct Battle {
     pub last: [Option<i16>; 2],
     /// the last card's or combo line's push, before the bar's ends
     pub push: i32,
+    /// player +0x28: the side has started a special or countered (FUN_0003cdc0, FUN_0003ceac); FUN_0003d564 then
+    /// refuses another. shortcut: kept per round (a new Battle each round); the game clears it at the battle's start
+    /// (FUN_0003c18c), and whether the players are built again each round is not yet known
+    pub used: [bool; 2],
 }
 
 /// FUN_0004d150: a line's strength against character `against`, int(strength × against% / 100).
@@ -47,28 +51,59 @@ impl Battle {
     /// A normal card (choice 1): the bar moves by int(strength × against% / 100 × factor) towards the other
     /// side's end, and the gauge gains int(power × factor). Returns the factor.
     pub fn play(&mut self, side: usize, line: &TalkLine) -> f32 {
-        let f = self.push(side, line, false);
+        let f = self.push(side, line, false, false, 100);
+        self.gain(side, line, f);
+        f
+    }
+
+    fn gain(&mut self, side: usize, line: &TalkLine, f: f32) {
         self.gauge[side] = (self.gauge[side] + (line.power as f32 * f) as i32).clamp(0, FULL);
+    }
+
+    /// FUN_0003d564: a special can start (a full gauge, none used yet).
+    pub fn can_special(&self, side: usize) -> bool {
+        self.gauge[side] >= FULL && !self.used[side]
+    }
+
+    /// A card or first combo line cut by the defender's interrupt (states 3–5 go to 0xF): the bar's 30-frame move
+    /// from frame 30 freezes at frame 48, 60 % of the way (FUN_00037114; seen in test 55); no gauge is gained and no
+    /// reply follows. Returns the factor.
+    pub fn cut(&mut self, side: usize, line: &TalkLine, combo: bool) -> f32 {
+        self.push(side, line, combo, false, 60)
+    }
+
+    /// A cut-in card (choice 3, FUN_0003cc30, state 5): gauge − 100, then a push with the line's cut-in percent
+    /// (FUN_0004d150's last argument), matched against the cut card; the gauge rises as for a card. Returns the factor.
+    pub fn cut_in(&mut self, side: usize, line: &TalkLine) -> f32 {
+        self.gauge[side] = (self.gauge[side] - 100).max(0);
+        let f = self.push(side, line, false, true, 100);
+        self.gain(side, line, f);
         f
     }
 
     /// A combo's line (choice 2): the push also takes the line's combo% against the defender; no gauge is gained.
     /// The defender's last line stays the one the whole combo is matched against. Returns the factor.
     pub fn combo_line(&mut self, side: usize, line: &TalkLine) -> f32 {
-        self.push(side, line, true)
+        self.push(side, line, true, false, 100)
     }
 
-    /// FUN_0003a7e0 -> FUN_0004d150: int(strength × against% / 100), for a combo line × combo% / 100, then × the
-    /// type factor against the defender's last line.
-    fn push(&mut self, side: usize, line: &TalkLine, combo: bool) -> f32 {
+    /// FUN_0003a7e0 -> FUN_0004d150: int(strength × against% / 100) (a cut-in's strength first × its +0x22 / 100), for
+    /// a combo line × combo% / 100, then × the type factor against the defender's last line. `share` is the percent
+    /// of the bar's move that lands (C division, toward 0).
+    fn push(&mut self, side: usize, line: &TalkLine, combo: bool, cut_in: bool, share: i32) -> f32 {
         let (f, o) = (factor(line.kind, self.last[side ^ 1]), self.chr[side ^ 1]);
-        let mut base = strength(line, o);
+        let mut base = if cut_in {
+            line.strength as i32 * line.cut_pct as i32 / 100 * line.against[o] as i32 / 100
+        } else {
+            strength(line, o)
+        };
         if combo {
             base = base * line.combo_pct[o] as i32 / 100;
         }
         let push = (base as f32 * f) as i32;
         self.push = push;
-        self.bar = (self.bar + if side == 0 { push } else { -push }).clamp(-END, END);
+        let to = (self.bar + if side == 0 { push } else { -push }).clamp(-END, END);
+        self.bar += (to - self.bar) * share / 100;
         self.last[side] = Some(line.kind);
         f
     }
@@ -79,6 +114,7 @@ impl Battle {
     /// presses landed. `hit` is asked for each press with the battle as it stands before the press.
     pub fn special(&mut self, side: usize, mut hit: impl FnMut(usize, &Battle) -> bool) -> usize {
         self.gauge[side] = 0;
+        self.used[side] = true;
         for press in 1..=3 {
             if !hit(press, self) {
                 return press - 1;
@@ -225,6 +261,7 @@ impl Hand {
 }
 
 /// A CPU's AI record (ID14282: u32 count, then 0x28-byte records), odds in percent.
+#[derive(Default)]
 pub struct Ai {
     /// +2: counter another player's special (FUN_00030628)
     pub counter: i16,
@@ -232,6 +269,8 @@ pub struct Ai {
     pub special: i16,
     /// +8, +0xA, +0xC: land the special's timed press 1, 2, 3 (FUN_00030efc)
     pub press: [i16; 3],
+    /// +0x10, +0x12: cut in (FUN_0003e3a4) on a card, on a combo
+    pub cut_in: [i16; 2],
     /// +0x14: start a combo when a hand card can (FUN_000407b4)
     pub combo: i16,
     /// +0x16, +0x18, +0x1A: land a combo's button sequence with 0, 1, 2 or more lines queued (FUN_00030c88)
@@ -264,6 +303,7 @@ pub fn ai_record(table: &[u8], chapter: i32, battle: i32, won: [i32; 2]) -> Opti
         counter: s(r, 2),
         special: s(r, 6),
         press: [s(r, 8), s(r, 0xA), s(r, 0xC)],
+        cut_in: [s(r, 0x10), s(r, 0x12)],
         combo: s(r, 0x14),
         sequence: [s(r, 0x16), s(r, 0x18), s(r, 0x1A)],
     })
@@ -456,6 +496,47 @@ pub fn special_line(side: usize, cpu: bool) -> usize {
         (0, _) => 36,
         _ => 37,
     }
+}
+
+/// The frames of a card or first combo line cut by an interrupt: the CPU decides at frame 45, acts 2 frames later
+/// (FUN_000c2ec4's event delay), and state 0xF swaps the sides on frame 48 (test 55).
+pub const CUT: u32 = 48;
+
+/// A CPU defender's interrupt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cut {
+    /// △ (choice 4): its special, at once after a cut card, after a combo and its reply otherwise
+    Special,
+    /// □ (choice 3) on this hand slot: a cut-in card, played at once
+    CutIn(usize),
+}
+
+/// FUN_0003f0b8 -> FUN_0003e3a4: what CPU side `cpu` does, once, 45 frames into the attacker's card or first combo line
+/// (`line`; mode 4 from FUN_0003c654). The special: `specials` (a CPU against KYM, setup word 5 not 29), FUN_0003d564,
+/// then a roll of AI +6. Otherwise, if `line` can be cut into (+0x20 = 0), a roll of AI +0x10 (+0x12 on a combo), then
+/// a random hand slot among the cut-in cards (+0x1F) whose +0x1A the gauge reaches; none, nothing (the roll is spent).
+#[allow(clippy::too_many_arguments)]
+pub fn interrupt(
+    b: &Battle,
+    cpu: usize,
+    specials: bool,
+    line: &TalkLine,
+    combo: bool,
+    ai: &Ai,
+    hand: [Option<&TalkLine>; 3],
+    rng: &mut Rng,
+) -> Option<Cut> {
+    let mut roll = |odds: i16| ((rng.next() % 100) as i32) < odds as i32;
+    if specials && b.can_special(cpu) && roll(ai.special) {
+        return Some(Cut::Special);
+    }
+    if line.uncut != 0 || !roll(ai.cut_in[combo as usize]) {
+        return None;
+    }
+    let ok: Vec<usize> = (0..3)
+        .filter(|&i| hand[i].is_some_and(|l| l.cut_in != 0 && b.gauge[cpu] >= l.cost as i32))
+        .collect();
+    (!ok.is_empty()).then(|| Cut::CutIn(ok[rng.next() as usize % ok.len()]))
 }
 
 /// What side 0 is asked to press during a scene: a special's timed press, or a combo's buttons (△ ○ ✕ □ as 0-3).
@@ -705,6 +786,54 @@ mod tests {
                 n: 3
             }
         );
+    }
+
+    /// Test 55's traces: TUB's special cut KYM's card 7 (line 61: 170 × 100 % × 1.2 = 204) at 60 %, −980 → −858,
+    /// with no gauge; a cut-in card pays 100, pushes with its +0x22 and gains its power.
+    #[test]
+    fn cut_cards() {
+        let mut b = Battle::new([0, 4]);
+        (b.bar, b.gauge, b.last[1]) = (-980, [500, 1000], Some(2));
+        let kym = line(1, 170, 70, 4, 100);
+        assert_eq!(
+            (b.cut(0, &kym, false), b.bar, b.gauge),
+            (1.2, -858, [500, 1000])
+        );
+        let mut tub = line(1, 230, 30, 0, 120);
+        tub.cut_pct = 120;
+        b.bar = 0;
+        b.cut_in(1, &tub);
+        // 230 × 120 % = 276, × 120 % = 331, × 1.0 against type 1 = 331; gauge 1000 − 100 + 30
+        assert_eq!((b.bar, b.gauge[1], b.push), (-331, 930, 331));
+    }
+
+    /// FUN_0003e3a4: the special first (a full gauge not yet used), else a cut-in on a cuttable line, among the
+    /// cut-in cards the gauge reaches.
+    #[test]
+    fn cpu_interrupts() {
+        let ai = Ai {
+            special: 100,
+            cut_in: [100, 0],
+            ..Default::default()
+        };
+        let mut b = Battle::new([0, 4]);
+        b.gauge[1] = FULL;
+        let (plain, mut cutter) = (line(0, 100, 0, 4, 100), line(0, 100, 0, 0, 100));
+        (cutter.cut_in, cutter.cost) = (1, 750);
+        let hand = [Some(&plain), None, Some(&cutter)];
+        let mut rng = Rng(1);
+        let mut ask = |b: &Battle, l: &TalkLine, specials, combo| {
+            interrupt(b, 1, specials, l, combo, &ai, hand, &mut rng)
+        };
+        assert_eq!(ask(&b, &plain, true, false), Some(Cut::Special));
+        b.used[1] = true;
+        assert_eq!(ask(&b, &plain, true, false), Some(Cut::CutIn(2)));
+        assert_eq!(ask(&b, &plain, false, true), None); // odds +0x12 = 0 on a combo
+        let mut uncut = line(0, 100, 0, 4, 100);
+        uncut.uncut = 1;
+        assert_eq!(ask(&b, &uncut, false, false), None);
+        b.gauge[1] = 749;
+        assert_eq!(ask(&b, &plain, false, false), None);
     }
 
     /// The reply follows a push of 300 or more that did not end the round (test 55's live pushes).

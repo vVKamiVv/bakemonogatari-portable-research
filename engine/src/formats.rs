@@ -650,6 +650,11 @@ pub struct TalkLine {
     pub combo: u8,
     pub step: i8,
     pub class: u8,
+    /// interrupts (docs/battle-flow.md#drawing-and-the-cpus-choice): +0x1F a cut-in card (playable as one with gauge
+    /// ≥ +0x1A), +0x20 can't be cut into, +0x22 a cut-in's strength percent
+    pub cut_in: u8,
+    pub uncut: i16,
+    pub cut_pct: i16,
 }
 
 /// line record offset of the strength percentage against each battle character
@@ -680,6 +685,9 @@ pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
             combo: d[r + 0x1C],
             step: d[r + 0x1D] as i8,
             class: d[r + 0x1E],
+            cut_in: d[r + 0x1F],
+            uncut: s(r, 0x20),
+            cut_pct: s(r, 0x22),
         })
         .collect()
 }

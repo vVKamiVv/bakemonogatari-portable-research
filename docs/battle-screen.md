@@ -189,7 +189,7 @@ banners are hidden is not yet known.
   the side the player holds (`FUN_000307c8`: `FUN_00069f1c` when the press's side is the local one). The widget
   runs a mode at +0x10: 1 a combo's sequence, 2 a timed press, 3 the 12-press race (anims 51–73, not drawn by the
   engine). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`; [battle-flow.md](battle-flow.md), read
-  from the code; the engine has no cut-in).
+  from the code; the engine plays a CPU's cut-ins (test 56) without it).
   - *Timed press* (`FUN_0007203c` with the key 0–6, the press's frame and the wide flag; update `FUN_000729bc`). A
     timer counts down from the press's frame. At 39 the button shows (`FUN_00072ea4`: key 0 △ anim 6, 1 ○ 4, 2 ✕ 5,
     3 □ 7, 4 L 8, 5 R 9, 6 L+R 10) with its backing (11 for a face button, 12 for L or R, 13 for L+R). At 22 the

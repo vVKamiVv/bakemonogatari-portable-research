@@ -118,8 +118,9 @@ The bar moves over 30 frames (`FUN_00037114`). In the tutorial it stops at ±999
 the gauge percent (the against column + 2), the bonus rules and a ×1.5 case, and takes line +0x18 from the
 defender's gauge (read from the code, not yet checked; the engine has none of these).
 
-**Specials:** with a full gauge (1000), △ starts the player's special (choice 4). See [Specials](#specials) for
-the timed presses, counters and pushes.
+**Specials:** with a full gauge (1000), △ starts the player's special (choice 4), unless the player has already
+started one or countered (player +0x28, `FUN_0003d564`). See [Specials](#specials) for the timed presses, counters
+and pushes.
 
 ## Specials
 
@@ -166,6 +167,11 @@ special ends and the defender's starts (`FUN_0003c970`), and the bar stops at ±
 AI record, rolled at the window's frame. It counters with odds +2 and makes each race press with odds +4 per
 frame. In the tutorial the CPU always lands its presses. A CPU only starts specials and counters against KYM
 (player +0x5AC, `FUN_0003c048`), and never when setup word 5 is 29 (player +0x5A8, `FUN_0003d1ac`; battle 3:3).
+Outside the tutorial it starts one only as an interrupt during the other side's card (see
+[Interrupts](#drawing-and-the-cpus-choice)); its own card choice (`FUN_000407b4`) starts one only in
+the tutorial, with a full gauge (read from the code). A special also needs player +0x28 clear: it is set when the side starts a
+special or counters (`FUN_0003cdc0`, `FUN_0003ceac`; not in the tutorial) and cleared at the battle's start
+(`FUN_0003c18c`); whether the players are built again each round is not yet known (read from the code).
 
 The CPU's AI record (`FUN_0004cdf4` → `FUN_0004d818`):
 
@@ -276,8 +282,11 @@ and goes to state 0xF (how this fits with the CPU's wait for a combo's end, belo
 gets no gauge and no reply, its push stops at 60 % (the bar's 30-frame move is cut at frame 18), and a running combo is never cut: the interrupt waits for its end. State 0xF swaps the
 sides, the interrupter's special or cut-in card plays, and the interrupted side attacks next. In the tutorial
 traces (test 55) TUB's special cut KYM's card 7 (line 61: 170 × 100 % × 1.2 = 204), and the bar moved +122,
-60 % of it (−980 → −858, and −940 → −818 in a second run). The engine has no interrupts and no cut-in: a CPU special starts
-on its own turn.
+60 % of it (−980 → −858, and −940 → −818 in a second run). The engine follows this for a CPU defender (`battle::interrupt`,
+`Battle::cut`, `Battle::cut_in`; test 56): the cut scene plays 48 frames. A special decided during a combo plays
+after the combo and its reply; a cut-in cuts the combo's first line (the engine's choice between the two readings
+above). Not modelled: side 0 interrupting, a CPU
+answering side 0's missed special press, a cut-in card starting a combo, and 割込 with its tone.
 
 ## The player object
 
@@ -290,6 +299,7 @@ Two per battle, at battle +0x10 (side 0) and +0x14 (side 1).
 | +0x08 | battle character |
 | +0x10 | gauge, 0–1000 (`FUN_0003d490` clamps it) |
 | +0x24 | step of a running special (0–4; 5 = none) |
+| +0x28 | a special was started or a counter made (`FUN_0003d564` then refuses a special) |
 | +0x2C | mode: 2 choosing a card, 3 a combo's button sequence, 4 defending: a special or cut-in possible, 6 a counter |
 | +0x30 | what the player chose: 1 normal card, 2, 3, 4 = special started with a full gauge (`FUN_0003c970`) |
 | +0x3C | the deck: 30 × 0x18 bytes, `{line, …, played flags at +8, +0xC, +0x10}` |
@@ -351,7 +361,7 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 | State | What happens |
 |---|---|
 | 0x14 | start: the first attacker's slot 17/18 plays |
-| 0, 1 | the attacker chooses (human: buttons; CPU: `FUN_0003e3a4`) |
+| 0, 1 | the attacker chooses (human: buttons; CPU: `FUN_000407b4`; read from the code) |
 | 2 | `FUN_0003829c` plays the chosen card's slot (2–7) and sets the next state from the player's +0x30 (3, 4, 5) |
 | 3 | the hand is refilled: the played card's slot gets a new card ([drawing](#drawing-and-the-cpus-choice)); slots 2–7 are preloaded again and slot 9 gets the defender's reply |
 | 6 | the reply (slot 9) plays, only after a card or combo line whose push was 300 or more while the bar is not at an end (`FUN_0003a7e0`; test 55; the engine checks a combo's last line only, and whether a middle line of 300 or more gets one is not yet known); the attacker's gauge rises |
