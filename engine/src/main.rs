@@ -1659,16 +1659,18 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         }
         let (subtitle, page) = data.line_text(s.chr[side], line);
         let starts = line == ROUND_START_LINE;
-        screen.set(meters, starts);
+        screen.set(meters, starts, banner.as_ref());
         round += starts as usize;
         let frames = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line).min(left);
         let base = n;
         println!("  frames {base}-{}", base + frames - 1);
         let name = |f| format!("frame_{:05}", base + f as u32);
-        // the battle screen over the scene, its bar and gauges moving to the scene's values
+        // the battle screen over the scene, its bar and gauges moving to the scene's values, and its tones
+        let mut screen_tones = vec![];
         let mut overlay = |r: &mut render::Renderer, i: u32| {
             let t = (base + i) as f32;
             screen.step();
+            screen_tones.extend(screen.tones().into_iter().map(|id| (base + i, id)));
             let v = hud::View {
                 meters: screen.meters,
                 under: screen.under,
@@ -1685,6 +1687,8 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         };
         let h = write_frames(a, data, &mut r, &mut sc, frames, name, &mut overlay);
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
+        let se = |id| scene::Sound::Se { chr: None, id };
+        heard.extend(screen_tones.into_iter().map(|(i, id)| (i, se(id))));
         // side 0's prompt tones (es_s_btl), on their frames of the scene
         let tones = input.map_or(vec![], |p| hud::Prompt::landed(p).sounds());
         heard.extend(
@@ -1855,7 +1859,7 @@ mod window {
                         (self.prompt, self.sent, self.played) =
                             (input.map(hud::Prompt::new), false, 0);
                         let starts = line == ROUND_START_LINE;
-                        self.screen.set(meters, starts);
+                        self.screen.set(meters, starts, banner.as_ref());
                         self.rounds += starts as usize;
                         (self.starts, self.banner) = (starts, banner);
                         self.subtitle = data.line_text(self.setup.chr[side], line);
@@ -1950,7 +1954,7 @@ mod window {
             out
         }
 
-        /// The prompt's tones due by now that have not played yet.
+        /// The battle screen's tones since the last call and the prompt's tones due by now that have not played yet.
         fn tones(&mut self) -> Vec<i32> {
             let t = self.start.elapsed().as_secs_f32() * 30.0;
             let due: Vec<i32> = self.prompt.as_ref().map_or(vec![], |p| {
@@ -1958,7 +1962,9 @@ mod window {
                 s.take_while(|s| s.0 <= t).map(|s| s.1).collect()
             });
             self.played += due.len();
-            due
+            let mut tones = self.screen.tones();
+            tones.extend(due);
+            tones
         }
 
         fn key(&mut self, k: KeyCode, down: bool) {

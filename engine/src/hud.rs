@@ -32,7 +32,7 @@ pub struct Meters {
 /// The meters as the screen shows them, one frame at a time. A changed bar waits 30 frames (FUN_00036830), then
 /// the battle moves it there in 30 (FUN_00037114) and the bar widget follows it, a fifth of the way each frame
 /// (FUN_0006f4e0, FUN_0006eef4). Each gauge moves at most 10 a frame (FUN_0007373c).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Shown {
     target: Meters,
     /// the battle's bar: frames until its move starts, frames left of it, where it started, how far it goes
@@ -48,11 +48,20 @@ pub struct Shown {
     pub meters: Meters,
     /// per gauge, the last value under 500 it showed: ring 1 keeps that frame above 500 (FUN_00073d4c)
     pub under: [i32; 2],
+    /// the `es_s_btl` tones the battle screen played this frame (`tones()` takes them)
+    tones: Vec<i32>,
+    /// the scene's frames stepped, whether it starts a round, and its card's attacker and push
+    frame: u32,
+    round: bool,
+    push: Option<(usize, i32)>,
 }
 
 impl Shown {
-    /// New meters; `jump` (a round's start) shows them at once.
-    pub fn set(&mut self, m: Meters, jump: bool) {
+    /// The scene's meters; `jump` (a round's start) shows them at once. `banner` is the scene's card, whose push
+    /// plays a tone when the bar starts moving.
+    /// shortcut: a gauge's tone plays when the scene sets it; the game plays a landed press's +125 with the hit
+    /// (test 53)
+    pub fn set(&mut self, m: Meters, jump: bool, banner: Option<&Banner>) {
         if jump {
             *self = Shown {
                 target: m,
@@ -60,22 +69,51 @@ impl Shown {
                 blend: 1.0,
                 meters: m,
                 under: m.gauge.map(|g| g.min(499)),
+                round: true,
+                // tones stepped but not yet taken still play
+                tones: std::mem::take(&mut self.tones),
                 ..Default::default()
             };
         } else {
             if m.bar != self.target.bar {
                 self.wait = 30;
+                // only a new move replaces the push: a reply scene keeps the card's push waiting
+                self.push = banner.map(|b| (b.side, m.bar - self.target.bar));
             }
-            self.target = m;
+            // FUN_00073bb0: a gauge's new target plays 20 when it rises, 21 when it falls
+            for k in 0..2 {
+                let d = m.gauge[k] - self.target.gauge[k];
+                if d != 0 {
+                    self.tones.push(if d > 0 { 20 } else { 21 });
+                }
+            }
+            (self.target, self.round, self.frame) = (m, false, 0);
         }
+        // FUN_0003c5dc: a combo's further line plays 23
+        if banner.is_some_and(|b| b.combo >= 2) {
+            self.tones.push(23);
+        }
+    }
+
+    /// The tones played since the last call, in order.
+    pub fn tones(&mut self) -> Vec<i32> {
+        std::mem::take(&mut self.tones)
     }
 
     /// One frame on.
     pub fn step(&mut self) {
+        // FUN_00070e94: the round's title and 開始 each play 28 on their second frame
+        if self.round && (self.frame == 1 || self.frame == 31) {
+            self.tones.push(28);
+        }
+        self.frame += 1;
         if self.wait > 0 {
             self.wait -= 1;
             if self.wait == 0 {
                 (self.start, self.change, self.left) = (self.bar, self.target.bar - self.bar, 30);
+                if let Some((attacker, push)) = self.push.take() {
+                    self.tones.extend(push_tones(push, attacker));
+                }
             }
         } else if self.left > 0 {
             self.left -= 1;
@@ -94,12 +132,35 @@ impl Shown {
         }
         for k in 0..2 {
             let g = &mut self.meters.gauge[k];
+            let was = *g;
             *g += (self.target.gauge[k] - *g).clamp(-10, 10);
+            // FUN_00073fd4: a gauge reaching full plays 22
+            if was < 1000 && *g >= 1000 {
+                self.tones.push(22);
+            }
             if *g < 500 {
                 self.under[k] = *g;
             }
         }
     }
+}
+
+/// The tones of a card's bar push (FUN_0003a2bc), as side 0 (the player) hears it: for side 0 13 (under 300) or 14,
+/// against it 17 (under 300) or 18; a CPU attacker's push of 300 or more adds 15. A push of 0 plays none.
+/// shortcut: `push` is the bar's change, so a push cut short at the bar's end may pick 13 or 17 where the game's
+/// full push picks 14 or 18
+fn push_tones(push: i32, attacker: usize) -> Vec<i32> {
+    let mut t = match push {
+        0 => return vec![],
+        1..=299 => vec![13],
+        300.. => vec![14],
+        -299..=-1 => vec![17],
+        _ => vec![18],
+    };
+    if attacker == 1 && push.abs() >= 300 {
+        t.push(15);
+    }
+    t
 }
 
 /// A card's matchup banner (FUN_00075f50): the attacker's side, its card's type, the type matchup (0 wins ×1.2,
@@ -551,6 +612,7 @@ mod tests {
                 gauge: [25, 0],
             },
             false,
+            None,
         );
         let mut bars = vec![];
         for _ in 0..70 {
@@ -565,8 +627,85 @@ mod tests {
         assert_eq!(bars[63], 300);
         assert_eq!(s.meters.gauge, [25, 0]);
         // a round's start jumps
-        s.set(Meters::default(), true);
+        s.set(Meters::default(), true, None);
         assert_eq!(s.meters, Meters::default());
+    }
+
+    /// The battle screen's tones (test 53): a round's title, a card's push, gauges rising, falling and filling.
+    #[test]
+    fn screen_tones() {
+        let mut s = Shown::default();
+        let steps = |s: &mut Shown, n: usize| -> Vec<(usize, i32)> {
+            (0..n)
+                .flat_map(|i| {
+                    s.step();
+                    s.tones().into_iter().map(move |t| (i, t))
+                })
+                .collect()
+        };
+        s.set(
+            Meters {
+                bar: 0,
+                gauge: [0, 990],
+            },
+            true,
+            None,
+        );
+        assert_eq!(steps(&mut s, 60), [(1, 28), (31, 28)]);
+        // side 1's gauge rises 990 -> 1000 and fills; then its card pushes 350 against side 0 when the bar starts
+        // moving, its gauge emptied
+        let card = |side, combo| Banner {
+            side,
+            kind: 0,
+            matchup: 2,
+            pct: 100,
+            combo,
+        };
+        s.set(
+            Meters {
+                bar: 0,
+                gauge: [0, 1000],
+            },
+            false,
+            None,
+        );
+        assert_eq!(s.tones(), [20]);
+        assert_eq!(steps(&mut s, 2), [(0, 22)]);
+        s.set(
+            Meters {
+                bar: -350,
+                gauge: [0, 0],
+            },
+            false,
+            Some(&card(1, 0)),
+        );
+        assert_eq!(s.tones(), [21]);
+        // the defender's reply before the bar moves keeps the card's push waiting
+        assert_eq!(steps(&mut s, 10), []);
+        s.set(
+            Meters {
+                bar: -350,
+                gauge: [0, 0],
+            },
+            false,
+            None,
+        );
+        assert_eq!(steps(&mut s, 30), [(19, 18), (19, 15)]);
+        // side 0's combo line pushes 100: 23 for the further line, 13 for the push
+        s.set(
+            Meters {
+                bar: -250,
+                gauge: [0, 0],
+            },
+            false,
+            Some(&card(0, 2)),
+        );
+        assert_eq!(s.tones(), [23]);
+        assert_eq!(steps(&mut s, 40), [(29, 13)]);
+        assert_eq!(push_tones(0, 0), Vec::<i32>::new());
+        assert_eq!(push_tones(299, 1), [13]);
+        assert_eq!(push_tones(-299, 1), [17]);
+        assert_eq!(push_tones(300, 0), [14]);
     }
 
     #[test]
@@ -580,6 +719,7 @@ mod tests {
                 gauge: [0, 0],
             },
             true,
+            None,
         );
         s.set(
             Meters {
@@ -587,6 +727,7 @@ mod tests {
                 gauge: [0, 0],
             },
             false,
+            None,
         );
         let shown: Vec<i32> = (0..64)
             .map(|_| {

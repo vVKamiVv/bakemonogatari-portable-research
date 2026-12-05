@@ -93,6 +93,26 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   `FUN_000e89dc` queues `{bank, id, a counter, volume 0x7F, pan 0x40}`. Every `SE_PLAY` id in the 12 scene
   files is below its bank's tone count: character banks up to 26 of KYM's 27 and 9 of TUB's 10, the common
   bank up to 49 of `es_s_btl`'s 50.
+- **The battle code's own sound effects:** besides `SE_PLAY`, the battle code plays `es_s_btl` tones through
+  `FUN_00006c4c(DAT_00174fb8, bank, id)`. Read from the code; the counts are from test 53's live match (240 s, a
+  breakpoint on `FUN_00006c4c` logging the caller):
+
+  | Tones | Function | When | Live | Engine |
+  |---|---|---|---|---|
+  | 0xD / 0xE, 0x11 / 0x12, + 0xF | `FUN_0003a2bc` | a card's or combo line's bar push, when the bar starts to move: for the player's side 0xD (under 300) or 0xE, against it 0x11 or 0x12; a CPU attacker's push of 300 or more adds 0xF; none for a push of 0 or a special | 38 | played |
+  | 0x14 / 0x15 | `FUN_00073bb0` | a gauge set with its animation, above / below the old value | 17 | played |
+  | 0x16 | `FUN_00073fd4` | a shown gauge reaching 1000 | 2 | played |
+  | 0x1C | `FUN_00070e94` | the round's title and 開始, each on its second frame | 2 | played |
+  | 0x17 | `FUN_0003c5dc` | a combo's next line queued (both sides) | 0 | played, at the line's start |
+  | 0x1A | `FUN_00071fdc` | 割込, a cut-in ([battle-flow.md](battle-flow.md)) | 1 | no cut-in |
+  | 3 | `FUN_0007484c` | the player's card choice starts; stopped when it ends (perhaps a loop, not yet known) | 14 | not played |
+  | 0, 1, 2, 0x13, 0xF, 0x17 | `FUN_0003f5e8` | the player's card choice: ✕ or an empty slot 0; a card of strength 300 or more 0xF, else by matchup win 2, lose 0x13, even 1; □ starting a combo 0x17 | 14 | not played |
+  | bank 1 id 0; bank 0 id 0x11 | `FUN_00078278` | the hand's cursor moving; L opening the spread view | 0 (no cursor keys sent) | not played |
+  | 4; 0x17 / 0x19; 0x1F, 0x20; 10 / 0xB | `FUN_000722d0`, `FUN_00031438`, `FUN_0007319c`, `FUN_000724b8` | a counter's △ landing; the 12-press race's right / wrong presses, its countdown, won / lost | 0 | no race |
+
+  `FUN_000262d8`, `FUN_0002abec` (a motion's type-7 key under 1000) and `FUN_0006fb78` (rock-paper-scissors for the
+  first attacker, in a setup no table has) look unused in battles; `FUN_0006306c` plays `es_s_*` bank 2 tones 4–10
+  in a mode not yet known.
 - **BGM:** `FUN_00033198(x, index)` starts category 29 entry `index` on stream 0, at volume save data +0x11D4 /
   100 ([Levels](#levels)). `FUN_00033520` picks a battle's index. For mode 2 (every story battle, [battle-flow.md](battle-flow.md#battle-setups)):
 
@@ -178,6 +198,8 @@ With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) besid
 - the talk line's voice, from the frame of `VOICE_START`, also when the command turns lip-sync off;
 - the `SE_PLAY` tones, from the common bank (`es_s_btl`) or the command side's character bank;
 - with `--battle`, side 0's button prompt tones, from `es_s_btl` ([battle-screen.md](battle-screen.md));
+- with `--battle`, the battle screen's tones marked "played" in the table above (`hud::Shown`): the bar push, the
+  gauges, the round title and a combo's next line (test 53);
 - with `--battle`, the battle's BGM from frame 0, looped.
 
 `--window` plays the same sounds on the default sound device (`audio::Output`), each as the window draws its
@@ -192,8 +214,12 @@ and kept; a tone is decoded each time it plays. Shortcuts:
   window). Every sound is centred, as in the game. The tones' ADSR and key-range words are not used, nor the
   queue's 0x7F on its own (the measured tone level holds it). The
   volume options are taken at their default, 100. `--battle 0:0 --seed 1 --out --frames 5960` still clips, less
-  than at full volume: 2,687 stereo frames in 58 of 198 seconds (46,808 frames in 110 seconds before), RMS
-  −14.4 dBFS (−12.4 before), 99th percentile of |sample| 19,511 (27,589 before);
+  than at full volume: 2,687 stereo frames in 58 of 198 seconds (46,808 frames in 110 seconds at full volume), RMS
+  −14.4 dBFS (−12.4), 99th percentile of |sample| 19,511 (27,589). With the battle screen's tones (test 53: 125
+  sounds, 50 before) 3,602 stereo frames in 74 seconds, RMS −14.1 dBFS, 99th percentile 20,111;
+- the battle screen's tones play from the engine's scene events: a gauge's tone when the scene sets it (the game
+  plays a landed press's +125 with the hit), a combo's next line at its start (the game when the sequence lands);
+  the hand's tones (card choice, cursor, the choice's start), cut-ins and races are not played;
 - `VOICE_START_TABLE` (0x44), `VOICE_STOP` and `SE_STOP` are not played;
 - no stage ambience;
 - in `--window` a sound starts when the window draws its frame, so up to a frame late.
@@ -210,6 +236,9 @@ for a single scene).
 - The ADX decoder equals ffmpeg's decode sample for sample (`B_TUB_052.adx`).
 - **Measured, 2026-12-04** (the tutorial battle's recorded output; tests 48–52): the BGM, voice and tone levels
   of every bank in [Levels](#levels).
+- **Live, 2026-12-04** (a whole tutorial match; [testing.md](testing.md) test 53): the `es_s_btl` tones the
+  battle code plays, by caller, in the table under [How the game plays sound](#how-the-game-plays-sound); the timed
+  presses' tones are the ones the engine plays, on the same updates.
 
 ## Not yet known
 
@@ -222,3 +251,5 @@ for a single scene).
 - How the volume options below 100 sound: the code scales the effect channel linearly (option / 100) and the
   streams by 200 · log10(option / 100) in 0.1 dB, so in the same way; not yet measured.
 - The third argument of `FUN_00010be4`.
+- Whether tone 3, played when the player's card choice starts and stopped when it ends (`FUN_0007484c`), loops.
+- The mode in which `FUN_0006306c` plays bank 2 tones 4–10.

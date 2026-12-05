@@ -60,7 +60,9 @@ integers, and hands it to the widget. The widget (`FUN_0006f4e0`, `FUN_0006eef4`
 value, a fifth more each frame, starting again whenever the value changes. So the shown bar starts moving 30 frames
 after the card and settles about 34 frames later. When battle +100 is set, the strip shakes by ±2 pixels for 10
 frames (read). In a tutorial (setup +0x28 set, `FUN_00036bbc`), `FUN_00037114` holds the moving bar at ±999, so the
-bar cannot end a tutorial. The engine plays the tutorial as a normal battle and does not hold it.
+bar cannot end a tutorial. The engine plays the tutorial as a normal battle and does not hold it. `FUN_0003a2bc` also
+plays the push's tones, and the engine plays them when the bar starts moving (test 53;
+[audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
 **Bar-tip icon** (the player side's icon file): its anim 0 is an invisible node whose frame is the bar's frame, so
 it moves along the bar ((60, 15) at frame 0, (240, 15) at 100, (420, 15) at 200). Anims 1–14 are drawn at that node
@@ -89,8 +91,10 @@ ID13713 (`FUN_00073d4c`, called with each new gauge value): anims 0–2 are the 
 
 **Checked**: gauge 104 shows a small orange arc and 500 a green half ring, as in the game. Ring 1 keeps the frame of
 the last value under 500 that the shown value passed. The shown value (widget +0x28) moves at most 10 a frame towards
-the gauge (+0x20), playing sound effect 0x14 when it rises and 0x15 when it falls (`FUN_0007373c`, read). The
-attacker's gauge rises when the defender's reply starts (state 6), not with the card. The engine follows both rules.
+the gauge (+0x20). Setting a new gauge with its animation plays sound effect 0x14 when it is above the old one and
+0x15 when below, once per change (`FUN_00073bb0`; heard live in test 53), and the shown value reaching 1000 plays
+0x16 (`FUN_00073fd4`). The attacker's gauge rises when the defender's reply starts (state 6), not with the card.
+The engine follows these rules ([audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
 Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**:
 壹 and 敵 in the tutorial). With a full gauge the player's label is hidden and anim 12, a △ glow, loops frames
@@ -154,8 +158,8 @@ banners are hidden is not yet known.
 
 - **Round title** (`FUN_000710c0`, from `FUN_00043398` at each round's start): in a free battle (setup words 7
   and 8, chapter and other battle, both −1) "×" with both player cards for 30 frames, then 壹/貳/參試合目 for 30
-  frames, then 開始 for 30, each over the letterbox (anim 5) and with sound effect 0x1C. Other battles start at the
-  round's title. These animations are shown, not played (`FUN_00070e94` only counts down), so each stays on its
+  frames, then 開始 for 30, each over the letterbox (anim 5) and with sound effect 0x1C on its second frame (heard
+  live in test 53; the engine plays it). Other battles start at the round's title. These animations are shown, not played (`FUN_00070e94` only counts down), so each stays on its
   frame 0, a full-screen colour card. **Checked** (test 34): shot 42 of test 30 is the olive 壹試合目 card with the
   letterbox, as the engine draws it. The engine draws the title, then 開始, over the first 60 frames of each
   round's start line; it does not draw the free battle's "×".
@@ -182,7 +186,8 @@ banners are hidden is not yet known.
 - **Button prompts** (ID13659, HUD widget +0x3C; the engine draws them for side 0). The game starts them only for
   the side the player holds (`FUN_000307c8`: `FUN_00069f1c` when the press's side is the local one). The widget
   runs a mode at +0x10: 1 a combo's sequence, 2 a timed press, 3 the 12-press race (anims 51–73, not drawn by the
-  engine). Anim 49 is 割込 (a counter; seen in a render of the file, its use not yet read).
+  engine). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`; [battle-flow.md](battle-flow.md), read
+  from the code; the engine has no cut-in).
   - *Timed press* (`FUN_0007203c` with the key 0–6, the press's frame and the wide flag; update `FUN_000729bc`). A
     timer counts down from the press's frame. At 39 the button shows (`FUN_00072ea4`: key 0 △ anim 6, 1 ○ 4, 2 ✕ 5,
     3 □ 7, 4 L 8, 5 R 9, 6 L+R 10) with its backing (11 for a face button, 12 for L or R, 13 for L+R). At 22 the
@@ -205,7 +210,9 @@ banners are hidden is not yet known.
     shows it from the scene's first frame.
   - The sound effects are tones of the common bank (bank 1, `es_s_btl`): each of these functions plays them with
     `FUN_00006c4c(DAT_00174fb8, 1, id)` (read from the code). The engine plays them with the prompt
-    (`hud::Prompt::sounds`): in `--out`'s `audio.wav` and in `--window` ([testing.md](testing.md), test 42).
+    (`hud::Prompt::sounds`): in `--out`'s `audio.wav` and in `--window` ([testing.md](testing.md), test 42). Live
+    (test 53), a landed press 1 and 2 queued 5 and 6, the wide window's landing press 0x17, and a press made 20
+    frames early 8, each on the update where the press was decided.
 
   **Checked** (test 39): live, KYM's timed presses show the button, the closing ring and the wide window's 連打 ring
   as the engine draws them at the same scene frames; the live combo's sequence (test 37's shots) shows its slots,

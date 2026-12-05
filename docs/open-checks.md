@@ -11,10 +11,14 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   `--out` mix clips far less (see "Volume"). Not yet
   checked: how it sounds to a listener at full volume (level, the clipping heard, a short stall when a sound effect
   starts). Check: play a match at full volume and listen.
-- **The prompt tones against the game's own sound.** Test 42 checked that the engine plays the tones the code names
-  (`es_s_btl` 5/6/7, 23, 8, 24, 25, 46, 47) on the right keys and frames. It did not compare them with what the
-  game plays. Check: record the game's sound during a special and a combo in the test PPSSPP (sound on) and
-  compare with `--battle 0:0 --seed 1 --out`'s `audio.wav` at the same scene frames.
+- **The sequence tones and the wide window's mashes, live.** Test 53 logged the game's tones live: a timed press
+  plays 5 / 6 on landing, 0x17 for the wide window's landing press and 8 for an early press, each on the update
+  where it is decided, as the engine plays them. Not yet seen live: a sequence's 24 / 25 and 成功 / 失敗's 46 / 47,
+  and the tone of each mash after the wide window's landing press. Check: test 53's logging during a live combo
+  (test 37's set-up) and with ○ sent during the wide window after its landing press.
+- **The hand's tones.** The game plays tones for the player's card choice, its cursor and the choice's start
+  (tone 3, which may loop; test 53, [audio-format.md](audio-format.md#how-the-game-plays-sound)); the engine plays
+  none of them. Check: whether tone 3's sample loops, then play them in the window on the same keys.
 - **成功 / 失敗 near a scene's end.** Both show and sound 15 frames after a combo's buttons are decided. When that
   falls past the scene's end (a sequence decided less than 15 frames before it, or missed at the end), the engine
   drops them with the scene; whether the game carries them into the next scene is not yet known. Check: in the

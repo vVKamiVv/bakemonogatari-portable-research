@@ -264,7 +264,11 @@ card's slot is refilled in place; the other cards stay where they are.
 
 `FUN_0003e3a4` runs first. The special: a CPU playing against KYM (player +0x5AC) starts it with odds +6 when its
 gauge is full (`FUN_0003d564`). Otherwise, with odds +0x10 (or +0x12), it picks a card that passes
-`FUN_0004b3b0` (line +0x1F set, cost ≤ gauge). What that choice does is not known yet.
+`FUN_0004b3b0` (line +0x1F set, cost ≤ gauge). That is choice 3, a cut-in: in states 3 and 4 (`FUN_00038634`,
+`FUN_00038b1c`), when the attacker's last line has +0x20 = 0 or there is none, the defender's choice 3 shows 割込
+(prompt anim 49) with sound effect 0x1A (`FUN_00071fdc`), ends the attacker's combo and goes to state 0xF; otherwise
+the choice drops to 1 (read from the code). One 0x1A played in test 53's match. What state 0xF then does is not
+yet read; the engine has no cut-in.
 
 ## The player object
 
