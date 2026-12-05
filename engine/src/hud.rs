@@ -193,6 +193,8 @@ pub struct Prompt {
     pub hits: Vec<f32>,
     pub miss: Option<f32>,
     pub late: bool,
+    /// a race's wrong buttons
+    pub wrong: Vec<f32>,
 }
 
 impl Prompt {
@@ -202,6 +204,7 @@ impl Prompt {
             hits: vec![],
             miss: None,
             late: false,
+            wrong: vec![],
         }
     }
 
@@ -215,15 +218,14 @@ impl Prompt {
                 (0..b.len()).for_each(|k| p.key(b[k] as i32, (30 + 10 * k) as f32))
             }
             Input::Race { prompts, .. } => {
-                let intro = crate::battle::RACE_INTRO;
+                let intro = p.input.race_intro().unwrap();
                 (0..12).for_each(|k| {
                     p.key(
                         prompts[k] as i32,
                         (intro + crate::battle::AUTO_RACE[k]) as f32,
                     )
                 });
-                let end = intro + p.input.race_end().unwrap();
-                p.over(end as f32);
+                p.over(p.input.race_end().unwrap() as f32);
             }
         }
         p
@@ -236,7 +238,7 @@ impl Prompt {
             Input::Sequence(b) => self.hits.len() == b.len(),
             // decided by its 12th prompt, or when it stops (FUN_00039854)
             Input::Race { rival, .. } => {
-                let intro = crate::battle::RACE_INTRO as f32;
+                let intro = self.input.race_intro().unwrap() as f32;
                 let made: Vec<u32> = self.hits.iter().map(|&h| (h - intro) as u32).collect();
                 if made.len() == 12 || self.miss.is_some() {
                     return Some(crate::battle::race_won(&made, rival));
@@ -268,17 +270,18 @@ impl Prompt {
             return;
         }
         // a race takes its prompts in order once the widget's start is over (FUN_00031438 waits in its state 1);
-        // a wrong button only plays 0x19
+        // a wrong face button only plays 0x19, L and R are not read
         if let Input::Race { prompts, .. } = &self.input {
-            let intro = crate::battle::RACE_INTRO as f32;
-            if t < intro {
+            if t < self.input.race_intro().unwrap() as f32 {
                 return;
             }
-            let end = intro + self.input.race_end().unwrap() as f32;
+            let end = self.input.race_end().unwrap() as f32;
             if t >= end {
                 self.over(end);
             } else if prompts[self.hits.len()] as i32 == key {
                 self.hits.push(t);
+            } else if key < 4 {
+                self.wrong.push(t);
             }
             return;
         }
@@ -322,23 +325,25 @@ impl Prompt {
     /// the wide window, and a miss by key 8 (FUN_00072088). A sequence: each right button 24, a wrong one 25
     /// (FUN_00071e50), then with 成功 46 or 失敗 47, 15 frames after it was decided (FUN_000727ec). A miss at the
     /// scene's end plays no tone of its own: the game calls these only on a key. A race: 0x1F as it starts and at
-    /// its frames 30 and 60, 0x20 at 90 (FUN_0007319c), each right press 0x17 (FUN_00031438), and as it is decided
-    /// 10 for a win or 11 for a loss (FUN_000724b8, given 1 for the winner by FUN_00039854).
+    /// its frames 30 and 60, 0x20 at 90 (FUN_0007319c), each right press but the 12th 0x17 and each wrong one 0x19
+    /// (FUN_00031438), and as it is decided 10 for a win or 11 for a loss (FUN_000724b8, given 1 for the winner by
+    /// FUN_00039854).
     pub fn sounds(&self) -> Vec<(f32, i32)> {
-        let (hit, miss) = match &self.input {
-            Input::Press(p) => (if p.wide() { 23 } else { 4 + p.n }, 8),
-            Input::Sequence(_) => (24, 25),
-            // shortcut: a race's wrong buttons (0x19) are not played
-            Input::Race { .. } => (23, 25),
+        let (hit, miss, hits) = match &self.input {
+            Input::Press(p) => (if p.wide() { 23 } else { 4 + p.n }, 8, self.hits.len()),
+            Input::Sequence(_) => (24, 25, self.hits.len()),
+            // FUN_00031438 returns on the 12th before its 0x17
+            Input::Race { .. } => (23, 25, 11),
         };
-        let mut s: Vec<_> = self.hits.iter().map(|&h| (h, hit)).collect();
+        let mut s: Vec<_> = self.hits.iter().take(hits).map(|&h| (h, hit)).collect();
+        s.extend(self.wrong.iter().map(|&w| (w, 0x19)));
         s.extend(self.miss.filter(|_| !self.late).map(|m| (m, miss)));
         if let (Input::Sequence(_), Some(r)) = (&self.input, self.result()) {
             let decided = self.miss.or(self.hits.last().copied()).unwrap();
             s.push((decided + 15.0, if r { 46 } else { 47 }));
         }
         if let Input::Race { .. } = &self.input {
-            let (intro, decided) = (crate::battle::RACE_INTRO as f32, self.race_decided());
+            let (intro, decided) = (self.input.race_intro().unwrap() as f32, self.race_decided());
             for (f, id) in [(0.0, 0x1F), (30.0, 0x1F), (60.0, 0x1F), (90.0, 0x20)] {
                 if decided.is_none_or(|d| intro + f <= d) {
                     s.push((intro + f, id));
@@ -426,7 +431,11 @@ fn looped(t: f32, s: f32, e: f32) -> f32 {
 /// The files `items` asks `anchor` about.
 pub fn anchors(v: &View) -> Vec<u32> {
     let cards = if v.hand.is_some() { CARDS } else { 0 };
-    [ICONS[v.chr], cards]
+    let race = v
+        .prompt
+        .as_ref()
+        .is_some_and(|(p, _)| p.input.race_intro().is_some());
+    [ICONS[v.chr], cards, if race { PROMPT } else { 0 }]
         .into_iter()
         .filter(|&i| i != 0)
         .collect()
@@ -547,6 +556,7 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     }
     if let Some((p, t)) = &v.prompt {
         let mut items = prompt_items(p, *t);
+        items.extend(race_markers(p, *t, &items, &anchor));
         // the widget draws its anims in order
         items.sort_by_key(|i| i.anim);
         out.extend(items);
@@ -673,18 +683,19 @@ fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
         // (FUN_00072418). The result (FUN_000724b8, given 1 for the winner by FUN_00039854) hides 0x38–0x3A and
         // shows 0x34 for a win, 0x35 with the prompts playing frames 50–80 (壊) for a loss, for `RACE_RESULT`
         // frames; then the widget is done.
-        // shortcut: the side markers (0x3B–0x3D, FUN_00072b94) are not drawn
-        Input::Race { prompts, .. } => {
-            let intro = crate::battle::RACE_INTRO as f32;
+        // The widget starts at its scene's end (`Input::race_intro`).
+        Input::Race { prompts, start, .. } => {
+            let intro = p.input.race_intro().unwrap() as f32;
             let decided = p.race_decided();
             let after = decided.map(|d| t - d).filter(|&a| a >= 0.0);
-            if after.is_some_and(|a| a >= crate::battle::RACE_RESULT as f32) {
+            let w = t - *start as f32;
+            if w < 0.0 || after.is_some_and(|a| a >= crate::battle::RACE_RESULT as f32) {
                 return out;
             }
-            push(0x33, t, 0.0);
+            push(0x33, w, 0.0);
             for (anim, from) in [(0x36, 30.0), (0x37, 30.0), (0x38, 60.0), (0x39, 120.0)] {
-                if t >= from && (anim < 0x38 || after.is_none()) {
-                    push(anim, t - from, 0.0);
+                if w >= from && (anim < 0x38 || after.is_none()) {
+                    push(anim, w - from, 0.0);
                 }
             }
             if t < intro {
@@ -714,6 +725,42 @@ fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
     out
 }
 
+/// FUN_00072b94: each side's marker on its next prompt, from the race's start (FUN_0007319c) and moved with each
+/// of its presses (FUN_00072418), at the prompt's (anim 0x3E + n) node 0x124 + n; hidden once a side has made its
+/// 12 and at the result (FUN_000724b8). The CPU's is 0x3D (the widget's +0x28, FUN_00030a6c), side 0's 0x3B.
+fn race_markers(
+    p: &Prompt,
+    t: f32,
+    items: &[Item],
+    anchor: &impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2],
+) -> Vec<Item> {
+    let (Input::Race { rival, .. }, Some(intro)) = (&p.input, p.input.race_intro()) else {
+        return vec![];
+    };
+    let intro = intro as f32;
+    if t < intro || p.race_decided().is_some_and(|d| t >= d) {
+        return vec![];
+    }
+    let cpu: Vec<f32> = rival.iter().map(|&r| intro + r as f32).collect();
+    [(0x3B, &p.hits), (0x3D, &cpu)]
+        .into_iter()
+        .filter_map(|(anim, made)| {
+            let made: Vec<f32> = made.iter().copied().filter(|&h| h <= t).collect();
+            let n = made.len();
+            (n < 12).then(|| {
+                let prompt = items
+                    .iter()
+                    .find(|i| i.anim == 0x3E + n)
+                    .map_or(0.0, |i| i.frame);
+                Item {
+                    at: anchor(PROMPT, 0x3E + n, prompt, Some(0x124 + n as u32)),
+                    ..item(PROMPT, anim, t - made.last().copied().unwrap_or(intro))
+                }
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -726,6 +773,7 @@ mod tests {
         let race = Input::Race {
             prompts: vec![1; 12],
             rival: vec![],
+            start: 0,
         };
         let mut p = Prompt::new(race.clone());
         p.key(1, 100.0);
@@ -744,6 +792,30 @@ mod tests {
             !s.contains(&(intro + 60.0, 0x1F)),
             "no timer tone after the race"
         );
+        assert!(!s.contains(&(intro + 33.0, 0x17)), "no 0x17 on the 12th");
+        // over a 50-frame counter line: the widget starts at its end; a wrong button plays 0x19
+        let mut p = Prompt::new(Input::Race {
+            prompts: vec![1; 12],
+            rival: vec![],
+            start: 50,
+        });
+        let intro = intro + 50.0;
+        p.key(1, intro - 1.0);
+        p.key(0, intro);
+        p.key(1, intro + 1.0);
+        p.key(4, intro + 2.0);
+        assert_eq!(p.hits, [intro + 1.0]);
+        assert_eq!(p.wrong, [intro], "L is not a wrong button");
+        assert!(p.sounds().contains(&(intro, 0x19)));
+        assert!(prompt_items(&p, 49.0).is_empty());
+        // side 0 made 1: its marker on prompt 1; the CPU none: on prompt 0
+        let at =
+            |_: u32, anim: usize, _: f32, node: Option<u32>| [anim as f32, node.unwrap() as f32];
+        let m: Vec<_> = race_markers(&p, intro + 2.0, &[], &at)
+            .iter()
+            .map(|i| (i.anim, i.at))
+            .collect();
+        assert_eq!(m, [(0x3B, [63.0, 293.0]), (0x3D, [62.0, 292.0])]);
     }
 
     /// The bar waits 30 frames, moves for 30 and the widget lands 4 frames after the battle's value; gauges step 10.

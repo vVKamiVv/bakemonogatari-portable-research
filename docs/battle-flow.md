@@ -170,7 +170,8 @@ the code, seen live in test 65):
 
 - Each side's row is 12 of one random face button (random & 3). In the defender's row two prompts, at random places,
   are another random button.
-- A human advances on the right button (tone 0x17); a wrong one plays 0x19 and does not advance. A CPU advances with
+- A human advances on the right button (tone 0x17, but not on the 12th: `FUN_00031438` returns first); a wrong face
+  button plays 0x19 and does not advance; L and R are not read. A CPU advances with
   its AI odds +4 on every frame: test 69 saw TUB make 3 presses in 240 frames at odds 1 and 10 at odds 5.
 - The race widget (HUD +0x3C, mode 4 at +0x10; its +0x14 counts down one per frame) starts with anim 0x33 and a
   30-frame wait (`FUN_00072370`), then shows 0x36 and 0x37 for 30 frames, 0x38 for 60, and 0x39 to its end
@@ -182,6 +183,10 @@ the code, seen live in test 65):
   the prompts on frames 50–80 (壊) for a loss.
 - The winner (`FUN_00039854`, `FUN_000361d8`): the attacker if it finished first or on the same frame; else the
   defender if it finished; else whoever made more presses, a tie going to the attacker.
+- The scenes: the defender's counter line (slot 29 / 30) plays first; state 0xC waits for its end, then starts both
+  race widgets (state 0xD) over its last frame. After the race the local side's line for the outcome plays (slots
+  31–38) and state 0xE waits for its end (`FUN_00036a44`, `FUN_00036064`, `FUN_00036abc`, `FUN_00036b3c`; read from
+  the code, drawn by the engine in test 71).
 - Both gauges empty and the defender's +0x28 is set. If the attacker wins, the press counts as landed
   (`FUN_0003a7e0` with 1). If the defender wins, the attacker's special ends, the defender's starts
   (`FUN_0003c970`, state 0xF) and the bar stops at ±999 short of the attacker's end.
@@ -424,14 +429,14 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 | 23, 24 | system line 36 (TUB: 38) | `FUN_000368dc` |
 | 25, 26 | system line 0 | " |
 | 27, 28 | system line 4 | the attacker, state 10 |
-| 29, 30 | system line 33 (TUB: 35) | the defender, state 10 |
-| 31–34, 35–38 | system lines 39–42 of side 0 / side 1 | state 0xD, the counter's race (test 65; first taken for the battle's end) |
+| 29, 30 | system line 33 (side 0), 34 (side 1 by hand), 35 (a CPU; `FUN_0004b85c`) | the defender's landed counter (`FUN_00036a44`); state 0xC waits for its end |
+| 31–34, 35–38 | system lines 39–42 of side 0 / side 1 (`FUN_0004b9bc`–`FUN_0004ba40`) | after the counter's race, state 0xE: the local side's line, 41 / 42 when it attacked and won / lost, 39 / 40 when it defended and won / lost (`FUN_00036b3c`, `FUN_00036abc`; test 65 saw slots 31–38 loaded; first taken for the battle's end) |
 
 Slots in pairs are side 0, side 1. The line numbers are the ones preloaded for KYM and TUB in the tutorial.
 
 `kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9, each combo line (slot 8) and
-each special's lines (start, press scenes, line 3) in turn ([engine.md](engine.md)); slots 31–38 are not
-drawn. `kamimashita_engine --battle … --window` plays the same scenes in a window and asks for side 0's choice on its
+each special's lines (start, press scenes, line 3) in turn, and after a CPU's counter slot 30 and slot 33 or 34
+([engine.md](engine.md)). `kamimashita_engine --battle … --window` plays the same scenes in a window and asks for side 0's choice on its
 turn: ←/→ move the cursor over the hand, Z plays the cursor's card (○), X starts a combo with it (□) and C a special
 (△). During side 0's press scenes and combo lines it takes the presses and button sequences from the keys (Z ○, X □,
 C △, V ✕, A L, S R, A and S together L + R) and judges them by the rules above. The battle screen, side 0's hand and

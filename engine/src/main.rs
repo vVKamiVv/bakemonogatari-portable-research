@@ -463,19 +463,23 @@ impl Data {
                             None => roll(&mut rng, ai.press[press - 1]),
                         };
                         // FUN_0003039c / FUN_00030628: with each of side 0's presses a CPU with a full gauge and +0x28
-                        // clear (FUN_0003d58c) presses a counter of its own (AI +2); a landed one starts the race
-                        // (choice 5, FUN_00036064). shortcut: side 0 never counters; the race (with the widget's start
-                        // and result) plays over the press's own scene, held on its last frame
+                        // clear (FUN_0003d58c) presses a counter of its own (AI +2). A landed one plays the CPU's
+                        // counter line (FUN_00036a44, state 0xC), then the race over its last frame (choice 5,
+                        // FUN_00036064, state 0xD), then side 0's line for the race's outcome (FUN_00036b3c /
+                        // FUN_00036abc, state 0xE). shortcut: side 0 never counters; the press's scene plays whole
+                        // first, where the game cuts it once the press widget is done (a frame not yet measured)
                         if side == 0 && cpu_specials && b.can_special(1) && roll(&mut rng, ai.counter) {
                             let race = battle::Input::Race {
                                 prompts: battle::race_prompts(&mut rng),
                                 rival: battle::cpu_race(ai.race, &mut rng),
+                                start: 0,
                             };
                             let mut m = meters(b);
                             m.gauge = [0, 0];
-                            show(side, press - 1, m, None, Some(race.clone()), None);
+                            show(1, battle::counter_line(1, true), m, None, Some(race.clone()), None);
                             let won = me.landed(&race);
                             println!("{} counters: {} {} the race", name[1], name[0], if won { "wins" } else { "loses" });
+                            show(0, battle::race_line(true, won), m, None, None, None);
                             lost = !won;
                             return battle::Pressed::Race(won);
                         }
@@ -1808,7 +1812,9 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         round += starts as usize;
         let held = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line)
             .min(cut.unwrap_or(u32::MAX));
-        // a race's scene lasts until its result has shown, held on its last frame if shorter
+        // a race's widget starts at its scene's end (FUN_00036064)
+        let input = input.map(|i| i.starting_at(held));
+        // a race's scene lasts until its result has shown, held on its last frame
         let race = input.clone().and_then(|p| hud::Prompt::landed(p).race_over());
         let frames = race.map_or(held, |e| e as u32).min(left);
         let base = n;
@@ -2006,7 +2012,7 @@ mod window {
             // the prompt's result goes to the battle thread as soon as it is decided, at the latest at the line's end
             if let Some(p) = &mut self.prompt {
                 // a race runs to its own end, the scene held on its last frame
-                let race_end = p.input.race_end().map(|e| (battle::RACE_INTRO + e) as i32);
+                let race_end = p.input.race_end().map(|e| e as i32);
                 if f >= race_end.unwrap_or(self.len) {
                     // a race stops on its own frame, as --out has it, whenever this frame was drawn
                     p.over(race_end.unwrap_or(f) as f32);
@@ -2023,8 +2029,7 @@ mod window {
                 // nothing yet: the battle thread is still playing the CPU's turn, or the match is over
                 match self.ev.try_recv() {
                     Ok(Ev::Show(side, line, meters, banner, input, cut)) => {
-                        (self.prompt, self.sent, self.played) =
-                            (input.map(hud::Prompt::new), false, 0);
+                        (self.sent, self.played) = (false, 0);
                         let starts = line == ROUND_START_LINE;
                         self.screen.set(meters, starts, banner.as_ref());
                         self.rounds += starts as usize;
@@ -2036,6 +2041,8 @@ mod window {
                         let (s, rng, speaker) = (&self.setup, &mut self.rng, &mut self.speaker);
                         self.len = start_line(sc, data, s, rng, speaker, side, line)
                             .min(cut.unwrap_or(u32::MAX)) as i32;
+                        // a race's widget starts at its scene's end (FUN_00036064)
+                        self.prompt = input.map(|i| hud::Prompt::new(i.starting_at(self.len as u32)));
                         (self.start, f, self.stepped) = (Instant::now(), 0, 0);
                         const KEYS: [&str; 7] = [
                             "△ (C)",

@@ -628,6 +628,25 @@ pub fn special_line(side: usize, cpu: bool) -> usize {
     }
 }
 
+/// FUN_0004b85c: the defender's line as its counter lands (slots 29 / 30, played by FUN_00036a44 before the race):
+/// 33 for side 0, 34 for a side 1 played by hand, 35 for a CPU.
+/// shortcut: character 9 gets 33 here and 36 in `special_line` whatever its side (both functions' default case)
+pub fn counter_line(side: usize, cpu: bool) -> usize {
+    special_line(side, cpu) - 3
+}
+
+/// FUN_00036abc / FUN_00036b3c: the line the local side's character says after a race (slots 31–38, FUN_00037608:
+/// lines 39–42, FUN_0004b9bc–FUN_0004ba40): 41 for a won race and 42 for a lost one when it attacked, 39 for a won
+/// one and 40 for a lost one when it defended. State 0xE waits for its end.
+pub fn race_line(attacked: bool, won: bool) -> usize {
+    match (attacked, won) {
+        (true, true) => 41,
+        (true, false) => 42,
+        (false, true) => 39,
+        (false, false) => 40,
+    }
+}
+
 /// The frames of a card or first combo line cut by an interrupt: the CPU decides at frame 45, acts 2 frames later
 /// (FUN_000c2ec4's event delay), and state 0xF swaps the sides on frame 48 (test 55).
 pub const CUT: u32 = 48;
@@ -670,21 +689,45 @@ pub fn interrupt(
 }
 
 /// What side 0 is asked to press during a scene: a special's timed press, a combo's buttons (△ ○ ✕ □ as 0-3), or
-/// a counter's race: its 12 prompts and the CPU's advances (frames from the race's start).
+/// a counter's race: its 12 prompts, the CPU's advances (frames from the race's start) and the scene frame its
+/// widget starts on (`start`: the counter line's end, FUN_00036064 waits for it; set by the renderer).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     Press(Press),
     Sequence(Vec<u32>),
-    Race { prompts: Vec<u32>, rival: Vec<u32> },
+    Race {
+        prompts: Vec<u32>,
+        rival: Vec<u32>,
+        start: u32,
+    },
 }
 
 impl Input {
-    /// When a race stops: the frame after the CPU's 12th advance, else its 240 frames (FUN_0007319c).
-    pub fn race_end(&self) -> Option<u32> {
+    /// The scene frame a race's frame 0 falls on: its widget's start, then `RACE_INTRO`.
+    pub fn race_intro(&self) -> Option<u32> {
         match self {
-            Input::Race { rival, .. } => Some(rival.get(11).map_or(RACE, |&f| f + 1)),
+            Input::Race { start, .. } => Some(start + RACE_INTRO),
             _ => None,
         }
+    }
+
+    /// The scene frame a race stops on: the frame after the CPU's 12th advance, else its 240 frames
+    /// (FUN_0007319c).
+    pub fn race_end(&self) -> Option<u32> {
+        match self {
+            Input::Race { rival, .. } => {
+                Some(self.race_intro()? + rival.get(11).map_or(RACE, |&f| f + 1))
+            }
+            _ => None,
+        }
+    }
+
+    /// This input with a race's widget starting on scene frame `start`.
+    pub fn starting_at(mut self, at: u32) -> Input {
+        if let Input::Race { start, .. } = &mut self {
+            *start = at;
+        }
+        self
     }
 }
 
@@ -977,6 +1020,8 @@ mod tests {
         );
         assert_eq!(special_line(0, false), 36);
         assert_eq!(special_line(1, true), 38);
+        assert_eq!((counter_line(1, true), counter_line(0, false)), (35, 33));
+        assert_eq!((race_line(true, true), race_line(true, false)), (41, 42));
         // TUB (battle character 4) reads record 5
         let mut t = vec![0u8; 4 + 11 * 36];
         for (i, v) in [1, 100, 8, 1, 223, 8, 1, 327, 8].iter().enumerate() {

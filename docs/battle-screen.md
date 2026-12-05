@@ -193,8 +193,13 @@ banners are hidden is not yet known.
   `FUN_00072418`; its frames in [battle-flow.md](battle-flow.md#specials), test 69). The engine draws the race's
   start (0x33 at once, 0x36 and 0x37 from frame 30, 0x38 from 60, 0x39 from 120), its timer (anim 0x3A) and 12
   prompts (0x3E–0x49) from frame 153, and its result (0x34 for a win, 0x35 with the prompts on frames 50–80 for a
-  loss) for 45 frames, on test 69's frames and from the code, not compared with a game frame (test 70); not its side markers (0x3B–0x3D, `FUN_00072b94`). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`; [battle-flow.md](battle-flow.md), read
-  from the code; the engine plays a CPU's cut-ins (test 56) and 割込's tone 0x1A, not the anim).
+  loss) for 45 frames, on test 69's frames and from the code, not compared with a game frame (test 70). It also draws
+  the side markers (`FUN_00072b94`): each side's on its next prompt, at the prompt's (anim 0x3E + n) node 0x124 + n,
+  from the race's start, moved with each press and hidden at 12 and at the result; 0x3D for the CPU's side (widget
+  +0x28, `FUN_00030a6c`), else 0x3B for side 0 and 0x3C for side 1 (test 71). The race starts when its scene, the
+  counter line, has ended (`FUN_00036064`). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`;
+  [battle-flow.md](battle-flow.md), read from the code; the engine plays a CPU's cut-ins (test 56) and 割込's tone
+  0x1A, not the anim).
   - *Timed press* (`FUN_0007203c` with the key 0–6, the press's frame and the wide flag; update `FUN_000729bc`). A
     timer counts down from the press's frame. At 39 the button shows (`FUN_00072ea4`: key 0 △ anim 6, 1 ○ 4, 2 ✕ 5,
     3 □ 7, 4 L 8, 5 R 9, 6 L+R 10) with its backing (11 for a face button, 12 for L or R, 13 for L+R). At 22 the
