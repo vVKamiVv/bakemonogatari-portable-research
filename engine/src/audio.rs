@@ -106,7 +106,8 @@ pub fn vag(d: &[u8], rate: u32) -> Pcm {
 /// A sound-effect bank (`.phd`): tone `t` (= the sound id of `SE_PLAY`) -> (offset, size, rate) of its sample in
 /// the `.pbd`, and the level it plays at. `PPTN` at 0x40 holds 0x60-byte tones whose word 0 is the sample index in
 /// `PPVA` (16-byte {offset, rate, size, -1} records from +0x20) and word 8 the volume: the game plays the tone at
-/// word 8 / 8192 a side (test 48). shortcut: the other words (pan, ADSR, key range) are not used
+/// word 8 / 8192 a side (tests 48, 49: `es_s_btl` and `es_s_kym`). Word 9, 64 in every tone, is a centred pan.
+/// shortcut: the other words (ADSR, key range) are not used
 pub fn tone(phd: &[u8], t: usize) -> Option<(usize, usize, u32, f64)> {
     // +0x54 / PPVA+0x14: the last tone / sample index
     if usize::try_from(le32(phd, 0x54)? as i32).ok()? < t {
@@ -136,7 +137,8 @@ impl<P: std::borrow::Borrow<Pcm>> Voice<P> {
     }
 
     /// The next stereo frame at `rate` Hz, resampled linearly and at the sound's gain, or None once it has ended.
-    /// shortcut: every sound centred (the tones' pan words and the effect queue's pan are not used)
+    /// Centred, as every sound of the game is: its effects queue pan 0x40, every tone's pan word is 64, it never
+    /// sets a stream's pan, and left and right measured equal (test 49)
     pub fn next(&mut self, rate: f64) -> Option<[f64; 2]> {
         let p = self.pcm.borrow();
         let len = p.samples.len() / p.channels.max(1);

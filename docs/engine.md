@@ -265,7 +265,7 @@ as the game's and sits about 1 pixel right of it. Checked with a local patch to 
     and the game's random swaps of a few common scenes (131 → 130 three times in ten). The automatic blink is
     not needed: no scene switches it on;
   - the motions' type-7 events (sounds, node switches);
-  - sound pan (all centred), the volume options (taken at 100), the character banks' measured levels, stage
+  - the volume options (taken at 100), the levels of the character banks other than KYM's (not measured), stage
     ambience, and side 1's voices (`VOICE_START_TABLE`);
   - the skipped scene commands above;
   - sprites: they are cleared when their scene ends, also those with no duration (not yet known whether the

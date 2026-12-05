@@ -61,8 +61,9 @@ A tone is 24 words. Tone i is sound id i of `SE_PLAY`.
 |---|---|
 | 0 | sample index in `PPVA` |
 | 5 | 127 in the tones seen; meaning not yet known |
-| 8 | volume: the game plays the tone at word 8 / 8192 on each side ([Levels](#levels), test 48). It varies per tone: 1500, 2000, 3200 and 4000 in `es_s_btl`, 500 and 4000 in `es_s_kym`'s first two |
-| 9–12 | for example (64, 3200, 64, 64). Meaning not yet known |
+| 8 | volume: the game plays the tone at word 8 / 8192 on each side ([Levels](#levels), tests 48 and 49). It varies per tone: 1500, 2000, 3200 and 4000 in `es_s_btl`, 500 to 4000 in the character banks |
+| 9 | 64 in every tone of the 13 banks: a centred pan (left and right measured equal, test 49) |
+| 10–12 | for example (3200, 64, 64). Meaning not yet known |
 | 16, 17 | 12, 12 |
 | 20, 21 | 0x800F, 0x9FE0. They look like SPU ADSR words; not yet confirmed |
 
@@ -145,13 +146,21 @@ the battle plays. The gain is the factor on each side that best fits the source 
 | 11 voice lines (mono ADX): `B_KYM_001`, `002`, `006`, `007`, `B_TUB_000`, `003`, `005`–`009` | 0.695–0.723 | −3.2 to −2.8 | each explains 58–80 % of its stretch once the BGM is taken out; left and right equal (`B_TUB_003`: 0.707 and 0.711) |
 | `es_s_btl` tone 28 (word 8 = 2000) | 0.244 | −12.3 | explains 100 % (it plays before the BGM starts) |
 | `es_s_btl` tones 19 and 22 (word 8 = 3200) | 0.388–0.389 | −8.2 | voices play over them (26–29 % explained) |
+| `es_s_btl` tone 19, again (test 49) | 0.395 / 0.390 | −8.1 | 80 % once the looped BGM and the voices are taken out |
+| `es_s_kym` tone 23 (word 8 = 4000) | 0.488 / 0.486 | −6.2 | 66 % once the looped BGM and the voices are taken out (test 49) |
+| `es_s_kym` tone 22 (word 8 = 2500) | 0.311 / 0.311 | −10.1 | 16 % (test 49) |
 
 So at the default options:
 
 - a stereo ADX stream plays at full level;
 - a mono ADX stream plays centred at 1/√2 (−3 dB) on each side. Where the code applies the −3 dB is not yet known;
 - a tone plays at word 8 / 8192 on each side (2000 / 8192 = 0.2441, 3200 / 8192 = 0.3906). Only word 8 = 2000
-  and 3200 were measured, and only in `es_s_btl`; the character banks' levels are not yet measured.
+  and 3200 in `es_s_btl` and 2500 and 4000 in `es_s_kym` were measured. `es_s_tub`'s tones did not stand out in
+  the recording, and the other character banks were not in it;
+- every sound plays centred. The effect queue's only caller passes pan 0x40, every tone's word 9 is 64, and the
+  game never sets a stream's pan: `adxt_SetOutPan` (`FUN_000fcf80`, through `FUN_000fc818`) is only called by
+  the ADX library itself (`FUN_000fdb1c`), which re-applies each stream's stored pans. Every fit in the table has
+  equal left and right gains (pairs written L / R).
 
 The game's own output clips too: 960 stereo frames in 44 of its 196 seconds. The RMS of its sounding seconds is
 −13.5 dBFS; the 99th percentile of |sample| is 21,440.
@@ -175,8 +184,8 @@ and kept; a tone is decoded each time it plays. Shortcuts:
 
 - each sound plays at the level measured in test 48 ([Levels](#levels)): a mono ADX at 1/√2 on each side, a
   stereo ADX at 1.0, a tone at its word 8 / 8192 (`Pcm::gain`, applied in `Voice::next`, so in `--out` and in the
-  window). The tones' other words (pan, ADSR, key range) are not used. Every sound is centred: the tones' pan and
-  the queue's 0x40 are not applied, nor the queue's 0x7F on its own (the measured tone level holds it). The
+  window). Every sound is centred, as in the game. The tones' ADSR and key-range words are not used, nor the
+  queue's 0x7F on its own (the measured tone level holds it). The
   volume options are taken at their default, 100. `--battle 0:0 --seed 1 --out --frames 5960` still clips, less
   than at full volume: 2,687 stereo frames in 58 of 198 seconds (46,808 frames in 110 seconds before), RMS
   −14.4 dBFS (−12.4 before), 99th percentile of |sample| 19,511 (27,589 before);
@@ -202,8 +211,9 @@ for a single scene).
 - When stage ambience (category 29, 31 + stage) plays in a battle. It was not heard in the tutorial start.
 - The BGM of modes other than 2 (`FUN_00033a28`'s word).
 - How a talk line's voice reaches the stream, live.
-- The tones' words other than 0 and 8 (pan, ADSR, key range), and the sounds' pan in the game's output.
-- The character banks' tone levels (not measured; the engine uses word 8 / 8192 for them too).
+- The tones' words other than 0, 8 and 9 (ADSR, key range).
+- `es_s_tub`'s and the other character banks' levels (the engine uses word 8 / 8192, as measured for
+  `es_s_btl` and `es_s_kym`).
 - Where the code plays a mono stream at −3 dB a side.
 - How the volume options below 100 sound: the code scales the effect channel linearly (option / 100) and the
   streams by 200 · log10(option / 100) in 0.1 dB, so in the same way; not yet measured.
