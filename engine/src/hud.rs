@@ -89,8 +89,8 @@ impl Shown {
             }
             (self.target, self.round, self.frame) = (m, false, 0);
         }
-        // FUN_0003c5dc: a combo's further line plays 23
-        if banner.is_some_and(|b| b.combo >= 2) {
+        // FUN_0003c5dc: a combo line with a next line queued plays 23 as it starts, either side (test 55)
+        if banner.is_some_and(|b| b.next) {
             self.tones.push(23);
         }
     }
@@ -165,7 +165,8 @@ fn push_tones(push: i32, attacker: usize) -> Vec<i32> {
 
 /// A card's matchup banner (FUN_00075f50): the attacker's side, its card's type, the type matchup (0 wins ×1.2,
 /// 1 loses ×0.8, 2 draws) and the card's percent against the defender's character (line +0x28.., 100 = even).
-/// `combo` is the play's count in a combo (player +0x434 + 1, FUN_0003ca84), 0 for a normal card.
+/// `combo` is the play's count in a combo (player +0x434 + 1, FUN_0003ca84), 0 for a normal card; `next` whether a
+/// next combo line follows it (its button sequence plays during this line).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Banner {
     pub side: usize,
@@ -173,6 +174,7 @@ pub struct Banner {
     pub matchup: usize,
     pub pct: i16,
     pub combo: usize,
+    pub next: bool,
 }
 
 /// Side 0's button prompt (HUD +0x3C) during a scene: what it is asked to press, the frames of the buttons it
@@ -495,15 +497,16 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
 /// 12 L or R, 13 L+R) from 39 frames before the press is due (FUN_00072ea4), the rings (14 and 15, the wide
 /// window's 21) from 22 before (FUN_00072690). A landed press plays the hit (19, the wide window's 20,
 /// FUN_00072088) and flashes 16 / 17 / 18 for 3 frames (FUN_0007276c); a decided press hides the button.
-/// shortcut: the rings, and a wide window's button, hide when the press is decided or the window closes; the
-/// game hides them later (FUN_000721f0), at a point not yet known
+/// The rings, and a wide window's button, hide when the press is decided or the window closes (FUN_000721f0,
+/// test 55).
 ///
 /// A combo's sequence (mode 1, FUN_00071dc8, FUN_00072c60), its n + 2 buttons moved left by 90 / 60 / 30 / 0 for
 /// n = 0–3: slots (anims 22 to 23 + n, frames 0–38) and icons (30 − n to 31, by button: △ 50–73, ○ 0–23, ✕ 75–98,
 /// □ 25–48). Button k is i = 3 − n + k: landed, its icon (27 + i) gives way to 32 + i and 37 + i; missed, 42 + i
 /// shows (FUN_00071e50). 15 frames after the last button or the miss, 成功 (47) or 失敗 (48) plays over frames
 /// 0–34 while the slots play out (40–49) and the icons hide (FUN_000727ec); then all of it hides.
-/// shortcut: the prompt shows from the scene's first frame; when the game starts it within the scene is not yet known
+/// shortcut: the prompt shows from the scene's first frame; the game starts it on the previous scene's last frame
+/// (test 55), one update earlier
 fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
     let mut out = vec![];
     let mut push = |anim: usize, frame: f32, x: f32| {
@@ -660,6 +663,7 @@ mod tests {
             matchup: 2,
             pct: 100,
             combo,
+            next: combo == 2,
         };
         s.set(
             Meters {
@@ -691,7 +695,7 @@ mod tests {
             None,
         );
         assert_eq!(steps(&mut s, 30), [(19, 18), (19, 15)]);
-        // side 0's combo line pushes 100: 23 for the further line, 13 for the push
+        // side 0's combo line pushes 100: 23 for its queued next line, 13 for the push
         s.set(
             Meters {
                 bar: -250,
@@ -815,6 +819,7 @@ mod tests {
                 matchup: 2,
                 pct: 100,
                 combo,
+                next: false,
             };
             let v = View {
                 meters: Meters::default(),

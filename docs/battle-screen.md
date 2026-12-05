@@ -94,6 +94,8 @@ the last value under 500 that the shown value passed. The shown value (widget +0
 the gauge (+0x20). Setting a new gauge with its animation plays sound effect 0x14 when it is above the old one and
 0x15 when below, once per change (`FUN_00073bb0`; heard live in test 53), and the shown value reaching 1000 plays
 0x16 (`FUN_00073fd4`). The attacker's gauge rises when the defender's reply starts (state 6), not with the card.
+When no reply follows (a push under 300, test 55), when it rises is not yet known; the engine raises it with the
+next scene.
 The engine follows these rules ([audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
 Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**:
@@ -124,7 +126,7 @@ in x, drawn at 0.65 of the font's pixels (fitted). The engine draws the front ca
 (`--battle --window`); the other cards' texts are not drawn.
 
 **Buttons while choosing** (read): ←/→ rotate the hand, L toggles the spread view, ○ plays the front card, □ plays
-it as a combo (or a counter-capable card), ✕ puts the front card back and draws a new one, ending the turn with no
+it as a combo (or a cut-in card), ✕ puts the front card back and draws a new one, ending the turn with no
 card, △ starts a special. Up hides or shows the HUD, down the subtitle.
 
 **Matchup banner**: `FUN_00069de4` → `FUN_00075f50`, called when a card is played (read). For the other side's card
@@ -198,16 +200,17 @@ banners are hidden is not yet known.
     on each landing press; a press missed by a key plays sound effect 8. A press not made at all plays none (the
     calls come only from a key). Either result hides the button and backing,
     except in the wide window. In the wide window each further right press after the landing one plays 20 again
-    (`FUN_00030efc` state 2). `FUN_000721f0` later hides all but 19 and 20; when it runs is not yet known, and the
-    engine hides the rest when the press is decided or the window closes.
+    (`FUN_00030efc` state 2). `FUN_000721f0` hides all but 19 and 20 on the frame the press is decided, or for the
+    wide window when it closes (test 55), as the engine does.
   - *Sequence* (`FUN_00071dc8` with n = 0–3 and the buttons; `FUN_00072c60` lays it out). Its n + 2 buttons move
     left by 90 / 60 / 30 / 0 pixels for n = 0–3 (anims 22–46). Slots 22 to 23 + n play frames 0–38, icons 30 − n
     to 31 a button's range (△ 50–73, ○ 0–23, ✕ 75–98, □ 25–48), each fading in. Button k is i = 3 − n + k: landed
     (`FUN_00071e50`), its icon 27 + i gives way to 32 + i (a burst) and 37 + i (a small 成功 mark), with sound effect
     0x18; missed, 42 + i shows, with 0x19. 15 frames after the last button or the miss (`FUN_000727ec`), 成功 (47)
     or 失敗 (48) plays frames 0–34 (sound effect 0x2E / 0x2F), the slots play 40–49 and the icons hide; when 47 or
-    48 ends, all of it hides. When the game starts the sequence within the line's scene is not yet known; the engine
-    shows it from the scene's first frame.
+    48 ends, all of it hides. `FUN_00071dc8` starts the sequence on the previous scene's last frame (test 55); the
+    engine starts it with the line's first frame, one update later. Live (test 55), each right button played 0x18,
+    a wrong one 0x19, and 成功 / 失敗 0x2E / 0x2F followed.
   - The sound effects are tones of the common bank (bank 1, `es_s_btl`): each of these functions plays them with
     `FUN_00006c4c(DAT_00174fb8, 1, id)` (read from the code). The engine plays them with the prompt
     (`hud::Prompt::sounds`): in `--out`'s `audio.wav` and in `--window` ([testing.md](testing.md), test 42). Live
@@ -216,8 +219,8 @@ banners are hidden is not yet known.
 
   **Checked** (test 39): live, KYM's timed presses show the button, the closing ring and the wide window's 連打 ring
   as the engine draws them at the same scene frames; the live combo's sequence (test 37's shots) shows its slots,
-  bursts and 成功 where the engine draws them. Whether the press frame t is the scene's frame or one more is not
-  yet settled.
+  bursts and 成功 where the engine draws them. The press frame t is the scene's frame + 1 (test 55); the engine
+  keeps each press on the scene's clock ([battle-flow.md](battle-flow.md#specials)).
 - **Subtitle**: the played line's text at (240, 268), size 20, white with a black outline (`FUN_00037264`,
   `FUN_0006d880`). (240, 268) is the centre of the line box's bottom edge. Drawn at size / 24 of the font's pixels:
   a scale of 0.83 matches a game frame (**checked**, test 31). It is not typed out. The text keeps its line breaks:

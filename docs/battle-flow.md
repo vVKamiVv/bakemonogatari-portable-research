@@ -2,8 +2,8 @@
 
 A battle is two characters trading talk lines ([talk-lines.md](talk-lines.md)). Each side has a **deck** of 30
 lines and holds a **hand** of 3. On each turn the attacker plays a card from the hand, which plays that line's
-scene. The defender answers with a fixed reply line. The attacker's **gauge** then fills, the hand is refilled
-from the deck, and the turn passes.
+scene. After a push of 300 or more the defender answers with a fixed reply line. The attacker's **gauge** then
+fills, the hand is refilled from the deck, and the turn passes.
 
 Found from the EBOOT (addresses below are module addresses, base 0x08804000 at run time) and checked live on the
 tutorial with `tools/scripts/battle_trace.py` (PPSSPP, 2026-12-03). `tools/scripts/battle_dump.py` prints the
@@ -84,11 +84,11 @@ In addition to the fields in [talk-lines.md](talk-lines.md#the-files):
 | 0x1C | u8 | combo group (0 = not part of a combo) |
 | 0x1D | u8 | combo step |
 | 0x1E | u8 | a combo's button class (see [Combos](#combos)); 3 and 4 also change how the line plays (`FUN_0003829c`) |
-| 0x1F | u8 | gauge line: playable only with gauge ≥ cost (`FUN_0004b3b0`) |
-| 0x20 | s16 | the patch tool calls it the type (paper / rock / scissors), but the matchup uses +0x12. The bar code only checks whether it is 0: a special's +0x22 bonus applies when the defender's last line has 0 here |
-| 0x22 | s16 | a special's strength bonus, in percent |
+| 0x1F | u8 | a cut-in card: playable as a cut-in only with gauge ≥ cost (`FUN_0004b3b0`; read from the code) |
+| 0x20 | s16 | the patch tool calls it the type (paper / rock / scissors), but the matchup uses +0x12. The cut-in code only checks whether it is 0: a cut-in is possible only when the attacker's line has 0 here |
+| 0x22 | s16 | a cut-in card's strength bonus, in percent (`FUN_0004d150` with its last argument 1; read from the code) |
 | 0x24, 0x25, 0x26 | u8, u8, s16 | bonus rule and its arguments (`FUN_0003e610`, see below) |
-| 0x28 … 0x68 | s16 × 3 per opponent | strength in percent against each opponent (see below); +4 the combo percent (see [Combos](#combos)); +2 not yet known |
+| 0x28 … 0x68 | s16 × 3 per opponent | strength in percent against each opponent (see below); +4 the combo percent (see [Combos](#combos)); +2 a gauge percent (read from the code, not yet checked) |
 
 Combos chain deck lines of one combo group: see [Combos](#combos).
 
@@ -104,7 +104,7 @@ a draw (the same type, or the defender's type is 3) 1.0. If the defender has pla
 
     int((strength × opponent% / 100) × factor)
 
-- strength is +0x14 (× +0x22 / 100 for a special when the defender's last line has +0x20 = 0);
+- strength is +0x14 (× +0x22 / 100 for a cut-in card);
 - opponent% is the s16 in the attacker's line record for the defender's character: KYM +0x28, HTG +0x2E,
   MYO +0x34, NAD +0x40, TUB +0x46, KAN +0x3A, BLK +0x4C, MEM +0x5E, SNB +0x64, KRN +0x52, TUK +0x58; a combo
   line (choice 2) is also multiplied by the s16 four bytes later / 100 (see [Combos](#combos));
@@ -114,7 +114,9 @@ a draw (the same type, or the defender's type is 3) 1.0. If the defender has pla
 
 The bar moves over 30 frames (`FUN_00037114`). In the tutorial it stops at ±999.
 
-**The gauge** (player +0x10, 0–1000): every card adds its power (+0x16) × the same factor.
+**The gauge** (player +0x10, 0–1000): every card adds its power (+0x16) × the same factor. The code also reads
+the gauge percent (the against column + 2), the bonus rules and a ×1.5 case, and takes line +0x18 from the
+defender's gauge (read from the code, not yet checked; the engine has none of these).
 
 **Specials:** with a full gauge (1000), △ starts the player's special (choice 4). See [Specials](#specials) for
 the timed presses, counters and pushes.
@@ -137,7 +139,8 @@ and 139 + 70 (the engine's `--out`).
 
 **The timed press** comes from ID14307 (talk db slot 34): u32 count 11, then per character (talk db order: KYM,
 HTG, MYO, KAN, NAD, TUB, BLK, KRN, TUK, MEM, SNB) three `{button, frame, width}` triples of s32, one per press. t
-counts frames from the start of the press (+0x54):
+counts frames from the start of the press (+0x54), one ahead of the scene's frame: t = the scene's frame + 1
+(test 55). The engine's `Press::frame` is the table's frame − 1, on the scene's clock:
 
 | button | Press | Lands when |
 |---|---|---|
@@ -195,7 +198,7 @@ A combo (choice 2) plays its first line from the hand, then further lines straig
 The cost is not paid. A next line must also exist (below).
 
 - The player presses □ (`FUN_0003f0b8` sends the cursor's slot and event 0x16; `FUN_0003f5e8`). On a card that
-  can't start a combo, □ plays a counter-capable card (+0x1F set, mode 4) or does nothing.
+  can't start a combo, □ plays a cut-in card (+0x1F set, mode 4) or does nothing.
 - A CPU rolls its AI record's odds +0x14 at every card choice (`FUN_000407b4`, one random number). If the roll passes
   and a hand card can start a combo, a second random number picks among those cards.
 
@@ -262,13 +265,19 @@ card's slot is refilled in place; the other cards stay where they are.
    unless none does. Then with odds +0x1E the strongest (+0x14), or with odds +0x1E + +0x20 the one with the most power
    (+0x16), or else any of them. Ties are broken at random.
 
-`FUN_0003e3a4` runs first. The special: a CPU playing against KYM (player +0x5AC) starts it with odds +6 when its
-gauge is full (`FUN_0003d564`). Otherwise, with odds +0x10 (or +0x12), it picks a card that passes
-`FUN_0004b3b0` (line +0x1F set, cost ≤ gauge). That is choice 3, a cut-in: in states 3 and 4 (`FUN_00038634`,
-`FUN_00038b1c`), when the attacker's last line has +0x20 = 0 or there is none, the defender's choice 3 shows 割込
-(prompt anim 49) with sound effect 0x1A (`FUN_00071fdc`), ends the attacker's combo and goes to state 0xF; otherwise
-the choice drops to 1 (read from the code). One 0x1A played in test 53's match. What state 0xF then does is not
-yet read; the engine has no cut-in.
+**Interrupts** (read from the code; a special's cut at 60 % seen in test 55): `FUN_0003e3a4` runs only for the defender, in mode 4, which
+the attacker's card start sets (`FUN_0003c654`). It decides once, 45 frames into the attacker's card or first combo
+line, and acts 2 frames later. The special: a CPU playing against KYM (player +0x5AC) starts it with odds +6 when
+its gauge is full (`FUN_0003d564`). Otherwise, with odds +0x10 (+0x12 against a combo), it picks a card that
+passes `FUN_0004b3b0` (line +0x1F set, cost ≤ gauge; a cut-in costs 100). That is choice 3, a cut-in: in states
+3 and 4 (`FUN_00038634`, `FUN_00038b1c`), when the attacker's last line has +0x20 = 0 or there is none, the
+defender's choice 3 shows 割込 (prompt anim 49) with sound effect 0x1A (`FUN_00071fdc`), ends the attacker's combo
+and goes to state 0xF (how this fits with the CPU's wait for a combo's end, below, is not yet read); otherwise the choice drops to 1. One 0x1A played in test 53's match. The interrupted card
+gets no gauge and no reply, its push stops at 60 % (the bar's 30-frame move is cut at frame 18), and a running combo is never cut: the interrupt waits for its end. State 0xF swaps the
+sides, the interrupter's special or cut-in card plays, and the interrupted side attacks next. In the tutorial
+traces (test 55) TUB's special cut KYM's card 7 (line 61: 170 × 100 % × 1.2 = 204), and the bar moved +122,
+60 % of it (−980 → −858, and −940 → −818 in a second run). The engine has no interrupts and no cut-in: a CPU special starts
+on its own turn.
 
 ## The player object
 
@@ -281,7 +290,7 @@ Two per battle, at battle +0x10 (side 0) and +0x14 (side 1).
 | +0x08 | battle character |
 | +0x10 | gauge, 0–1000 (`FUN_0003d490` clamps it) |
 | +0x24 | step of a running special (0–4; 5 = none) |
-| +0x2C | mode: 2 choosing a card, 3 a combo's button sequence, 4 defending with a counter possible |
+| +0x2C | mode: 2 choosing a card, 3 a combo's button sequence, 4 defending: a special or cut-in possible, 6 a counter |
 | +0x30 | what the player chose: 1 normal card, 2, 3, 4 = special started with a full gauge (`FUN_0003c970`) |
 | +0x3C | the deck: 30 × 0x18 bytes, `{line, …, played flags at +8, +0xC, +0x10}` |
 | +0x30C | next deck position to draw from (in-order draw) |
@@ -312,7 +321,7 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 | 2–4 | side 0's hand cards | the attacker's card (`FUN_0003a0ec`) |
 | 5–7 | side 1's hand cards | " |
 | 8 | the next combo line | a combo |
-| 9 | defender's reply: system line 44 (KYM 53) | after every card (state 6) |
+| 9 | defender's reply: system line 44 (KYM 53) | after a push of 300 or more (state 6) |
 | 10 | system line 1–3 (the attacker's +0x24 − 1) | `FUN_000368dc` |
 | 14 | event lines (0x17 and others) | `FUN_00037eac`, by event |
 | 15, 16 | system line 32 | the attacker played no card |
@@ -345,7 +354,7 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 | 0, 1 | the attacker chooses (human: buttons; CPU: `FUN_0003e3a4`) |
 | 2 | `FUN_0003829c` plays the chosen card's slot (2–7) and sets the next state from the player's +0x30 (3, 4, 5) |
 | 3 | the hand is refilled: the played card's slot gets a new card ([drawing](#drawing-and-the-cpus-choice)); slots 2–7 are preloaded again and slot 9 gets the defender's reply |
-| 6 | the reply (slot 9) plays; the attacker's gauge rises |
+| 6 | the reply (slot 9) plays, only after a card or combo line whose push was 300 or more while the bar is not at an end (`FUN_0003a7e0`; test 55; the engine checks a combo's last line only, and whether a middle line of 300 or more gets one is not yet known); the attacker's gauge rises |
 | 7 | the reply is preloaded again; then the sides swap (state 0xF) and the next turn starts at 0 |
 
 **Rounds:** a battle is best of three rounds.
@@ -374,7 +383,8 @@ Tutorial, live (PPSSPP, 2026-12-03, `battle_trace.py --press circle`, about 6 mi
 - **Decks:** the hands dealt were KYM [0, 96, 17] and TUB [0, 416, 4], the first three rows of the deck tables
   (ID14293 column 0 and ID14309 column 0). TUB's hand then followed the table's order: 416, 4, 6, 8, 10, 5.
 - **Slots:** the preloads at the start were the system lines in the table above. Every turn played the
-  attacker's hand slot, then slot 9 with the defender's reply (KYM line 53, TUB line 44).
+  attacker's hand slot; slot 9 with the defender's reply (KYM line 53, TUB line 44) followed only the pushes of
+  300 or more (test 55).
 - **The tutorial's lesson 3** repeated 12 times with the gauges set back to 500 / 132. It wants the player to win
   a type matchup, and pressing ○ only played KYM's type-0 card against TUB's type 2. The other cards in KYM's
   tutorial hand can't beat type 2 either.

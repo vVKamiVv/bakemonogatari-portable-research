@@ -27,6 +27,8 @@ pub struct Battle {
     pub gauge: [i32; 2],
     /// type of each side's last line (player +0x324)
     pub last: [Option<i16>; 2],
+    /// the last card's or combo line's push, before the bar's ends
+    pub push: i32,
 }
 
 /// FUN_0004d150: a line's strength against character `against`, int(strength × against% / 100).
@@ -65,6 +67,7 @@ impl Battle {
             base = base * line.combo_pct[o] as i32 / 100;
         }
         let push = (base as f32 * f) as i32;
+        self.push = push;
         self.bar = (self.bar + if side == 0 { push } else { -push }).clamp(-END, END);
         self.last[side] = Some(line.kind);
         f
@@ -87,6 +90,13 @@ impl Battle {
             self.gauge[side ^ 1] = (self.gauge[side ^ 1] + 125).min(FULL);
         }
         3
+    }
+
+    /// Whether the defender's reply (slot 9, state 6) follows the last card or combo line: a push of 300 or more
+    /// that did not end the round (FUN_0003a7e0's result; states 3, 4 and 5). Live: the reply followed TUB's pushes of
+    /// 331 and 302 and none of the pushes under 300 (test 55).
+    pub fn replies(&self) -> bool {
+        self.push.abs() >= 300 && self.winner().is_none()
     }
 
     /// FUN_0003b210: the winning side once the bar is at an end.
@@ -397,7 +407,8 @@ impl Press {
     pub fn key(&self) -> i32 {
         self.button % 7
     }
-    /// FUN_0003075c: frame − width < t < frame + 2, or frame − 39 < t < frame + width for the wide window.
+    /// FUN_0003075c: frame − width < t < frame + 2, or frame − 39 < t < frame + width for the wide window (t and
+    /// frame both scene frames, see `presses`).
     pub fn open(&self, t: i32) -> bool {
         if self.wide() {
             self.frame - 39 < t && t < self.frame + self.width
@@ -425,12 +436,13 @@ impl Press {
 const PRESS_RECORD: [usize; 12] = [0, 1, 2, 4, 5, 3, 6, 9, 10, 0, 7, 8];
 
 /// The three timed presses of battle character `chr`'s special: ID14307 is a u32 count, then 36-byte records of
-/// three `{button, frame, width}` s32 triples.
+/// three `{button, frame, width}` s32 triples. The frame counts the press's own updates, which run one ahead of the
+/// scene's frame (t = the scene's frame + 1, test 55), so `Press::frame` is the scene frame it is due on: one less.
 pub fn presses(table: &[u8], chr: usize) -> [Press; 3] {
     let w = |i: usize| i32_at(table, 4 + PRESS_RECORD[chr] * 36 + 4 * i);
     [0, 1, 2].map(|p| Press {
         button: w(3 * p),
-        frame: w(3 * p + 1),
+        frame: w(3 * p + 1) - 1,
         width: w(3 * p + 2),
         n: p as i32 + 1,
     })
@@ -688,11 +700,24 @@ mod tests {
             presses(&t, 4)[2],
             Press {
                 button: 1,
-                frame: 327,
+                frame: 326,
                 width: 8,
                 n: 3
             }
         );
+    }
+
+    /// The reply follows a push of 300 or more that did not end the round (test 55's live pushes).
+    #[test]
+    fn reply_after_big_pushes() {
+        let at = |bar, push| Battle {
+            bar,
+            push,
+            ..Battle::new([0, 4])
+        };
+        assert!(at(-331, 331).replies() && at(-654, -302).replies());
+        assert!(!at(-328, 201).replies() && !at(-127, -201).replies());
+        assert!(!at(-END, -302).replies());
     }
 
     /// TUB's hands in the same trace: a story CPU draws in order and plays its oldest card.

@@ -245,9 +245,9 @@ impl Data {
             gauge: b.gauge,
         };
         // a card's banner from its type factor (1.2 wins, 0.8 loses, else even) and its percent against the defender;
-        // `combo` counts a combo's plays from 1 (0 for a normal card)
+        // `combo` counts a combo's plays from 1 (0 for a normal card), `next` says a next combo line follows
         let banner =
-            |side: usize, l: &TalkLine, f: f32, against: usize, combo: usize| hud::Banner {
+            |side: usize, l: &TalkLine, f: f32, against: usize, combo: usize, next: bool| hud::Banner {
                 side,
                 kind: l.kind,
                 matchup: if f > 1.0 {
@@ -259,6 +259,7 @@ impl Data {
                 },
                 pct: l.against[against],
                 combo,
+                next,
             };
         let eb = &self.registry.0;
         let s = battle::setup(eb, arg);
@@ -451,7 +452,7 @@ impl Data {
                             side,
                             card as usize + battle::first_card_line(s.chr[side]),
                             meters(&b),
-                            Some(banner(side, l, f, s.chr[side ^ 1], done.len() + 1)),
+                            Some(banner(side, l, f, s.chr[side ^ 1], done.len() + 1, next.is_some())),
                             input.clone(),
                         );
                         let (Some(p), Some(buttons)) = (next, buttons) else {
@@ -475,6 +476,16 @@ impl Data {
                         }
                         b.gauge[side] -= 100;
                         card = next;
+                    }
+                    // slot 9 after the combo's last line, as after a card
+                    if b.replies() {
+                        show(
+                            side ^ 1,
+                            battle::first_card_line(s.chr[side ^ 1]) - 1,
+                            meters(&b),
+                            None,
+                            None,
+                        );
                     }
                     hands[side].refill(&mut rng);
                     side ^= 1;
@@ -500,17 +511,20 @@ impl Data {
                             gauge,
                             ..meters(&b)
                         },
-                        Some(banner(side, l, f, s.chr[side ^ 1], 0)),
+                        Some(banner(side, l, f, s.chr[side ^ 1], 0, false)),
                         None,
                     );
-                    // slot 9: the defender's reply, its last system line (KYM 53, TUB 44)
-                    show(
-                        side ^ 1,
-                        battle::first_card_line(s.chr[side ^ 1]) - 1,
-                        meters(&b),
-                        None,
-                        None,
-                    );
+                    // slot 9: the defender's reply, its last system line (KYM 53, TUB 44), only after a push of 300 or
+                    // more (Battle::replies); the attacker's gauge then rises with the next scene
+                    if b.replies() {
+                        show(
+                            side ^ 1,
+                            battle::first_card_line(s.chr[side ^ 1]) - 1,
+                            meters(&b),
+                            None,
+                            None,
+                        );
+                    }
                 }
                 side ^= 1;
             }
@@ -1631,8 +1645,8 @@ type BattleScene = (
 );
 
 /// --battle with --out: the match's scenes one after another in one frame sequence, as the battle shows them: the
-/// round's start line, each card's line and the defender's reply, each combo line. The speaker is the scene's side 0
-/// with its battle side as role (as the tutorial's TUB line 49 plays). The stage, characters, motions and camera
+/// round's start line, each card's line and the defender's reply (after a push of 300 or more), each combo line.
+/// The speaker is the scene's side 0 with its battle side as role (as the tutorial's TUB line 49 plays). The stage, characters, motions and camera
 /// carry over from one scene to the next, as the common scenes expect (CMN 131 only picks a random motion).
 /// --frames caps the total.
 /// Side 0's button prompts are drawn as the engine's own side 0 lands them (hud::Prompt::landed).
@@ -2020,7 +2034,7 @@ mod window {
             if !battle::allowed(c, hand, combos, *full) {
                 return println!("{c:?} can't be played now");
             }
-            // FUN_0003f5e8: a card plays its tone, □ starting a combo 23; port-only: △ none (its tone is not yet read)
+            // FUN_0003f5e8: a card plays its tone, □ starting a combo 23; △ none, as in the game (test 55)
             match c {
                 Choice::Card(i) => self.hand_tones.extend(hand[i].as_ref().map(|c| c.tone())),
                 Choice::Combo(_) => self.hand_tones.push(23),

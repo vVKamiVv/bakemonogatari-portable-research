@@ -103,7 +103,7 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   | 0x14 / 0x15 | `FUN_00073bb0` | a gauge set with its animation, above / below the old value | 17 | played |
   | 0x16 | `FUN_00073fd4` | a shown gauge reaching 1000 | 2 | played |
   | 0x1C | `FUN_00070e94` | the round's title and 開始, each on its second frame | 2 | played |
-  | 0x17 | `FUN_0003c5dc` | a combo's next line queued (both sides) | 0 | played, at the line's start |
+  | 0x17 | `FUN_0003c5dc` | a combo line starting with a next line queued, the first line too (both sides; seen live in test 55) | 0 | played, at the line's start |
   | 0x1A | `FUN_00071fdc` | 割込, a cut-in ([battle-flow.md](battle-flow.md)) | 1 | no cut-in |
   | 3 | `FUN_0007484c` | the player's card choice starts; stopped when it ends (a 5.2 s sample, not a loop: its 4,063 frames' flag bytes are 0, then 1, end with the repeat bit clear, then one padding frame 7; no frame has 3, loop end; read from `es_s_btl.pbd`) | 14 | in the window (test 54) |
   | 0, 1, 2, 0x13, 0xF, 0x17 | `FUN_0003f5e8` | the player's card choice: ✕ or an empty slot 0; a card of strength 300 or more 0xF, else by matchup win 2, lose 0x13, even 1; □ starting a combo 0x17 | 14 | in the window, except ✕'s (the engine has no ✕) (test 54) |
@@ -218,10 +218,10 @@ and kept; a tone is decoded each time it plays. Shortcuts:
   −14.4 dBFS (−12.4), 99th percentile of |sample| 19,511 (27,589). With the battle screen's tones (test 53: 125
   sounds, 50 before) 3,602 stereo frames in 74 seconds, RMS −14.1 dBFS, 99th percentile 20,111;
 - the battle screen's tones play from the engine's scene events: a gauge's tone when the scene sets it (the game
-  plays a landed press's +125 with the hit), a combo's next line at its start (the game when the sequence lands);
-  the hand's tones (the choice's start, the cursor, the card or combo chosen) play in the window only, as its keys
-  are pressed (`--out` has no choice); △ plays none (the special's own tone is not yet read); cut-ins and races
-  are not played;
+  plays a landed press's +125 with the hit), a combo line's 0x17 at its start when a next line is queued, as in the
+  game (test 55); the hand's tones (the choice's start, the cursor, the card or combo chosen) play in the window
+  only, as its keys are pressed (`--out` has no choice); △ plays none, as in the game (no caller of `FUN_00006c4c`
+  is on the special's start; test 55); cut-ins and races are not played;
 - `VOICE_START_TABLE` (0x44), `VOICE_STOP` and `SE_STOP` are not played;
 - no stage ambience;
 - in `--window` a sound starts when the window draws its frame, so up to a frame late.

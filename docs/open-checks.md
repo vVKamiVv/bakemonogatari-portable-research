@@ -11,15 +11,14 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   `--out` mix clips far less (see "Volume"). Not yet
   checked: how it sounds to a listener at full volume (level, the clipping heard, a short stall when a sound effect
   starts). Check: play a match at full volume and listen.
-- **The sequence tones and the wide window's mashes, live.** Test 53 logged the game's tones live: a timed press
-  plays 5 / 6 on landing, 0x17 for the wide window's landing press and 8 for an early press, each on the update
-  where it is decided, as the engine plays them. Not yet seen live: a sequence's 24 / 25 and 成功 / 失敗's 46 / 47,
-  and the tone of each mash after the wide window's landing press. Check: test 53's logging during a live combo
-  (test 37's set-up) and with ○ sent during the wide window after its landing press.
-- **The hand's tones against the game.** Test 54 checked that the window plays them on its keys, as the code reads
-  (`FUN_0003f5e8`, `FUN_0007484c`, `FUN_00078278`). Not compared with the game live: the card tones' strength rule
-  (`FUN_0004d150` taken as the engine's int(strength × against% / 100)) and what △ plays. Check: test 53's logging
-  with the cursor moved and cards of each matchup played.
+- **The wide window's mashes, live.** Test 55 saw the sequence tones (24 / 25, 成功 46 / 失敗 47) live; the tone of
+  each mash after the wide window's landing press is read from the code (0x17, `FUN_00069f44` in `FUN_00030efc`),
+  but test 55's tone breakpoint gave nothing in that run. Check: test 53's logging with the tone breakpoint alone and
+  ○ sent during the wide window after its landing press.
+- **The card tones' strength rule against the game.** Test 54 checked that the window plays the hand's tones on its
+  keys, and test 55 that △ plays none, as in the game. Not compared live: the card tones' strength rule
+  (`FUN_0004d150` taken as the engine's int(strength × against% / 100)). Check: test 53's logging with cards of each
+  matchup played.
 - **成功 / 失敗 near a scene's end.** Both show and sound 15 frames after a combo's buttons are decided. When that
   falls past the scene's end (a sequence decided less than 15 frames before it, or missed at the end), the engine
   drops them with the scene; whether the game carries them into the next scene is not yet known. Check: in the
@@ -43,9 +42,13 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 
 ## Battle screen
 
-- **A press's frame against the scene's frame.** Test 39 left a possible one-frame offset (t may equal the scene's
-  frame + 1; the press scenes' lengths suggest it). Check: break on `FUN_00030efc` and read the scene player's frame
-  in the same stop.
-- **When the press rings hide.** `FUN_000721f0` hides all but the hit; when it runs is not yet known. The engine
-  hides them when the press is decided ([battle-screen.md](battle-screen.md)).
-- **When a combo's sequence starts within its line's scene.** The engine shows it from the scene's first frame.
+- **Interrupts.** The code reads that a CPU defender decides 45 frames into the attacker's card whether to cut in
+  or start its special ([battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)); the engine has neither, and
+  starts CPU specials on their own turn. Test 55's traces fit the code for a special: the cut card's push stopped at 60 %. Not
+  yet seen live: a cut-in (割込) and its push. Check: a non-tutorial match logged until a CPU cut-in plays.
+- **The gauge without a reply.** After a push under 300 no reply plays (test 55); when the attacker's gauge then
+  rises is not yet known (the engine raises it with the next scene). Check: read the gauges each frame after a
+  small push.
+- **The gauge formula's other terms.** The code also reads a gauge percent, the bonus rules, a ×1.5 case and a drain
+  of the defender by line +0x18 ([battle-flow.md](battle-flow.md#the-rules)); none showed in the traced battle and
+  the engine has none. Check: log the gauges against each card's line in a non-tutorial match.
