@@ -126,15 +126,20 @@ pub fn tone(phd: &[u8], t: usize) -> Option<(usize, usize, u32, f64)> {
     (off != u32::MAX).then_some((off as usize, size as usize, rate, volume))
 }
 
-/// One sound playing: its samples and the position in them, in source sample frames.
+/// One sound playing: its samples, the position in them (source sample frames) and a tag to stop it by (0: none).
 pub struct Voice<P> {
     pub pcm: P,
     x: f64,
+    tag: u32,
 }
 
 impl<P: std::borrow::Borrow<Pcm>> Voice<P> {
     pub fn new(pcm: P) -> Voice<P> {
-        Voice { pcm, x: 0.0 }
+        Voice {
+            pcm,
+            x: 0.0,
+            tag: 0,
+        }
     }
 
     /// The next stereo frame at `rate` Hz, resampled linearly and at the sound's gain, or None once it has ended.
@@ -329,7 +334,20 @@ impl Output {
 
     /// Starts a sound now.
     pub fn play(&self, pcm: Pcm) {
-        self.voices.lock().unwrap().push(Voice::new(pcm));
+        self.play_tagged(0, pcm);
+    }
+
+    /// Starts a sound now that `stop_tagged(tag)` can cut off.
+    pub fn play_tagged(&self, tag: u32, pcm: Pcm) {
+        self.voices.lock().unwrap().push(Voice {
+            tag,
+            ..Voice::new(pcm)
+        });
+    }
+
+    /// Stops the sounds started with `tag`.
+    pub fn stop_tagged(&self, tag: u32) {
+        self.voices.lock().unwrap().retain(|v| v.tag != tag);
     }
 
     /// Stops every sound playing, the BGM too.

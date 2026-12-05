@@ -16,9 +16,10 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   where it is decided, as the engine plays them. Not yet seen live: a sequence's 24 / 25 and 成功 / 失敗's 46 / 47,
   and the tone of each mash after the wide window's landing press. Check: test 53's logging during a live combo
   (test 37's set-up) and with ○ sent during the wide window after its landing press.
-- **The hand's tones.** The game plays tones for the player's card choice, its cursor and the choice's start
-  (tone 3, which may loop; test 53, [audio-format.md](audio-format.md#how-the-game-plays-sound)); the engine plays
-  none of them. Check: whether tone 3's sample loops, then play them in the window on the same keys.
+- **The hand's tones against the game.** Test 54 checked that the window plays them on its keys, as the code reads
+  (`FUN_0003f5e8`, `FUN_0007484c`, `FUN_00078278`). Not compared with the game live: the card tones' strength rule
+  (`FUN_0004d150` taken as the engine's int(strength × against% / 100)) and what △ plays. Check: test 53's logging
+  with the cursor moved and cards of each matchup played.
 - **成功 / 失敗 near a scene's end.** Both show and sound 15 frames after a combo's buttons are decided. When that
   falls past the scene's end (a sequence decided less than 15 frames before it, or missed at the end), the engine
   drops them with the scene; whether the game carries them into the next scene is not yet known. Check: in the

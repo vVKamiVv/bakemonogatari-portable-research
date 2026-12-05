@@ -354,6 +354,7 @@ impl Data {
                                     line: h.deck[p] as usize + battle::first_card_line(s.chr[0]),
                                     kind: l.kind,
                                     factor: battle::factor(l.kind, b.last[1]),
+                                    strength: battle::strength(l, s.chr[1]),
                                     text: text_of(0, l),
                                 }
                             })
@@ -1814,6 +1815,10 @@ mod window {
         len: i32,
         ask: Option<Ask>,
         cursor: usize,
+        /// the hand's tones not yet played (FUN_00078278: the cursor 0; FUN_0003f5e8: the card's choice), and the
+        /// choice's own tone 3 to start (true) or stop (false) (FUN_0007484c, stopped when the choice ends)
+        hand_tones: Vec<i32>,
+        choosing: Option<bool>,
         /// the battle screen: its files, the bar and gauges of the scene playing, when it appeared
         hud: Hud,
         screen: hud::Shown,
@@ -1894,6 +1899,7 @@ mod window {
                     }
                     Ok(Ev::Ask(ask)) => {
                         self.cursor = (0..3).find(|&i| ask.0[i].is_some()).unwrap_or(0);
+                        self.choosing = Some(true);
                         self.ask = Some(ask);
                         self.prompt();
                     }
@@ -1963,6 +1969,7 @@ mod window {
             });
             self.played += due.len();
             let mut tones = self.screen.tones();
+            tones.append(&mut self.hand_tones);
             tones.extend(due);
             tones
         }
@@ -2002,6 +2009,7 @@ mod window {
                         .map(|n| (self.cursor + n * step) % 3)
                         .find(|&i| hand[i].is_some());
                     self.cursor = next.unwrap_or(self.cursor);
+                    self.hand_tones.push(0);
                     return self.prompt();
                 }
                 KeyCode::KeyZ => Choice::Card(self.cursor),
@@ -2012,8 +2020,14 @@ mod window {
             if !battle::allowed(c, hand, combos, *full) {
                 return println!("{c:?} can't be played now");
             }
+            // FUN_0003f5e8: a card plays its tone, □ starting a combo 23; port-only: △ none (its tone is not yet read)
+            match c {
+                Choice::Card(i) => self.hand_tones.extend(hand[i].as_ref().map(|c| c.tone())),
+                Choice::Combo(_) => self.hand_tones.push(23),
+                Choice::Special => {}
+            }
             let _ = self.pick.send(c);
-            self.ask = None;
+            (self.ask, self.choosing) = (None, Some(false));
         }
 
         fn prompt(&self) {
@@ -2154,6 +2168,8 @@ mod window {
             len: 0,
             ask: None,
             cursor: 0,
+            hand_tones: vec![],
+            choosing: None,
             hud: Hud::default(),
             screen: hud::Shown::default(),
             shown: Instant::now(),
@@ -2293,6 +2309,18 @@ mod window {
             for s in scene.player.sounds.drain(..).chain(tones) {
                 if let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
                     o.play(p);
+                }
+            }
+            // side 0's choice: tone 3 from its start until a card is picked
+            const CHOICE: u32 = 1;
+            if let (Some(l), Some(o)) = (&mut self.live, &self.sound)
+                && let Some(start) = l.choosing.take()
+            {
+                // stopped before a start too, so a choice that ends and restarts unseen never plays it twice
+                o.stop_tagged(CHOICE);
+                let tone = scene::Sound::Se { chr: None, id: 3 };
+                if let Some(p) = start.then(|| self.data.sound(&tone)).flatten() {
+                    o.play_tagged(CHOICE, p);
                 }
             }
             let px = win.inner_size();

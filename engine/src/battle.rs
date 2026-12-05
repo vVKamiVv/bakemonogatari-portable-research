@@ -29,6 +29,11 @@ pub struct Battle {
     pub last: [Option<i16>; 2],
 }
 
+/// FUN_0004d150: a line's strength against character `against`, int(strength × against% / 100).
+pub fn strength(line: &TalkLine, against: usize) -> i32 {
+    line.strength as i32 * line.against[against] as i32 / 100
+}
+
 impl Battle {
     pub fn new(chr: [usize; 2]) -> Battle {
         Battle {
@@ -55,7 +60,7 @@ impl Battle {
     /// type factor against the defender's last line.
     fn push(&mut self, side: usize, line: &TalkLine, combo: bool) -> f32 {
         let (f, o) = (factor(line.kind, self.last[side ^ 1]), self.chr[side ^ 1]);
-        let mut base = line.strength as i32 * line.against[o] as i32 / 100;
+        let mut base = strength(line, o);
         if combo {
             base = base * line.combo_pct[o] as i32 / 100;
         }
@@ -448,13 +453,31 @@ pub enum Input {
     Sequence(Vec<u32>),
 }
 
-/// A hand card as side 0 sees it: its talk line, type, type factor against the opponent's last line, and text.
+/// A hand card as side 0 sees it: its talk line, type, type factor against the opponent's last line, strength
+/// against the opponent (int(strength × against% / 100), FUN_0004d150), and text.
 #[derive(Clone)]
 pub struct Card {
     pub line: usize,
     pub kind: i16,
     pub factor: f32,
+    pub strength: i32,
     pub text: String,
+}
+
+impl Card {
+    /// The `es_s_btl` tone playing it (○) plays (FUN_0003f5e8): 15 for a strength of 300 or more, else by its type
+    /// matchup 2 (wins), 19 (loses) or 1 (even).
+    pub fn tone(&self) -> i32 {
+        if self.strength.abs() >= 300 {
+            15
+        } else if self.factor > 1.0 {
+            2
+        } else if self.factor < 1.0 {
+            19
+        } else {
+            1
+        }
+    }
 }
 
 /// Side 0's turn (docs/battle-flow.md): play the card under the cursor (○), start a combo with it (□), or start a
@@ -789,9 +812,22 @@ mod tests {
                 line: 0,
                 kind: 0,
                 factor,
+                strength: 0,
                 text: String::new(),
             })
         };
+        // the choice's tone (FUN_0003f5e8): strength 300 or more 15, else the matchup's 2 / 19 / 1
+        let tone = |factor, strength| card(factor).map(|c| Card { strength, ..c }.tone());
+        assert_eq!(
+            [
+                tone(1.2, 299),
+                tone(0.8, 100),
+                tone(1.0, 0),
+                tone(0.8, 300),
+                tone(1.0, -300)
+            ],
+            [Some(2), Some(19), Some(1), Some(15), Some(15)]
+        );
         let hand = [card(1.0), card(1.2), card(1.2)];
         let mut me = Auto(parse_picks("3"));
         assert_eq!(me.choose(&hand, &[], false), Choice::Card(2));

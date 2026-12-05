@@ -105,9 +105,9 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   | 0x1C | `FUN_00070e94` | the round's title and 開始, each on its second frame | 2 | played |
   | 0x17 | `FUN_0003c5dc` | a combo's next line queued (both sides) | 0 | played, at the line's start |
   | 0x1A | `FUN_00071fdc` | 割込, a cut-in ([battle-flow.md](battle-flow.md)) | 1 | no cut-in |
-  | 3 | `FUN_0007484c` | the player's card choice starts; stopped when it ends (perhaps a loop, not yet known) | 14 | not played |
-  | 0, 1, 2, 0x13, 0xF, 0x17 | `FUN_0003f5e8` | the player's card choice: ✕ or an empty slot 0; a card of strength 300 or more 0xF, else by matchup win 2, lose 0x13, even 1; □ starting a combo 0x17 | 14 | not played |
-  | bank 1 id 0; bank 0 id 0x11 | `FUN_00078278` | the hand's cursor moving; L opening the spread view | 0 (no cursor keys sent) | not played |
+  | 3 | `FUN_0007484c` | the player's card choice starts; stopped when it ends (a 5.2 s sample, not a loop: its 4,063 frames' flag bytes are 0, then 1, end with the repeat bit clear, then one padding frame 7; no frame has 3, loop end; read from `es_s_btl.pbd`) | 14 | in the window (test 54) |
+  | 0, 1, 2, 0x13, 0xF, 0x17 | `FUN_0003f5e8` | the player's card choice: ✕ or an empty slot 0; a card of strength 300 or more 0xF, else by matchup win 2, lose 0x13, even 1; □ starting a combo 0x17 | 14 | in the window, except ✕'s (the engine has no ✕) (test 54) |
+  | bank 1 id 0; bank 0 id 0x11 | `FUN_00078278` | the hand's cursor moving; L opening the spread view | 0 (no cursor keys sent) | the cursor's in the window (test 54); no spread view |
   | 4; 0x17 / 0x19; 0x1F, 0x20; 10 / 0xB | `FUN_000722d0`, `FUN_00031438`, `FUN_0007319c`, `FUN_000724b8` | a counter's △ landing; the 12-press race's right / wrong presses, its countdown, won / lost | 0 | no race |
 
   `FUN_000262d8`, `FUN_0002abec` (a motion's type-7 key under 1000) and `FUN_0006fb78` (rock-paper-scissors for the
@@ -219,7 +219,9 @@ and kept; a tone is decoded each time it plays. Shortcuts:
   sounds, 50 before) 3,602 stereo frames in 74 seconds, RMS −14.1 dBFS, 99th percentile 20,111;
 - the battle screen's tones play from the engine's scene events: a gauge's tone when the scene sets it (the game
   plays a landed press's +125 with the hit), a combo's next line at its start (the game when the sequence lands);
-  the hand's tones (card choice, cursor, the choice's start), cut-ins and races are not played;
+  the hand's tones (the choice's start, the cursor, the card or combo chosen) play in the window only, as its keys
+  are pressed (`--out` has no choice); △ plays none (the special's own tone is not yet read); cut-ins and races
+  are not played;
 - `VOICE_START_TABLE` (0x44), `VOICE_STOP` and `SE_STOP` are not played;
 - no stage ambience;
 - in `--window` a sound starts when the window draws its frame, so up to a frame late.
@@ -251,5 +253,4 @@ for a single scene).
 - How the volume options below 100 sound: the code scales the effect channel linearly (option / 100) and the
   streams by 200 · log10(option / 100) in 0.1 dB, so in the same way; not yet measured.
 - The third argument of `FUN_00010be4`.
-- Whether tone 3, played when the player's card choice starts and stopped when it ends (`FUN_0007484c`), loops.
 - The mode in which `FUN_0006306c` plays bank 2 tones 4–10.
