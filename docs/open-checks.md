@@ -35,9 +35,3 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   and Esc ended it with exit code 0. Not covered: the console window a real double-click opens (on the test machine
   Windows hands it to Windows Terminal, test 47), and whether the program's window then takes focus. Check:
   double-click the unzipped program with the two files beside it.
-
-## Battle screen
-
-- **The race's frames.** Test 65 saw the race's prompts, winner and result live, but the hidden emulator ran below
-  full speed, so the start (120 frames in the code) and the 240-frame limit were not measured; the engine uses the
-  code's numbers. Check: count frames with a breakpoint on the race widget's update (`FUN_00031438`).

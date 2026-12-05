@@ -704,8 +704,8 @@ impl From<bool> for Pressed {
     }
 }
 
-/// The counter's race: the race widget's anim 0x3A runs frames 0–240 (FUN_0007319c, after its 30 + 30 + 60-frame
-/// start), and stops early when a side has made its 12 (FUN_00072418).
+/// The counter's race: the race widget's anim 0x3A runs frames 0–240 (FUN_0007319c, after its 153-frame start:
+/// 30 + 30 + 60 + anim 0x39's 33; test 69), and stops early when a side has made its 12 (FUN_00072418).
 pub const RACE: u32 = 240;
 
 /// FUN_00030a6c: the attacker's 12 race prompts, one random face button (the defender's have two swapped for another).

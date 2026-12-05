@@ -188,9 +188,11 @@ banners are hidden is not yet known.
   The engine does not draw them.
 - **Button prompts** (ID13659, HUD widget +0x3C; the engine draws them for side 0). The game starts them only for
   the side the player holds (`FUN_000307c8`: `FUN_00069f1c` when the press's side is the local one). The widget
-  runs a mode at +0x10: 1 a combo's sequence, 2 a timed press, 3 the 12-press race (anims 51–73; `FUN_0007319c`,
-  `FUN_00072418`). The engine draws the race's timer (anim 0x3A) and its 12 prompts (0x3E–0x49) from the code, not
-  compared with a game frame; not its start (0x36–0x39) or result (0x34 / 0x35). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`; [battle-flow.md](battle-flow.md), read
+  runs a mode at +0x10: 1 a combo's sequence (`FUN_00071dc8`), 2 a timed press (`FUN_0007203c`), 3 the counter's
+  press (anim 0x32, `FUN_0007226c`), 4 the 12-press race (anims 51–73; `FUN_00072370`, `FUN_0007319c`,
+  `FUN_00072418`; its frames in [battle-flow.md](battle-flow.md#specials), test 69). The engine draws the race's
+  timer (anim 0x3A) and its 12 prompts (0x3E–0x49) from the code, not compared with a game frame; not its start
+  (0x33, 0x36–0x39) or result (0x34 / 0x35). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`; [battle-flow.md](battle-flow.md), read
   from the code; the engine plays a CPU's cut-ins (test 56) and 割込's tone 0x1A, not the anim).
   - *Timed press* (`FUN_0007203c` with the key 0–6, the press's frame and the wide flag; update `FUN_000729bc`). A
     timer counts down from the press's frame. At 39 the button shows (`FUN_00072ea4`: key 0 △ anim 6, 1 ○ 4, 2 ✕ 5,

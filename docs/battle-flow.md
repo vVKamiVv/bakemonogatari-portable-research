@@ -171,9 +171,14 @@ the code, seen live in test 65):
 - Each side's row is 12 of one random face button (random & 3). In the defender's row two prompts, at random places,
   are another random button.
 - A human advances on the right button (tone 0x17); a wrong one plays 0x19 and does not advance. A CPU advances with
-  its AI odds +4 on every frame.
-- The race widget (anim 0x3A) runs frames 0–240 after an intro of 30 + 30 + 60 frames (`FUN_0007319c`) and stops
-  when a side makes its 12th press (`FUN_00072418`).
+  its AI odds +4 on every frame: test 69 saw TUB make 3 presses in 240 frames at odds 1 and 10 at odds 5.
+- The race widget (HUD +0x3C, mode 4 at +0x10; its +0x14 counts down one per frame) starts with anim 0x33 and a
+  30-frame wait (`FUN_00072370`), then shows 0x36 and 0x37 for 30 frames, 0x38 for 60, and 0x39 to its end
+  (`FUN_0007319c`): 153 frames in all, 0x39 taking 33 (test 69). Then the 12 prompts show and anim 0x3A runs frames
+  0–240 (stage +0xC = 1); the battle takes presses from then (in test 69 the same frame or 2 later). The race stops at
+  frame 240 or when a side makes its 12th press (`FUN_00072418`); test 69 timed 240 frames on the widget's clock.
+- The result (0x35 with tone 0xB for a win by the widget's side, else 0x34 with 0xA) shows for 45 frames
+  (`FUN_000724b8`) before the battle goes on.
 - The winner (`FUN_00039854`, `FUN_000361d8`): the attacker if it finished first or on the same frame; else the
   defender if it finished; else whoever made more presses, a tie going to the attacker.
 - Both gauges empty and the defender's +0x28 is set. If the attacker wins, the press counts as landed
@@ -210,8 +215,9 @@ The CPU's AI record (`FUN_0004cdf4` → `FUN_0004d818`):
   record 0 (KYM's character record: counter 50, race 10, special 50, presses 80 / 80 / 80, combo 40, sequences
   80 / 70 / 60).
 
-The story id-6 records have counter 50, special 50 and presses 80 / 80 / 80. The race odds grow
-from 1 (chapter 0) and 12 (chapter 1) to 20 (chapter 5).
+The story id-6 records have counter 50, special 50 and presses 80 / 80 / 80. The race odds are 1 in chapter 0, 12
+in chapter 1, and 5 to 20 later (chapter 2: 12, 8, 10, 8; 3: 8, 12, 15, 15; 4: 15, 15, 5, 5; 5: 5, 12, 10, 20; read
+from ID14282, 2026-12-05).
 
 **Winning** (`FUN_0003b210`, at the end of every turn): the round ends when the bar is at ±1000 (a battle is
 [best of three rounds](#the-round)). Plus means side 0 wins, minus side 1. Battle +0x4DC becomes the winner (it starts at 3 = none) and +0x4E0 records how the battle
@@ -522,7 +528,8 @@ cleared; at KYM's choices both gauges were set to 1000 and both +0x28 cleared, t
 - KYM pressing nothing lost 0–1, after the race's time ran out. TUB's special started at once with its gauge at 0;
   its presses took the bar from 34 to −633 and stopped at −999, KYM's gauge rising 125 each, and KYM attacked next.
 - The hidden emulator ran below full speed (a bar move of 30 frames took about 1.2 s), so the race's frames were not
-  measured: the time-out came 12.4 s into the race, the start about 9 s after the counter.
+  measured here: the time-out came 12.4 s into the race, the start about 9 s after the counter. Test 69 counted
+  them on the race widget's own clock (see [Specials](#specials)).
 
 A combo, live (PPSSPP, 2026-12-03, the same match; during TUB's turn cards 96, 97 and 98 were written into KYM's
 RAM deck at positions 1, 28 and 29, card 96 into every hand slot and the gauge set to 600; then □, and each
@@ -569,8 +576,7 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 
 ## Not yet known
 
-- The race's timing in frames (the 120-frame start and 240-frame limit are read from the code; test 65's emulator
-  ran below full speed) and a combo percent other than 100. (A press's t is the scene's frame + 1, and a missed
+- A combo percent other than 100. (A press's t is the scene's frame + 1, and a missed
   sequence plays 失敗 and ends the combo: both seen in test 55.)
 - What the event recorder that `FUN_000561e0` writes to is for (probably the replays).
 - Which cards the deck editor offers, and so whether a deck can hold KYM's line 214 (see [the gauge](#the-rules)).

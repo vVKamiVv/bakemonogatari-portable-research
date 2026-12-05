@@ -269,8 +269,8 @@ as the game's and sits about 1 pixel right of it. Checked with a local patch to 
   - camera-attached stage parts (skies);
   - part animations;
   - side 0's counter to a CPU special; the race plays over the press's own scene, without the race widget's
-    120-frame intro (anims 0x36–0x39) or its result (0x34 / 0x35); of its tones only side 0's right presses (0x17)
-    play;
+    153-frame intro (anims 0x33, 0x36–0x39; test 69) or its 45-frame result (0x34 / 0x35); of its tones only side 0's
+    right presses (0x17) play;
   - interrupts by side 0 and a CPU's answer to side 0's missed special press
     ([battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)); a cut card's bar eases its 60 % over 30 frames
     rather than stopping part way;
