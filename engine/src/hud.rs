@@ -214,6 +214,11 @@ impl Prompt {
             Input::Sequence(b) => {
                 (0..b.len()).for_each(|k| p.key(b[k] as i32, (30 + 10 * k) as f32))
             }
+            Input::Race { prompts, .. } => {
+                (0..12).for_each(|k| p.key(prompts[k] as i32, crate::battle::AUTO_RACE[k] as f32));
+                let end = p.input.race_end().unwrap() as f32;
+                p.over(end);
+            }
         }
         p
     }
@@ -223,6 +228,14 @@ impl Prompt {
         let landed = match &self.input {
             Input::Press(_) => !self.hits.is_empty(),
             Input::Sequence(b) => self.hits.len() == b.len(),
+            // decided by its 12th prompt, or when it stops (FUN_00039854)
+            Input::Race { rival, .. } => {
+                let made: Vec<u32> = self.hits.iter().map(|&h| h as u32).collect();
+                if made.len() == 12 || self.miss.is_some() {
+                    return Some(crate::battle::race_won(&made, rival));
+                }
+                false
+            }
         };
         if self.miss.is_some() {
             Some(false)
@@ -247,6 +260,16 @@ impl Prompt {
         if self.result().is_some() {
             return;
         }
+        // a race takes its prompts in order; a wrong button only plays 0x19 (FUN_00031438)
+        if let Input::Race { prompts, .. } = &self.input {
+            let end = self.input.race_end().unwrap() as f32;
+            if t >= end {
+                self.over(end);
+            } else if prompts[self.hits.len()] as i32 == key {
+                self.hits.push(t);
+            }
+            return;
+        }
         let hit = match &self.input {
             Input::Press(p) if p.key() == 6 && (4..6).contains(&key) => return,
             Input::Press(p) => match p.judge(key, t as i32) {
@@ -254,7 +277,7 @@ impl Prompt {
                 None => return,
             },
             Input::Sequence(b) if key < 4 => b[self.hits.len()] as i32 == key,
-            Input::Sequence(_) => return,
+            Input::Sequence(_) | Input::Race { .. } => return,
         };
         if hit {
             self.hits.push(t);
@@ -278,6 +301,8 @@ impl Prompt {
         let (hit, miss) = match &self.input {
             Input::Press(p) => (if p.wide() { 23 } else { 4 + p.n }, 8),
             Input::Sequence(_) => (24, 25),
+            // shortcut: a race's wrong buttons (0x19) and its timer's tones (0x1F, 0x20) are not played
+            Input::Race { .. } => (23, 25),
         };
         let mut s: Vec<_> = self.hits.iter().map(|&h| (h, hit)).collect();
         s.extend(self.miss.filter(|_| !self.late).map(|m| (m, miss)));
@@ -602,6 +627,29 @@ fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
             }
             if after >= 0.0 {
                 push(if p.miss.is_some() { 48 } else { 47 }, after.min(34.0), 0.0);
+            }
+        }
+        // FUN_0007319c: the 12 prompts (anims 0x3E–0x49) and the timer (0x3A, frame = the race's frame); the next
+        // prompt loops its button's lit frames, the others show its unlit ones, a made one plays frames 40–49
+        // (FUN_00072418). shortcut: drawn from the code, not compared with a game frame; the widget's start
+        // (anims 0x36–0x39) and its result (0x34 / 0x35) are not drawn
+        Input::Race { prompts, .. } => {
+            let end = p.input.race_end().unwrap() as f32;
+            if t >= end + 30.0 {
+                return out;
+            }
+            push(0x3A, t.min(crate::battle::RACE as f32), 0.0);
+            for (k, &b) in prompts.iter().enumerate() {
+                let (lit, unlit) =
+                    [(25.0, 20.0), (5.0, 0.0), (35.0, 30.0), (15.0, 10.0)][b as usize & 3];
+                let frame = match p.hits.get(k).filter(|&&h| t >= h) {
+                    Some(&h) => 40.0 + (t - h).min(9.0),
+                    None if k == p.hits.iter().filter(|&&h| t >= h).count() => {
+                        lit + (t % 5.0).floor()
+                    }
+                    None => unlit,
+                };
+                push(0x3E + k, frame, 0.0);
             }
         }
     }

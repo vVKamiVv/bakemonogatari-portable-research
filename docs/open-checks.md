@@ -38,13 +38,13 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 
 ## Battle screen
 
-- **A cut-in that starts a combo.** A CPU cut-in card that can start a combo would start it (`FUN_0003f5e8`); the
-  engine plays it alone. Tests 55 and 57 saw a special's cut and a single cut-in card only. Check: a match logged
-  until a CPU cut-in plays a combo starter.
+- **A cut-in that starts a combo.** A cut-in card that can start a combo starts it (`FUN_0003f5e8`,
+  `FUN_0003cc30`; [battle-flow.md](battle-flow.md#combos)), and the engine does so. Only KYM's line 200 and MEM's
+  line 53 can, and no CPU is dealt either in a story or other battle, so a normal match never shows it. Check: in
+  the test PPSSPP, write MEM's line 53 card into a CPU MEM's deck and log the match until it cuts in.
+- **The counter's race, live.** The race's prompts, timing and winner are read from the code (choice 5,
+  [battle-flow.md](battle-flow.md#specials)) and the engine plays them; tests 55 and 57 saw no counter. Check: a
+  match where KYM's special meets a CPU with a full gauge, logging the race widget (anim 0x3A) and the winner.
 - **One special per battle, live.** The code allows a side one special or counter per battle (player +0x28, cleared
   only before the first round; [battle-flow.md](battle-flow.md#specials)), and the engine follows it (test 59). Not
   yet seen live. Check: a match where a side's gauge fills again in a later round after its special.
-- **The bonus rules.** The code applies a line's bonus rule (+0x24) to its push (`FUN_0003e610`: ×1.2 to ×10, or
-  4000) and to its gauge gain and drain (`FUN_0003ea38`, `FUN_0003ed70`; [battle-flow.md](battle-flow.md#combos));
-  the engine applies none. The gauge's other terms are settled (test 62). Check: log a match where a bonus rule's
-  condition is met (rules 1–3: line +0x26 − 1 matched by `FUN_0004cc5c`; rules 4–6: the same line played again).

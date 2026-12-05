@@ -1,5 +1,5 @@
 //! Battle rules (docs/battle-flow.md#the-rules): type matchups, the bar, the gauges and winning.
-//! Pure state, no I/O. The bonus rules (FUN_0003e610) and the tutorial's ±999 stop are not modelled.
+//! Pure state, no I/O. The tutorial's ±999 stop is not modelled.
 
 use crate::formats::{TalkLine, i32_at};
 
@@ -34,6 +34,48 @@ pub struct Battle {
     /// the round set-up clears it only before the first round (FUN_0003c048 -> FUN_0003c18c); the caller carries it
     /// into each round's Battle
     pub used: [bool; 2],
+    /// player +0x52C / +0x4B4 (count +0x4B0): the round's plays, newest first, at most 30 (FUN_0003c98c, FUN_0003ca84,
+    /// FUN_0003cc30 add a line as its scene starts), each with deck entry +0x14: the play ran to its scene's end
+    /// (FUN_0003cf94; a cut card never does)
+    pub history: [Vec<(u16, bool)>; 2],
+    /// player +0x328: the opponent's last line (FUN_0003d6b8 as each line plays)
+    pub seen: [Option<u16>; 2],
+    /// each side's bonus rule table (rules 1–3): its line file's ID − 2, rows of 10 (character code, card + 1)
+    pub tables: [Vec<[[i16; 2]; 10]>; 2],
+}
+
+/// The game's character codes (the talk database's order + 1) by battle character: FUN_0004cc5c, FUN_00040e14.
+const CODE: [i16; 12] = [1, 2, 3, 5, 6, 4, 7, 10, 11, 0, 8, 9];
+
+/// FUN_00040e14: whether a bonus rule's condition (line +0x25) holds against battle character `chr`.
+fn condition(cond: i8, chr: usize) -> bool {
+    match cond {
+        1..=11 => CODE[chr] == cond as i16,
+        12 => true,
+        13 => matches!(chr, 0 | 7),
+        14 => matches!(chr, 1..=6 | 8 | 10 | 11),
+        15 => matches!(chr, 2 | 3 | 8 | 10 | 11),
+        16 => matches!(chr, 0 | 1 | 4..=7),
+        17 => matches!(chr, 2 | 6 | 8),
+        _ => false,
+    }
+}
+
+/// A bonus rule table file (rules 1–3): u32 count, then rows of 10 (s16 character code, s16 card + 1).
+pub fn bonus_table(d: &[u8]) -> Vec<[[i16; 2]; 10]> {
+    let s = |o: usize| i16::from_le_bytes([d[o], d[o + 1]]);
+    (0..i32_at(d, 0) as usize)
+        .map(|r| std::array::from_fn(|k| [s(4 + r * 40 + k * 4), s(6 + r * 40 + k * 4)]))
+        .collect()
+}
+
+/// Which value a bonus rule changes: the push (FUN_0003e610), the gauge gain (FUN_0003ea38) or the drain
+/// (FUN_0003ed70).
+#[derive(Clone, Copy, PartialEq)]
+enum Term {
+    Push,
+    Gain,
+    Drain,
 }
 
 /// FUN_0004d150: a line's strength against character `against`, int(strength × against% / 100).
@@ -57,11 +99,64 @@ impl Battle {
         f
     }
 
-    /// FUN_0003af30: the attacker gains power × factor, then the defender loses +0x18 × factor.
+    /// FUN_0003af30: the attacker gains power × factor, then the defender loses +0x18 × factor, each after the
+    /// bonus rule; then the play counts as run to its end (FUN_0003cf94).
     fn gain(&mut self, side: usize, line: &TalkLine, f: f32) {
-        self.gauge[side] = (self.gauge[side] + (line.power as f32 * f) as i32).clamp(0, FULL);
+        let power = self.bonus(side, line, line.power as i32, Term::Gain);
+        self.gauge[side] = (self.gauge[side] + (power as f32 * f) as i32).clamp(0, FULL);
         let o = 1 - side;
-        self.gauge[o] = (self.gauge[o] - (line.drain as f32 * f) as i32).clamp(0, FULL);
+        let drain = self.bonus(side, line, line.drain as i32, Term::Drain);
+        self.gauge[o] = (self.gauge[o] - (drain as f32 * f) as i32).clamp(0, FULL);
+        self.ran(side);
+    }
+
+    /// FUN_0003cf94: the line now playing ran to its scene's end.
+    fn ran(&mut self, side: usize) {
+        if let Some(p) = self.history[side].first_mut() {
+            p.1 = true;
+        }
+    }
+
+    /// FUN_0003e610 / FUN_0003ea38 / FUN_0003ed70: the line's bonus rule applied to `v`, when its condition holds
+    /// against the opponent. The line playing is the history's first entry.
+    fn bonus(&self, side: usize, line: &TalkLine, v: i32, term: Term) -> i32 {
+        let o = self.chr[side ^ 1];
+        if line.bonus == 0 || !condition(line.cond, o) {
+            return v;
+        }
+        let h = &self.history[side];
+        let same = |i: &usize| h[*i].0 == line.index;
+        // rules 10–18 count this play and each earlier one of the line that ran to its end
+        let count = (0..h.len())
+            .filter(|i| same(i) && (h[*i].1 || *i == 0))
+            .count();
+        match (line.bonus, term) {
+            // the opponent's last card is in the rule table's column +0x26 − 1, under the opponent's code
+            (r @ 1..=3, _) => {
+                let card = self.seen[side].map_or(0, |l| l as i16 - first_card_line(o) as i16 + 1);
+                let hit = usize::try_from(line.bonus_arg - 1).is_ok_and(|k| {
+                    k < 10
+                        && self.tables[side]
+                            .iter()
+                            .any(|row| row[k] == [CODE[o], card])
+                });
+                let m = [2.0, 3.0, 10.0][r as usize - 1];
+                if hit { (v as f32 * m) as i32 } else { v }
+            }
+            // × the factor for each earlier play of the line that ran to its end
+            (r @ 4..=6, _) => {
+                let m = [1.2, 1.5, 2.0][r as usize - 4];
+                (1..h.len())
+                    .filter(|i| same(i) && h[*i].1)
+                    .fold(v, |v, _| (v as f32 * m) as i32)
+            }
+            (r @ 10..=12, Term::Push) if count > [8, 6, 4][r as usize - 10] => 4000,
+            (r @ 13..=15, Term::Gain) if count % [7, 5, 3][r as usize - 13] == 0 => 2000,
+            // −2000 drained: the defender's gauge fills
+            (r @ 16..=18, Term::Drain) if count % [5, 4, 3][r as usize - 16] == 0 => -2000,
+            // shortcut: rule 9 (a chain of rule 7 and 8 lines) is not modelled; no line file has rules 7–9
+            _ => v,
+        }
     }
 
     /// FUN_0003d564: a special can start (a full gauge, none used yet).
@@ -88,14 +183,19 @@ impl Battle {
     /// A combo's line (choice 2): the push also takes the line's combo% against the defender; no gauge is gained.
     /// The defender's last line stays the one the whole combo is matched against. Returns the factor.
     pub fn combo_line(&mut self, side: usize, line: &TalkLine) -> f32 {
-        self.push(side, line, true, false, 100)
+        let f = self.push(side, line, true, false, 100);
+        self.ran(side);
+        f
     }
 
     /// FUN_0003a7e0 -> FUN_0004d150: int(strength × against% / 100) (a cut-in's strength first × its +0x22 / 100), for
-    /// a combo line × combo% / 100, then × the type factor against the defender's last line. `share` is the percent
-    /// of the bar's move that lands (C division, toward 0).
+    /// a combo line × combo% / 100, then the bonus rule, then × the type factor against the defender's last line.
+    /// The line joins the history first, as its scene starts. `share` is the percent of the bar's move that lands
+    /// (C division, toward 0).
     fn push(&mut self, side: usize, line: &TalkLine, combo: bool, cut_in: bool, share: i32) -> f32 {
         let (f, o) = (factor(line.kind, self.last[side ^ 1]), self.chr[side ^ 1]);
+        self.history[side].insert(0, (line.index, false));
+        self.history[side].truncate(30);
         let mut base = if cut_in {
             line.strength as i32 * line.cut_pct as i32 / 100 * line.against[o] as i32 / 100
         } else {
@@ -104,6 +204,8 @@ impl Battle {
         if combo {
             base = base * line.combo_pct[o] as i32 / 100;
         }
+        let base = self.bonus(side, line, base, Term::Push);
+        self.seen[side ^ 1] = Some(line.index);
         let push = (base as f32 * f) as i32;
         self.push = push;
         let to = (self.bar + if side == 0 { push } else { -push }).clamp(-END, END);
@@ -116,12 +218,33 @@ impl Battle {
     /// landed press pushes the bar toward the other side's end: 667 for presses 1 and 2 (stopping at ±999), 2000
     /// for press 3 (a win). Each push gives the defender 125 gauge. The first missed press ends it. Returns the
     /// presses landed. `hit` is asked for each press with the battle as it stands before the press.
-    pub fn special(&mut self, side: usize, mut hit: impl FnMut(usize, &Battle) -> bool) -> usize {
+    pub fn special<P: Into<Pressed>>(
+        &mut self,
+        side: usize,
+        mut hit: impl FnMut(usize, &Battle) -> P,
+    ) -> usize {
         self.gauge[side] = 0;
         self.used[side] = true;
         for press in 1..=3 {
-            if !hit(press, self) {
-                return press - 1;
+            match hit(press, self).into() {
+                Pressed::Miss => return press - 1,
+                Pressed::Hit => {}
+                // FUN_000361d8: the counter's race. Both gauges empty and the defender's +0x28 is set (FUN_0003ceac);
+                // a won race counts as the press landed (FUN_0003a7e0 with 1)
+                Pressed::Race(won) => {
+                    self.gauge = [0, 0];
+                    self.used[side ^ 1] = true;
+                    if !won {
+                        // the defender's special starts instead (FUN_0003c970); the bar stays off the attacker's end
+                        let cap = END - 1;
+                        self.bar = if side == 0 {
+                            self.bar.min(cap)
+                        } else {
+                            self.bar.max(-cap)
+                        };
+                        return press - 1;
+                    }
+                }
             }
             let push = if press == 3 { 2000 } else { 667 };
             let bar = self.bar + if side == 0 { push } else { -push };
@@ -269,6 +392,8 @@ impl Hand {
 pub struct Ai {
     /// +2: counter another player's special (FUN_00030628)
     pub counter: i16,
+    /// +4: make the next race prompt, each frame of a counter's race (FUN_00031438)
+    pub race: i16,
     /// +6: start a special with a full gauge (FUN_0003e3a4)
     pub special: i16,
     /// +8, +0xA, +0xC: land the special's timed press 1, 2, 3 (FUN_00030efc)
@@ -305,6 +430,7 @@ pub fn ai_record(table: &[u8], chapter: i32, battle: i32, won: [i32; 2]) -> Opti
         .find_map(|id| (base..base + 5).find(|&r| s(r, 0) == id))?;
     Some(Ai {
         counter: s(r, 2),
+        race: s(r, 4),
         special: s(r, 6),
         press: [s(r, 8), s(r, 0xA), s(r, 0xC)],
         cut_in: [s(r, 0x10), s(r, 0x12)],
@@ -543,11 +669,73 @@ pub fn interrupt(
     (!ok.is_empty()).then(|| Cut::CutIn(ok[rng.next() as usize % ok.len()]))
 }
 
-/// What side 0 is asked to press during a scene: a special's timed press, or a combo's buttons (△ ○ ✕ □ as 0-3).
+/// What side 0 is asked to press during a scene: a special's timed press, a combo's buttons (△ ○ ✕ □ as 0-3), or
+/// a counter's race: its 12 prompts and the CPU's advances (frames from the race's start).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     Press(Press),
     Sequence(Vec<u32>),
+    Race { prompts: Vec<u32>, rival: Vec<u32> },
+}
+
+impl Input {
+    /// When a race stops: the frame after the CPU's 12th advance, else its 240 frames (FUN_0007319c).
+    pub fn race_end(&self) -> Option<u32> {
+        match self {
+            Input::Race { rival, .. } => Some(rival.get(11).map_or(RACE, |&f| f + 1)),
+            _ => None,
+        }
+    }
+}
+
+/// The engine's own side 0's race (port-only): one prompt every 3 frames from the race's start.
+pub const AUTO_RACE: [u32; 12] = [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33];
+
+/// How a special's press went: missed, landed, or countered and raced (won or lost).
+pub enum Pressed {
+    Miss,
+    Hit,
+    Race(bool),
+}
+
+impl From<bool> for Pressed {
+    fn from(hit: bool) -> Pressed {
+        if hit { Pressed::Hit } else { Pressed::Miss }
+    }
+}
+
+/// The counter's race: the race widget's anim 0x3A runs frames 0–240 (FUN_0007319c, after its 30 + 30 + 60-frame
+/// start), and stops early when a side has made its 12 (FUN_00072418).
+pub const RACE: u32 = 240;
+
+/// FUN_00030a6c: the attacker's 12 race prompts, one random face button (the defender's have two swapped for another).
+pub fn race_prompts(rng: &mut Rng) -> Vec<u32> {
+    vec![rng.next() & 3; 12]
+}
+
+/// FUN_00031438 for a CPU: each race frame it makes its next prompt with its AI odds (+4), up to 12. Returns the frames.
+pub fn cpu_race(odds: i16, rng: &mut Rng) -> Vec<u32> {
+    let mut made = vec![];
+    for t in 0..RACE {
+        if made.len() == 12 {
+            break;
+        }
+        if ((rng.next() % 100) as i32) < odds as i32 {
+            made.push(t);
+        }
+    }
+    made
+}
+
+/// FUN_00039854 / FUN_000361d8: whether the attacker wins the race, given each side's frames: the first to make all 12
+/// wins (the attacker on the same frame), else the one that made more (the attacker on a tie).
+pub fn race_won(attacker: &[u32], defender: &[u32]) -> bool {
+    match (attacker.get(11), defender.get(11)) {
+        (Some(a), Some(d)) => a <= d,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        (None, None) => attacker.len() >= defender.len(),
+    }
 }
 
 /// A hand card as side 0 sees it: its talk line, type, type factor against the opponent's last line, strength
@@ -601,10 +789,13 @@ pub trait Me {
     /// end, test 57), whether or not a reply was shown.
     fn turn(&mut self, _b: &Battle) {}
     fn choose(&mut self, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> Choice;
-    /// Whether side 0 landed `input`, asked once its scene has been shown.
-    /// shortcut: the engine's own side 0 (Auto) lands every press and sequence
-    fn landed(&mut self, _input: &Input) -> bool {
-        true
+    /// Whether side 0 landed `input` (won the race), asked once its scene has been shown.
+    /// shortcut: the engine's own side 0 (Auto) lands every press and sequence, and races one prompt every 3 frames
+    fn landed(&mut self, input: &Input) -> bool {
+        match input {
+            Input::Race { rival, .. } => race_won(&AUTO_RACE, rival),
+            _ => true,
+        }
     }
 }
 
@@ -812,6 +1003,93 @@ mod tests {
         b.cut_in(1, &tub);
         // 230 × 120 % = 276, × 120 % = 331, × 1.0 against type 1 = 331; gauge 1000 − 100 + 30
         assert_eq!((b.bar, b.gauge[1], b.push), (-331, 930, 331));
+    }
+
+    /// FUN_0003e610 / FUN_0003ea38 / FUN_0003ed70: the bonus rules on the push, the gain and the drain.
+    #[test]
+    fn bonus_rules() {
+        let mut l = line(0, 100, 10, 4, 100);
+        (l.index, l.cond) = (60, 12);
+        // rule 4: ×1.2 for each earlier play that ran to its end; a cut play does not count
+        l.bonus = 4;
+        let mut b = Battle::new([0, 4]);
+        b.last[1] = Some(0);
+        b.play(0, &l);
+        b.cut(0, &l, false);
+        b.bar = 0;
+        b.play(0, &l);
+        // 100 × 1.2 (one earlier play ran), × 1.0 (type 0 against type 0)
+        assert_eq!(b.bar, 120);
+        // the condition: 6 is TUB's code, 1 KYM's
+        l.cond = 1;
+        b.bar = 0;
+        b.play(0, &l);
+        assert_eq!(b.bar, 100);
+        // rule 3: ×10 when the opponent's last card is in the table's column +0x26 − 1 under its code
+        (l.bonus, l.cond, l.bonus_arg) = (3, 12, 3);
+        let mut b = Battle::new([0, 4]);
+        let mut row = [[0; 2]; 10];
+        row[2] = [6, 251];
+        b.tables[0] = vec![row];
+        (b.last[1], b.seen[0]) = (Some(0), Some(250 + 45));
+        b.play(0, &l);
+        assert_eq!((b.bar, b.push), (1000, 1000));
+        b.seen[0] = Some(249 + 45);
+        b.bar = 0;
+        b.play(0, &l);
+        assert_eq!(b.bar, 100);
+        // rule 10: 4000 from the 9th play; rule 13: the gauge fills on every 7th; rule 16: the defender's on every 5th
+        for (rule, plays, want) in [(10, 9, 4000), (13, 7, 1000), (16, 5, 1000)] {
+            l.bonus = rule;
+            let mut b = Battle::new([0, 4]);
+            b.last[1] = Some(0);
+            for _ in 0..plays {
+                (b.bar, b.gauge) = (0, [0, 0]);
+                b.play(0, &l);
+            }
+            assert_eq!(
+                [b.push, b.gauge[0], b.gauge[1]][rule as usize / 3 - 3],
+                want,
+                "rule {rule}"
+            );
+        }
+    }
+
+    /// FUN_00039854 / FUN_000361d8: the race's winner, and what a race does to a special.
+    #[test]
+    fn counter_race() {
+        let (all, late) = (
+            (0..12).collect::<Vec<u32>>(),
+            (100..112).collect::<Vec<u32>>(),
+        );
+        assert!(race_won(&all, &all)); // the same frame: the attacker
+        assert!(!race_won(&late, &all));
+        assert!(race_won(&[1, 2, 3], &[4, 5, 6])); // neither made 12: the attacker on a tie
+        assert!(!race_won(&[1, 2], &[4, 5, 6]));
+        let mut rng = Rng(1);
+        assert_eq!(cpu_race(100, &mut rng), all);
+        assert!(cpu_race(0, &mut rng).is_empty());
+        // a lost race ends side 0's special at the press, with both gauges empty and the bar under 1000
+        let mut b = Battle::new([0, 4]);
+        (b.bar, b.gauge) = (500, [FULL, FULL]);
+        let n = b.special(0, |press, _| {
+            if press == 2 {
+                Pressed::Race(false)
+            } else {
+                Pressed::Hit
+            }
+        });
+        assert_eq!((n, b.bar, b.gauge, b.used), (1, 999, [0, 0], [true, true]));
+        // a won race counts as the press landed
+        let mut b = Battle::new([0, 4]);
+        let n = b.special(0, |press, _| {
+            if press == 1 {
+                Pressed::Race(true)
+            } else {
+                Pressed::Hit
+            }
+        });
+        assert_eq!((n, b.bar), (3, 1000));
     }
 
     /// FUN_0003af30: line +0x18 comes off the defender's gauge × the type factor; KYM's line 214 (−30) gives it.

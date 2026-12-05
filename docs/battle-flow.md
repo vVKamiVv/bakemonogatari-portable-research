@@ -88,7 +88,7 @@ In addition to the fields in [talk-lines.md](talk-lines.md#the-files):
 | 0x1F | u8 | a cut-in card: playable as a cut-in only with gauge ≥ cost (`FUN_0004b3b0`; read from the code) |
 | 0x20 | s16 | the patch tool calls it the type (paper / rock / scissors), but the matchup uses +0x12. The cut-in code only checks whether it is 0: a cut-in is possible only when the attacker's line has 0 here |
 | 0x22 | s16 | a cut-in card's strength bonus, in percent (`FUN_0004d150` with its last argument 1; read from the code) |
-| 0x24, 0x25, 0x26 | u8, u8, s16 | bonus rule and its arguments (`FUN_0003e610`, see below) |
+| 0x24, 0x25, 0x26 | u8, u8, s16 | bonus rule, its condition and its argument (see [Bonus rules](#bonus-rules)) |
 | 0x28 … 0x68 | s16 × 3 per opponent | strength in percent against each opponent (see below); +4 the combo percent (see [Combos](#combos)); +2 a gauge percent (read from the code; 100 in every line file, see [the gauge](#the-rules)) |
 
 Combos chain deck lines of one combo group: see [Combos](#combos).
@@ -109,16 +109,15 @@ a draw (the same type, or the defender's type is 3) 1.0. If the defender has pla
 - opponent% is the s16 in the attacker's line record for the defender's character: KYM +0x28, HTG +0x2E,
   MYO +0x34, NAD +0x40, TUB +0x46, KAN +0x3A, BLK +0x4C, MEM +0x5E, SNB +0x64, KRN +0x52, TUK +0x58; a combo
   line (choice 2) is also multiplied by the s16 four bytes later / 100 (see [Combos](#combos));
-- bonus rules (`FUN_0003e610`, line +0x24 with +0x25/+0x26) can multiply it: ×2, ×3 or ×10 (rules 1–3, when an
-  earlier line matches), ×1.2, ×1.5 or ×2 (rules 4–6, repeated lines), or set it to 4000 (rules 9–12: a chain of
-  rule 7 and 8 lines or enough lines of a set; this wins outright). Not seen in the trace.
+- a [bonus rule](#bonus-rules) can multiply it (×2, ×3 or ×10, or ×1.2, ×1.5 or ×2 per earlier play) or set it to 4000, which wins outright.
 
 The bar moves over 30 frames (`FUN_00037114`). In the tutorial it stops at ±999.
 
 **The gauge** (player +0x10, 0–1000): every card adds its power (+0x16) × the same factor. The code also reads
 the gauge percent (the against column + 2) and the bonus rule (`FUN_0003ea38`). At the card scene's end
-(`FUN_0003af30`) the defender's gauge also loses line +0x18, after the same bonus rule (`FUN_0003ed70`), × the
-same factor; each gauge stays within 0–1000 (`FUN_0003d490`). The code has a ×1.5 factor for a matchup result of
+(`FUN_0003af30`) the defender's gauge also loses line +0x18, after the bonus rule (`FUN_0003ed70`), × the
+same factor; each gauge stays within 0–1000 (`FUN_0003d490`). Bonus rules 13–15 set the gain to 2000 and rules
+16–18 the loss to −2000, which fills the defender's gauge. The code has a ×1.5 factor for a matchup result of
 3, which `FUN_0004d718` never returns, so it never applies. In the line files of all 11 characters the gauge
 percent is 100 everywhere and +0x18 is 0 but on KYM's line 214 (−30, a card with no bonus rule), so only that line
 and the bonus rules change a gauge (read from the files, 2026-12-04). Line 214 gives the defender 30 × factor: test
@@ -157,18 +156,29 @@ counts frames from the start of the press (+0x54), one ahead of the scene's fram
 
 The right button outside the window, or a wrong button inside it, misses (+0x5C = 2); a wrong button outside it does
 nothing. A press not made stays undecided (+0x5C = 0) and does not land. In the wide window (shown as 連打, "mash")
-the first right press lands; each further right press only plays the hit again (`FUN_00030efc` state 2, which also
-calls `FUN_000561e0`, not yet known). For example, KYM's presses
+the first right press lands; each further right press only plays the hit again (`FUN_00030efc` state 2). It also
+calls `FUN_000561e0`, which counts the mashes on the event recorder (`*(0x1771F8)`) and records every third one
+(`FUN_00056354`, `FUN_0005bf34`) while recorder +0xB518 is set; probably for the replays, not checked. For example, KYM's presses
 are ○ at frames 240 and 124 (width 8), then ○ in the wide window at 139 (width 70). The input codes come from the
 hand-card buttons (`FUN_0003d6c4`: 8 = △, `FUN_0003d6f0`: 9 = ○, `FUN_0003d71c`: 10 = ✕, `FUN_0003d748`: 11 = □).
 Codes 14 and 15 are taken as L and R, since 16 also counts when both are held; which is which is not checked.
 
 **Counters:** if the defender's gauge is full (`FUN_0003d58c`), the defender gets a press of its own with each of
 the attacker's (`FUN_0003039c`, `FUN_00030628`: input code 8, △). If it lands (+0x6C = 1), both gauges empty and
-both sides race through 12 button prompts (`FUN_00036064`, `FUN_00030a6c`, `FUN_00031438`). The prompts are one
-random face button, with two of the defender's swapped for another. The first to finish wins, else whoever pressed
-more. If the attacker wins, the press counts as landed (`FUN_0003a7e0` with 1). If the defender wins, the attacker's
-special ends and the defender's starts (`FUN_0003c970`), and the bar stops at ±999.
+both sides race through 12 button prompts (choice 5; `FUN_00036064`, `FUN_00030a6c`, `FUN_00031438`; read from
+the code):
+
+- Each side's row is 12 of one random face button (random & 3). In the defender's row two prompts, at random places,
+  are another random button.
+- A human advances on the right button (tone 0x17); a wrong one plays 0x19 and does not advance. A CPU advances with
+  its AI odds +4 on every frame.
+- The race widget (anim 0x3A) runs frames 0–240 after an intro of 30 + 30 + 60 frames (`FUN_0007319c`) and stops
+  when a side makes its 12th press (`FUN_00072418`).
+- The winner (`FUN_00039854`, `FUN_000361d8`): the attacker if it finished first or on the same frame; else the
+  defender if it finished; else whoever made more presses, a tie going to the attacker.
+- Both gauges empty and the defender's +0x28 is set. If the attacker wins, the press counts as landed
+  (`FUN_0003a7e0` with 1). If the defender wins, the attacker's special ends, the defender's starts
+  (`FUN_0003c970`, state 0xF) and the bar stops at ±999 short of the attacker's end.
 
 **The CPU** (`FUN_00030efc`, `FUN_00030628`, `FUN_00031438`) lands a timed press with odds +8 / +0xA / +0xC of its
 AI record, rolled at the window's frame. It counters with odds +2 and makes each race press with odds +4 per
@@ -216,6 +226,10 @@ The cost is not paid. A next line must also exist (below).
 
 - The player presses □ (`FUN_0003f0b8` sends the cursor's slot and event 0x16; `FUN_0003f5e8`). On a card that
   can't start a combo, □ plays a cut-in card (+0x1F set, mode 4) or does nothing.
+- A cut-in card (choice 3) that can start a combo starts one: `FUN_0003f5e8`'s □ path sets +0x330 when a next line
+  exists, the card stays a cut-in (+0x30 = 3) and `FUN_0003cc30` queues the combo, so the cut-in's line is the
+  combo's first (read from the code). Only KYM's line 200 and MEM's line 53 are both cut-in cards and combo starters,
+  and neither is in a deck a CPU is dealt in a story or other battle (read from the deck tables).
 - A CPU rolls its AI record's odds +0x14 at every card choice (`FUN_000407b4`, one random number). If the roll passes
   and a hand card can start a combo, a second random number picks among those cards.
 
@@ -241,19 +255,50 @@ follows each line.
 
 A landed sequence takes 100 gauge and plays the next line. A missed one ends the combo.
 
-**Bonus rules** (`FUN_0003e610`, line +0x24 = rule, +0x25 a condition for `FUN_00040e14`, +0x26 a line + 1). They
-apply to every push, not only combos. Not yet tested in play:
-
-| Rule | Effect |
-|---|---|
-| 1, 2, 3 | ×2, ×3, ×10 when `FUN_0004cc5c` matches line +0x26 − 1 against the opponent (not read in detail) |
-| 4, 5, 6 | ×1.2, ×1.5, ×2 for each earlier entry of the same line in the list at +0x52C (count +0x4B0) whose deck entry +0x14 is set |
-| 9 | 4000 when a chain of rule 7 and 8 lines linked by +0x26 ends in a rule 7 line |
-| 10, 11, 12 | 4000 when the same line is in that list more than 8, 6, 4 times |
+**The reply after a combo** (`FUN_00038b1c`): the defender's reply is decided only when no next line is queued, so a
+middle line never gets one. After a missed sequence the line just played is the last, and its push decides the
+reply (read from the code).
 
 KYM's tutorial combo (group 3): cards 96 (line 150: step 1, cost 500, type 0, strength 220), 97 (line 151: step 2,
 type 1, 220) and 98 (line 152: step 3, type 2, 190). 96 and 97 carry rule 3. Against TUB both percents (+0x46,
 +0x4A) are 100 on all three.
+
+## Bonus rules
+
+A line's bonus rule (+0x24), with its condition (+0x25) and argument (+0x26), changes the push (`FUN_0003e610`, in
+every choice), the gauge gain (`FUN_0003ea38`) and the defender's loss (+0x18, `FUN_0003ed70`). Read from the code;
+rules 3, 4 and 16 seen live in test 63.
+
+**The condition** (`FUN_00040e14`) is on the opponent's character, by its code (KYM 1, HTG 2, MYO 3, KAN 4,
+NAD 5, TUB 6, BLK 7, KRN 8, TUK 9, MEM 10, SNB 11):
+
+| +0x25 | The opponent is |
+|---|---|
+| 1–11 | the character with that code |
+| 12 | anyone |
+| 13 | KYM or MEM |
+| 14 | anyone but KYM and MEM |
+| 15 | MYO, NAD, SNB, KRN or TUK |
+| 16 | KYM, HTG, TUB, KAN, BLK or MEM |
+| 17 | MYO, BLK or SNB |
+
+**The history** (player +0x4B0 count, +0x52C cards, +0x4B4 deck positions; newest first, at most 30): a line is
+added as its scene starts (`FUN_0003a0ec` → `FUN_0003c98c` for a card, `FUN_0003ca84` for a combo line,
+`FUN_0003cc30` for a cut-in). It counts as run to its end when its deck entry's +0x14 is set (`FUN_0003cf94`), as
+its scene ends: a card's in state 3 (`FUN_00038634`), a combo line's in state 4 (`FUN_00038b1c`), a cut-in's in
+`FUN_00039024`. A cut card never gets there. The history and +0x328 are emptied at each round's start (`FUN_0003c18c`).
+In the tutorial (player +0x34 = 1) no line is marked, so rules 4–6 and 10–18 never apply there (test 63).
+
+A line's count is this play plus each earlier entry of the same card that ran to its end.
+
+| Rule | Effect |
+|---|---|
+| 1, 2, 3 | ×2, ×3, ×10 when the rule table has, in column +0x26 − 1 of any row, the opponent's code and the opponent's last card + 1 (player +0x328, set as each line plays, `FUN_0003d6b8`). The table (`FUN_0004cc5c`) is the file two IDs below the character's line file: u32 count, then rows of 10 × (s16 code, s16 card + 1) |
+| 4, 5, 6 | × 1.2, 1.5, 2 for each earlier entry of the same card that ran to its end, truncated after each step |
+| 9 | push 4000 when a chain of rule 7 and 8 lines linked by +0x26 ends in a rule 7 line. No line file uses rules 7–9 |
+| 10, 11, 12 | push 4000 when the count is over 8, 6, 4 |
+| 13, 14, 15 | gain 2000 when the count is a multiple of 7, 5, 3 |
+| 16, 17, 18 | loss −2000 (the defender's gauge fills) when the count is a multiple of 5, 4, 3 |
 
 ## Drawing and the CPU's choice
 
@@ -290,16 +335,17 @@ its gauge is full (`FUN_0003d564`). Otherwise, with odds +0x10 (+0x12 against a 
 passes `FUN_0004b3b0` (line +0x1F set, cost ≤ gauge; a cut-in costs 100). That is choice 3, a cut-in: in states
 3 and 4 (`FUN_00038634`, `FUN_00038b1c`), when the attacker's last line has +0x20 = 0 or there is none, the
 defender's choice 3 shows 割込 (prompt anim 49) with sound effect 0x1A (`FUN_00071fdc`), ends the attacker's combo
-and goes to state 0xF (how this fits with the CPU's wait for a combo's end, below, is not yet read); otherwise the choice drops to 1. One 0x1A played in test 53's match. The interrupted card
-gets no gauge and no reply, its push stops at 60 % (the bar's 30-frame move is cut at frame 18), and a running combo is never cut: the interrupt waits for its end. State 0xF swaps the
+and goes to state 0xF; otherwise the choice drops to 1. One 0x1A played in test 53's match. The interrupted card
+gets no gauge and no reply, and its push stops at 60 % (the bar's 30-frame move is cut at frame 18). During a combo
+(+0x330 set) the defender's special (choice 4) waits for the combo's end, while a cut-in (choice 3) cuts it at once
+(`FUN_00038b1c`). A special that cuts a card stops the bar at ±999. State 0xF swaps the
 sides, the interrupter's special or cut-in card plays, and the interrupted side attacks next. In the tutorial
 traces (test 55) TUB's special cut KYM's card 7 (line 61: 170 × 100 % × 1.2 = 204), and the bar moved +122,
 60 % of it (−980 → −858, and −940 → −818 in a second run). The engine follows this for a CPU defender (`battle::interrupt`,
 `Battle::cut`, `Battle::cut_in`; test 56): the cut scene plays 48 frames. A special decided during a combo plays
-after the combo and its reply; a cut-in cuts the combo's first line (the engine's choice between the two readings
-above). Not modelled: side 0 interrupting, a CPU
-answering side 0's missed special press, a cut-in card starting a combo, and 割込's anim (its tone 0x1A plays as the
-cut-in card's scene starts, about a frame after the game's; test 57).
+after the combo and its reply; a cut-in cuts the combo's first line. Not modelled: side 0 interrupting, a CPU
+answering side 0's missed special press, and 割込's anim (its tone 0x1A plays as the cut-in card's scene starts,
+about a frame after the game's; test 57).
 
 ## The player object
 
@@ -320,10 +366,12 @@ Two per battle, at battle +0x10 (side 0) and +0x14 (side 1).
 | +0x310 | the hand: 3 deck positions (−1 = empty) |
 | +0x31C | chosen hand card (3 = none), +0x320 its deck position |
 | +0x324 | deck position of the last line played (the one the opponent's next card is matched against) |
+| +0x328 | the opponent's last card (bonus rules 1–3) |
 | +0x330 | 1 while a combo runs; +0x338 the next line, +0x33C its deck position |
 | +0x344 | the combo queue (up to 30 lines) |
 | +0x434 | lines queued in this combo, +0x438 those lines |
-| +0x34 | 1 = tutorial: fixed hand |
+| +0x34 | 1 = tutorial (setup +0x28, copied when the players are made, `FUN_00034854`): fixed hand, and no deck entry marked as played or run to its end |
+| +0x4B0 | the history's count; +0x4B4 its deck positions, +0x52C its cards ([Bonus rules](#bonus-rules)) |
 | +0x5A4 | CPU plays its oldest card (mode 2) |
 | +0x5CC | 1 = random draw, 0 = in order |
 
@@ -377,7 +425,7 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 | 0, 1 | the attacker chooses (human: buttons; CPU: `FUN_000407b4`; read from the code) |
 | 2 | `FUN_0003829c` plays the chosen card's slot (2–7) and sets the next state from the player's +0x30 (3, 4, 5) |
 | 3 | the hand is refilled: the played card's slot gets a new card ([drawing](#drawing-and-the-cpus-choice)); slots 2–7 are preloaded again and slot 9 gets the defender's reply |
-| 6 | the reply (slot 9) plays, only after a card or combo line whose push was 300 or more while the bar is not at an end (`FUN_0003a7e0`; test 55; the engine checks a combo's last line only, and whether a middle line of 300 or more gets one is not yet known); the attacker's gauge rises (with no reply too, at the card scene's end; test 57) |
+| 6 | the reply (slot 9) plays, only after a card or a combo's last line whose push was 300 or more while the bar is not at an end (`FUN_0003a7e0`, `FUN_00038b1c`; test 55); the attacker's gauge rises (with no reply too, at the card scene's end; test 57) |
 | 7 | the reply is preloaded again; then the sides swap (state 0xF) and the next turn starts at 0 |
 
 **Rounds:** a battle is best of three rounds.
@@ -464,14 +512,29 @@ round 2 forced to TUB with −990 before TUB's card):
   (test 60), not a deck that carried over.
 - Round 3 was not played to its end.
 
+Bonus rules, live (PPSSPP, 2026-12-05, test 63): the tutorial match with setup +0x28 and both players' +0x34
+cleared in RAM, KYM playing ○. KYM's whole deck was rewritten in three phases:
+
+- Card 107 (line 161, rule 4, condition 12): the pushes were 220, cut, 264, 252, 303, 544 and 544, and the gains
+  130, 156, 149, 179 and 321. Each is the base × 1.2 per earlier play that ran to its end (truncated each step) ×
+  the type factor; the cut play did not count.
+- Card 12 (line 66, rule 16, condition 14): TUB's gauge went 978 → 1000 on KYM's sixth play, the fifth that counted
+  (the third was cut).
+- Card 96 (line 150, rule 3, column 2) after TUB's card 250, which KYM's table lists there under TUB's code 6: the
+  push took the bar from −302 to 1000 (×10). The history count was back to 0 at round 2's start.
+
+A first run cleared only setup +0x28, after the players were made: +0x34 stayed 1, no play counted as run to its
+end, and the rule 4 and 16 lines played at their base values.
+
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
 `kamimashita_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
 
 ## Not yet known
 
-- The counter and the 12-press race in play, choice 5, the bonus rules in practice, a combo percent other than 100
-  and a CPU's combo in play. (A press's t is the scene's frame + 1, and a missed sequence plays 失敗 and ends the
-  combo: both seen in test 55.)
+- The counter and the 12-press race in play (read from the code), a combo percent other than 100, a CPU's combo
+  and a cut-in combo in play, and rules 1, 2, 5, 6, 10–15, 17 and 18 live. (A press's t is the scene's frame + 1, and a
+  missed sequence plays 失敗 and ends the combo: both seen in test 55.)
+- What the event recorder that `FUN_000561e0` writes to is for (probably the replays).
 - Which cards the deck editor offers, and so whether a deck can hold KYM's line 214 (see [the gauge](#the-rules)).
 - The system lines' meanings (only their slots are known).
 - A whole round 3 and a match's end, live.

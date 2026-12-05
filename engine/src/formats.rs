@@ -657,6 +657,13 @@ pub struct TalkLine {
     pub cut_in: u8,
     pub uncut: i16,
     pub cut_pct: i16,
+    /// bonus rule (docs/battle-flow.md#bonus-rules): +0x24 the rule, +0x25 its condition on the opponent, +0x26 its
+    /// argument (rules 1–3: a column + 1 of the rule table)
+    pub bonus: i8,
+    pub cond: i8,
+    pub bonus_arg: i16,
+    /// the record's index in its line file
+    pub index: u16,
 }
 
 /// line record offset of the strength percentage against each battle character
@@ -667,8 +674,8 @@ const AGAINST: [usize; 12] = [
 pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
     let s = |r: usize, o: usize| u16_at(d, r + o) as i16;
     (0..u32_at(d, 0) as usize)
-        .map(|i| 4 + 0x7E * i)
-        .map(|r| TalkLine {
+        .map(|i| (i, 4 + 0x7E * i))
+        .map(|(i, r)| TalkLine {
             text: s(r, 0x08),
             page: s(r, 0x0A),
             voice: s(r, 0x6E),
@@ -691,6 +698,10 @@ pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
             cut_in: d[r + 0x1F],
             uncut: s(r, 0x20),
             cut_pct: s(r, 0x22),
+            bonus: d[r + 0x24] as i8,
+            cond: d[r + 0x25] as i8,
+            bonus_arg: s(r, 0x26),
+            index: i as u16,
         })
         .collect()
 }

@@ -229,8 +229,8 @@ impl Data {
     /// random undealt cards (`seed` is the random state), a story battle's CPU draws in order in the first round, at
     /// random after it, and plays its oldest card. The CPU starts specials and combos, lands their presses and
     /// sequences and counters with its AI record's odds. `me` makes side 0's choices and says whether side 0 landed
-    /// each press and sequence (battle::Auto: the engine's own rule, which lands them all). port-only: side 0 wins
-    /// every 12-press race; the tutorial's lessons are not played. Side 1 starts, as in every story and other battle
+    /// each press and sequence and won each counter's 12-press race (battle::Auto: the engine's own rule, which lands
+    /// them all and races one prompt every 3 frames, port-only); the tutorial's lessons are not played. Side 1 starts, as in every story and other battle
     /// (FUN_000353a4). `show` gets the (side, talk line) of every scene shown, in order, with the bar and gauges after
     /// the card it follows, its card's banner, what side 0 is asked to press during it, and its frames when an
     /// interrupt cuts it.
@@ -287,6 +287,8 @@ impl Data {
         };
         let mut rng = battle::Rng(seed);
         let lines = s.chr.map(|c| talk_lines(&self.file(TALK_LINES[c])));
+        // the bonus rule tables (rules 1–3): the word manager's third file per character, ID line file − 2 (FUN_00049094)
+        let tables = s.chr.map(|c| battle::bonus_table(&self.file(TALK_LINES[c] - 2)));
         let presses = s.chr.map(|c| battle::presses(&self.file(14307), c));
         let text = s.chr.map(|c| strings(&self.file(TALK_TEXT[c])));
         let name = s.chr.map(|c| BATTLE[c]);
@@ -320,6 +322,7 @@ impl Data {
                 .expect("AI record");
             let mut b = battle::Battle::new(s.chr);
             b.used = used;
+            b.tables = tables.clone();
             // FUN_000350d8 -> FUN_0003c048 at every round's start (test 60): both decks are dealt again from the
             // setup and the last lines cleared (+0x324 = -1, a new Battle). Side 0 draws at random (+0x5CC = 1); a
             // story CPU draws in order only before the first round (FUN_0003d184), at random after it.
@@ -357,41 +360,51 @@ impl Data {
                         text_of(side, l).replace('\n', " ")
                     );
                 };
+                // a cut-in card that starts a combo: its first line, played as the cut-in
+                let mut cut_combo = None;
                 if let Some(slot) = cut_next.take() {
                     // states 0 -> 2 -> 5: side 1's cut-in card in its own hand slot's scene, its push landing at
                     // frame 30; the reply only after a push of 300 or more. Side 0 attacks next.
-                    // shortcut: a cut-in card that can start a combo plays alone; FUN_0003f5e8 would start the combo
-                    // (not yet seen live). 割込 (prompt anim 49) is not drawn; its tone plays (hud::Shown).
+                    // 割込 (prompt anim 49) is not drawn; its tone plays (hud::Shown).
                     let card = hands[1].play(slot).unwrap();
-                    hands[1].refill(&mut rng);
                     let l = line_of(1, card);
-                    let mut gauge = b.gauge;
-                    gauge[1] = (gauge[1] - 100).max(0);
-                    let f = b.cut_in(1, l);
-                    say(1, card, "cut-in ", f, &b);
-                    show(
-                        1,
-                        card as usize + battle::first_card_line(s.chr[1]),
-                        hud::Meters {
-                            gauge,
-                            ..meters(&b)
-                        },
-                        Some(hud::Banner {
-                            cut_in: true,
-                            ..banner(1, l, f, s.chr[0], 0, false)
-                        }),
-                        None,
-                        None,
-                    );
-                    if b.replies() {
-                        show(0, battle::first_card_line(s.chr[0]) - 1, meters(&b), None, None, None);
+                    // FUN_0003f5e8: □ on a cut-in card that has a combo's next line also starts the combo (+0x330)
+                    // and it stays a cut-in (+0x30 = 3); FUN_0003cc30 queues the combo, the hand refills at its end
+                    let g = b.gauge[1];
+                    if battle::starts_combo(l, g)
+                        && hands[1].next_line(l, g, &[], |c| line_of(1, c)).is_some()
+                    {
+                        cut_combo = Some(card);
+                    } else {
+                        hands[1].refill(&mut rng);
+                        let mut gauge = b.gauge;
+                        gauge[1] = (gauge[1] - 100).max(0);
+                        let f = b.cut_in(1, l);
+                        say(1, card, "cut-in ", f, &b);
+                        show(
+                            1,
+                            card as usize + battle::first_card_line(s.chr[1]),
+                            hud::Meters {
+                                gauge,
+                                ..meters(&b)
+                            },
+                            Some(hud::Banner {
+                                cut_in: true,
+                                ..banner(1, l, f, s.chr[0], 0, false)
+                            }),
+                            None,
+                            None,
+                        );
+                        if b.replies() {
+                            show(0, battle::first_card_line(s.chr[0]) - 1, meters(&b), None, None, None);
+                        }
+                        side = 0;
+                        continue;
                     }
-                    side = 0;
-                    continue;
                 }
                 // shortcut: a round whose two decks run out ends at once (the bar's sign decides, a tie to side 0);
                 // what the game does then is not checked; a special decided as an interrupt still plays first
-                if !special_next && hands.iter().all(|h| h.is_empty()) {
+                if !special_next && cut_combo.is_none() && hands.iter().all(|h| h.is_empty()) {
                     b.out_of_cards();
                     println!("both out of cards");
                     break;
@@ -434,33 +447,42 @@ impl Data {
                     });
                 // outside the tutorial a CPU starts its special only as an interrupt (FUN_0003e3a4, mode 4)
                 if (full && pick == Some(battle::Choice::Special)) || (side == 1 && special_next) {
-                    special_next = false;
-                    // shortcut: the counter is rolled once, before press 1; the game rolls before every press while the
-                    // defender's gauge is full. A counter starts a 12-press race, which empties both gauges.
-                    if side == 0
-                        && cpu_specials
-                        && b.can_special(1) // FUN_0003d58c: a full gauge, +0x28 clear
-                        && roll(&mut rng, ai.counter)
-                    {
-                        b.gauge[1] = 0;
-                        b.used[1] = true;
-                        println!("{} counters; {} wins the race", name[1], name[0]);
-                    }
                     // the start line, then a scene per press, side 0's asking for its press; line 3 after press 3
                     let cpu = side == 1;
                     // step 0 empties the attacker's gauge with the start line
                     let mut start = meters(&b);
                     start.gauge[side] = 0;
                     show(side, battle::special_line(side, cpu), start, None, None, None);
+                    let mut lost = false;
                     let landed = b.special(side, |press, b| {
                         let input =
                             (side == 0).then(|| battle::Input::Press(presses[side][press - 1]));
                         show(side, press - 1, meters(b), None, input.clone(), None);
-                        match input {
-                            Some(i) => me.landed(&i),
+                        let hit = match &input {
+                            Some(i) => me.landed(i),
                             None => roll(&mut rng, ai.press[press - 1]),
+                        };
+                        // FUN_0003039c / FUN_00030628: with each of side 0's presses a CPU with a full gauge and +0x28
+                        // clear (FUN_0003d58c) presses a counter of its own (AI +2); a landed one starts the race
+                        // (choice 5, FUN_00036064). shortcut: side 0 never counters; the race plays over the press's
+                        // own scene (which scenes the game plays then is not yet known), without the widget's start
+                        if side == 0 && cpu_specials && b.can_special(1) && roll(&mut rng, ai.counter) {
+                            let race = battle::Input::Race {
+                                prompts: battle::race_prompts(&mut rng),
+                                rival: battle::cpu_race(ai.race, &mut rng),
+                            };
+                            let mut m = meters(b);
+                            m.gauge = [0, 0];
+                            show(side, press - 1, m, None, Some(race.clone()), Some(battle::RACE));
+                            let won = me.landed(&race);
+                            println!("{} counters: {} {} the race", name[1], name[0], if won { "wins" } else { "loses" });
+                            lost = !won;
+                            return battle::Pressed::Race(won);
                         }
+                        hit.into()
                     });
+                    // a lost race: the CPU's special plays next (FUN_0003c970, state 0xF), then side 0 attacks
+                    special_next = lost;
                     if landed == 3 {
                         show(side, 3, meters(&b), None, None, None);
                     }
@@ -472,6 +494,7 @@ impl Data {
                     continue;
                 }
                 let combo = match (side, pick) {
+                    _ if cut_combo.is_some() => None,
                     // the CPU's roll is drawn every turn; a second number picks among the starters
                     (1, _) if roll(&mut rng, ai.combo) && !starters.is_empty() => {
                         Some(starters[rng.next() as usize % starters.len()])
@@ -479,9 +502,13 @@ impl Data {
                     (0, Some(battle::Choice::Combo(slot))) => Some(slot),
                     _ => None,
                 };
-                if let Some(slot) = combo {
+                let first = match (cut_combo, combo) {
+                    (Some(card), _) => Some(card),
+                    (None, Some(slot)) => hands[side].play(slot),
+                    _ => None,
+                };
+                if let Some(mut card) = first {
                     // choice 2: each line pushes; a landed button sequence (gauge −100) plays the next one
-                    let mut card = hands[side].play(slot).unwrap();
                     let mut done = vec![];
                     // decided 45 frames into the first line: a special waits for the combo's end, a cut-in cuts it
                     let cut = match side {
@@ -492,13 +519,22 @@ impl Data {
                     if let Some(battle::Cut::CutIn(c)) = cut {
                         cut_next = Some(c);
                     }
+                    // the cut-in's first line: gauge −100 shown with it, its gain with the next scene
+                    let mut cut_in = cut_combo.is_some();
                     loop {
                         let l = line_of(side, card);
-                        let f = match cut_next {
-                            Some(_) => b.cut(side, l, true),
-                            None => b.combo_line(side, l),
+                        let gauge = b.gauge;
+                        let (f, kind) = match (cut_next, cut_in) {
+                            (Some(_), _) => (b.cut(side, l, true), "cut combo "),
+                            (None, true) => (b.cut_in(side, l), "cut-in combo "),
+                            (None, false) => (b.combo_line(side, l), "combo "),
                         };
-                        say(side, card, if cut_next.is_some() { "cut combo " } else { "combo " }, f, &b);
+                        say(side, card, kind, f, &b);
+                        let mut shown = meters(&b);
+                        if cut_in {
+                            shown.gauge = gauge;
+                            shown.gauge[side] = (gauge[side] - 100).max(0);
+                        }
                         // the next line and its buttons, which side 0 presses during this line's scene
                         // shortcut: the combo stops at a win; the game's check there is not read yet
                         let next = match b.winner() {
@@ -518,11 +554,15 @@ impl Data {
                         show(
                             side,
                             card as usize + battle::first_card_line(s.chr[side]),
-                            meters(&b),
-                            Some(banner(side, l, f, s.chr[side ^ 1], done.len() + 1, next.is_some())),
+                            shown,
+                            Some(hud::Banner {
+                                cut_in,
+                                ..banner(side, l, f, s.chr[side ^ 1], done.len() + 1, next.is_some())
+                            }),
                             input.clone(),
                             cut_next.map(|_| battle::CUT),
                         );
+                        cut_in = false;
                         let (Some(p), Some(buttons)) = (next, buttons) else {
                             break;
                         };
@@ -562,7 +602,7 @@ impl Data {
                 }
                 let slot = match pick {
                     Some(battle::Choice::Card(slot)) => Some(slot),
-                    _ if side == 1 => h.oldest(),
+                    _ if side == 1 => hands[side].oldest(),
                     _ => None,
                 };
                 if let Some(slot) = slot {
@@ -1959,7 +1999,8 @@ mod window {
             let mut f = (self.start.elapsed().as_secs_f32() * 30.0) as i32;
             // the prompt's result goes to the battle thread as soon as it is decided, at the latest at the line's end
             if let Some(p) = &mut self.prompt {
-                if f >= self.len {
+                // a race runs to its own end, the scene held on its last frame
+                if f >= p.input.race_end().map_or(self.len, |e| e as i32) {
                     p.over(f as f32);
                 }
                 if let (false, Some(r)) = (self.sent, p.result()) {
@@ -2005,6 +2046,9 @@ mod window {
                             Some(battle::Input::Sequence(b)) => {
                                 let keys: Vec<_> = b.iter().map(|&k| KEYS[k as usize]).collect();
                                 println!("buttons {}", keys.join(" "))
+                            }
+                            Some(battle::Input::Race { prompts, .. }) => {
+                                println!("race: press {} 12 times", KEYS[prompts[0] as usize])
                             }
                             None => {}
                         }
