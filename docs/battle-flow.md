@@ -25,7 +25,7 @@ A setup is 0x128 bytes of s32:
 | 0 | mode (2 in every used entry; chapter 0's battles 1–3 are all 0) |
 | 1 | the player's side (always 0) |
 | 2, 3 | battle characters of side 0 and 1 (0 KYM, 1 HTG, 2 MYO, 3 NAD, 4 TUB, 5 KAN, 6 BLK, 7 MEM, 8 SNB, 10 KRN, 11 TUK) |
-| 4, 5, 6 | given to the battle loader. The tutorial's (0, 4, 1) are its two models and its stage (1 = CLS). Later battles use other model numbers (12–34), probably costume variants. Not checked |
+| 4, 5, 6 | given to the battle loader. The tutorial's (0, 4, 1) are its two models and its stage (1 = CLS). Each character's first battle uses its character number as the model (read from the 28 setups, 2026-12-05); later battles use other model numbers (12–34), probably costume variants (not checked). Test 68 wrote HTG (1, model 1) and NAD (3, model 3) into the tutorial's words 3 and 5 in RAM before the battle, with word 10 cleared: the battle loaded their models, lines and scenes in the tutorial's classroom and played as usual |
 | 7 | chapter (−1 for the other battles) |
 | 8 | number in the other table (−1 in story) |
 | 9 | battle number in the chapter |
@@ -280,9 +280,11 @@ type 1, 220) and 98 (line 152: step 3, type 2, 190). 96 and 97 carry rule 3. Aga
 
 A line's bonus rule (+0x24), with its condition (+0x25) and argument (+0x26), changes the push (`FUN_0003e610`, in
 every choice), the gauge gain (`FUN_0003ea38`) and the defender's loss (+0x18, `FUN_0003ed70`). Read from the code;
-rules 3, 4 and 16 seen live in test 63, rules 2, 10 and 13 in test 66. Rules 7–9, 11, 12 and 17 are in no line
-file (read from the 11 files, 2026-12-05). Rule 2's push confirmed the order: int(int(276 × 3) × 0.8) = 662, where
-the type factor first would give 660.
+rules 3, 4 and 16 seen live in test 63, rules 2, 10 and 13 in test 66, and rules 1, 5, 6, 14, 15 and 18 in test 68
+(with HTG and NAD as the CPU). Rules 7–9, 11, 12 and 17 are in no line file (read from the 11 files, 2026-12-05).
+Test 68 also showed rule 1 doubling the gain as well as the push, rule 6 on KYM's line 489, whose condition is HTG
+(2), and rule 16 with condition 14. Rule 2's push confirmed the order: int(int(276 × 3) × 0.8) = 662, where the type
+factor first would give 660.
 
 **The condition** (`FUN_00040e14`) is on the opponent's character, by its code (KYM 1, HTG 2, MYO 3, KAN 4,
 NAD 5, TUB 6, BLK 7, KRN 8, TUK 9, MEM 10, SNB 11):
@@ -308,7 +310,7 @@ A line's count is this play plus each earlier entry of the same card that ran to
 
 | Rule | Effect |
 |---|---|
-| 1, 2, 3 | ×2, ×3, ×10 when the rule table has, in column +0x26 − 1 of any row, the opponent's code and the opponent's last card + 1 (player +0x328, set as each line plays, `FUN_0003d6b8`). The table (`FUN_0004cc5c`) is the file two IDs below the character's line file: u32 count, then rows of 10 × (s16 code, s16 card + 1) |
+| 1, 2, 3 | ×2, ×3, ×10 when the rule table has, in column +0x26 − 1 of any row, the opponent's code and the opponent's last card + 1 (player +0x328 holds the opponent's last card, −1 before it has played, set as each line plays, `FUN_0003d6b8`; seen in test 68). The table (`FUN_0004cc5c`) is the file two IDs below the character's line file: u32 count, then rows of 10 × (s16 code, s16 card + 1) |
 | 4, 5, 6 | × 1.2, 1.5, 2 for each earlier entry of the same card that ran to its end, truncated after each step |
 | 9 | push 4000 when a chain of rule 7 and 8 lines linked by +0x26 ends in a rule 7 line. No line file uses rules 7–9 |
 | 10, 11, 12 | push 4000 when the count is over 8, 6, 4 |
@@ -568,11 +570,10 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 ## Not yet known
 
 - The race's timing in frames (the 120-frame start and 240-frame limit are read from the code; test 65's emulator
-  ran below full speed), a combo percent other than 100, and rules 1, 5, 6, 14, 15 and 18 live (KYM's and TUB's
-  line files have none of them but two rule 6 lines of KYM's whose condition is HTG; read from the files, 2026-12-05). (A press's t is the scene's frame + 1, and a missed sequence plays 失敗 and
-  ends the combo: both seen in test 55.)
+  ran below full speed) and a combo percent other than 100. (A press's t is the scene's frame + 1, and a missed
+  sequence plays 失敗 and ends the combo: both seen in test 55.)
 - What the event recorder that `FUN_000561e0` writes to is for (probably the replays).
 - Which cards the deck editor offers, and so whether a deck can hold KYM's line 214 (see [the gauge](#the-rules)).
 - The system lines' meanings (only their slots are known).
 - The result screen's numbers: its 思考時間 (thinking time) and the bonus lines such as 割り込みに成功！ (test 66).
-- Setup words 4–6 beyond the tutorial, and how `SDGAME.BIN` is encrypted and laid out.
+- Setup words 4–6 beyond the tutorial and test 68's models 1 and 3, and how `SDGAME.BIN` is encrypted and laid out.
