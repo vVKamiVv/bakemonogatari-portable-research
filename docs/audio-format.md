@@ -153,14 +153,15 @@ the battle plays. The gain is the factor on each side that best fits the source 
 | `es_s_tub` tones 7 and 6 (4000) | 0.475, 0.488 | −6.5, −6.2 | 74 % and 63 % (test 50) |
 | `es_s_kym` tone 23 (4000), again | 0.482 | −6.3 | 80 % (test 50) |
 | `es_s_btl` tone 14 (word 8 = 1500); tones 19 and 1 (3200) | 0.183; 0.391, 0.398 | −14.8; −8.2, −8.0 | 100 %; 88 % and 84 % (test 50) |
+| `es_s_sys` tone 1 (4000), tone 3 (3200) | 0.488, 0.391 | −6.2, −8.2 | 100 % each (test 51) |
 
 So at the default options:
 
 - a stereo ADX stream plays at full level;
 - a mono ADX stream plays centred at 1/√2 (−3 dB) on each side. Where the code applies the −3 dB is not yet known;
 - a tone plays at word 8 / 8192 on each side (2000 / 8192 = 0.2441, 3200 / 8192 = 0.3906). Only word 8 = 2000
-  1500, 2000 and 3200 in `es_s_btl`, 2500 and 4000 in `es_s_kym`, 3200 and 4000 in `es_s_tub` were measured. The
-  other ten character banks were not in the recordings (the tutorial battle is KYM against TUB);
+  1500, 2000 and 3200 in `es_s_btl`, 3200 and 4000 in `es_s_sys`, 2500 and 4000 in `es_s_kym`, 3200 and 4000 in
+  `es_s_tub` were measured. The other nine character banks were not measured (test 51);
 - every sound plays centred. The effect queue's only caller passes pan 0x40, every tone's word 9 is 64, and the
   game never sets a stream's pan: `adxt_SetOutPan` (`FUN_000fcf80`, through `FUN_000fc818`) is only called by
   the ADX library itself (`FUN_000fdb1c`), which re-applies each stream's stored pans. Every fit in the table has
@@ -216,8 +217,8 @@ for a single scene).
 - The BGM of modes other than 2 (`FUN_00033a28`'s word).
 - How a talk line's voice reaches the stream, live.
 - The tones' words other than 0, 8 and 9 (ADSR, key range).
-- The levels of the ten character banks other than KYM's and TUB's (the engine uses word 8 / 8192, as measured
-  in `es_s_btl`, `es_s_kym` and `es_s_tub`).
+- The levels of the nine character banks other than KYM's and TUB's (the engine uses word 8 / 8192, as measured
+  in `es_s_btl`, `es_s_sys`, `es_s_kym` and `es_s_tub`).
 - Where the code plays a mono stream at −3 dB a side.
 - How the volume options below 100 sound: the code scales the effect channel linearly (option / 100) and the
   streams by 200 · log10(option / 100) in 0.1 dB, so in the same way; not yet measured.
