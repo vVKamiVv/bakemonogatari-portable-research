@@ -45,9 +45,17 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 - **A cut-in that starts a combo.** A CPU cut-in card that can start a combo would start it (`FUN_0003f5e8`); the
   engine plays it alone. Tests 55 and 57 saw a special's cut and a single cut-in card only. Check: a match logged
   until a CPU cut-in plays a combo starter.
-- **One special per battle or per round.** Player +0x28 stops a second special; it is cleared at the battle's start,
-  and whether the players are built again each round is not yet known. The engine allows one per round. Check: a
-  match where a side's gauge fills again after its special, in a later round.
+- **One special per battle, live.** The code allows a side one special or counter per battle (player +0x28, cleared
+  only before the first round; [battle-flow.md](battle-flow.md#specials)), and the engine follows it (test 59). Not
+  yet seen live. Check: a match where a side's gauge fills again in a later round after its special.
+- **The decks at a new round.** The set-up that shows a round's title (`FUN_000350d8` → `FUN_0003c048`) copies the
+  decks from the setup again and clears the hands, the played flags and the draw position, so if it ran between
+  rounds a story CPU would open each round with its deck's first card. The code reads as if it runs every round:
+  `FUN_00043398` calls it in step 3 and then starts the round title with battle +0x2C, the rounds played
+  (`FUN_000694a4` → `FUN_000710c0`). In the live rounds test (2026-12-03) TUB's first card of round 3 was not deck card 0
+  ([battle-flow.md](battle-flow.md#checked)); whether a CPU combo start (a random combo starter, odds +0x14,
+  `FUN_000407b4`) explains that is not yet known. The engine keeps the hands across rounds. Not yet resolved. Check:
+  read the decks and hands in RAM at the start of rounds 2 and 3 of a normally played match.
 - **The gauge formula's other terms.** The code also reads a gauge percent, the bonus rules, a ×1.5 case and a drain
   of the defender by line +0x18 ([battle-flow.md](battle-flow.md#the-rules)); the engine has none. The gauge percent
   is 100 in every line file and the drain is 0 but on KYM's line 214 (−30), so what is left to check is that line,

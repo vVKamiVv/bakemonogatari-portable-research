@@ -317,11 +317,14 @@ impl Data {
         // starts with the bar and both gauges at 0 and side 1 attacking (FUN_000353a4); the hands carry over.
         // shortcut: the last lines played are cleared between rounds too; not checked
         let mut won = [0; 2];
+        // player +0x28 (Battle::used) lasts the match
+        let mut used = [false; 2];
         while won.iter().all(|&w| w < 2) {
             // the CPU's AI record follows the score: [its rounds, its opponent's]
             let ai = battle::ai_record(&self.file(14282), s.chapter, s.battle, [won[1], won[0]])
                 .expect("AI record");
             let mut b = battle::Battle::new(s.chr);
+            b.used = used;
             let mut side = 1;
             // the CPU's interrupt, decided during side 0's turn (battle::interrupt): a special starts side 1's next
             // turn, a cut-in card (the hand slot) is played as it (choice 3 is kept through the swap)
@@ -607,6 +610,7 @@ impl Data {
             }
             let w = b.winner().unwrap();
             won[w] += 1;
+            used = b.used;
             println!("side {w} ({}) wins the round", name[w]);
         }
         let w = usize::from(won[1] == 2);

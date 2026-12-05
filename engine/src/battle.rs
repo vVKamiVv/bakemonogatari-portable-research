@@ -29,9 +29,10 @@ pub struct Battle {
     pub last: [Option<i16>; 2],
     /// the last card's or combo line's push, before the bar's ends
     pub push: i32,
-    /// player +0x28: the side has started a special or countered (FUN_0003cdc0, FUN_0003ceac); FUN_0003d564 then
-    /// refuses another. shortcut: kept per round (a new Battle each round); the game clears it at the battle's start
-    /// (FUN_0003c18c), and whether the players are built again each round is not yet known
+    /// player +0x28: the side has started a special or countered (FUN_0003cdc0, FUN_0003ceac; not in the tutorial);
+    /// FUN_0003d564 then refuses another. It lasts the whole battle: the players are made once (FUN_00034854) and
+    /// the round set-up clears it only before the first round (FUN_0003c048 -> FUN_0003c18c); the caller carries it
+    /// into each round's Battle
     pub used: [bool; 2],
 }
 

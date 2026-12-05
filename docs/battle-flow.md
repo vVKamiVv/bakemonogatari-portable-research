@@ -172,8 +172,12 @@ frame. In the tutorial the CPU always lands its presses. A CPU only starts speci
 Outside the tutorial it starts one only as an interrupt during the other side's card (see
 [Interrupts](#drawing-and-the-cpus-choice)); its own card choice (`FUN_000407b4`) starts one only in
 the tutorial, with a full gauge (read from the code). A special also needs player +0x28 clear: it is set when the side starts a
-special or counters (`FUN_0003cdc0`, `FUN_0003ceac`; not in the tutorial) and cleared at the battle's start
-(`FUN_0003c18c`); whether the players are built again each round is not yet known (read from the code).
+special or counters (`FUN_0003cdc0`, `FUN_0003ceac`; not in the tutorial), so a side has one special or counter
+per battle. The players are made once, at the battle's start (`FUN_00034854`), and the set-up that shows a round's title
+(`FUN_00043398` step 3: `FUN_000350d8` → `FUN_00034b70` → `FUN_0003c048` → `FUN_0003c18c`) clears +0x28 only while
+battle +0x2C (the rounds played, [The round](#the-round)) is 0.
+Whether that set-up runs between rounds is not settled (see the decks in [open-checks.md](open-checks.md)); either
+way +0x28 lasts the battle (read from the code, not yet seen live).
 
 The CPU's AI record (`FUN_0004cdf4` → `FUN_0004d818`):
 
@@ -375,7 +379,8 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 - At a round's end `FUN_0002f174` writes the winner to setup +0x128 + round × 4 (2 = not played) and adds 1 to the
   winner's rounds won (setup +0x134 + side × 4). `FUN_0002f0f4` clears both at the start of a battle. The battle's
   +0x2C counts the rounds (`FUN_000354d8`).
-- The next round starts with the bar and both gauges at 0. The decks are not dealt again from the start.
+- The next round starts with the bar and both gauges at 0. The decks are not dealt again from the start (test 26;
+  the code's round set-up copies them again, see [open-checks.md](open-checks.md)).
 - The loser's line (slot 14, `FUN_00037eac` with 5) comes from `FUN_0004c4dc` while the winner has fewer than 2
   rounds, and from `FUN_0004c364` at 2.
 - Between rounds the game offers to save a replay (the PSP save dialog).
