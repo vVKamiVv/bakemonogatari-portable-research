@@ -109,7 +109,7 @@ options. `tools/scripts/start_test.py` reads it to start the program as a double
   `Auto` lands them all; in `--window` the keys decide. `battle::presses` reads each character's three timed presses
   (ID14307) and `battle::Press` holds the game's window rule, on the scene's clock (its frame is the table's − 1,
   test 55). `Battle::replies` says whether the defender's reply follows: a push of 300 or more that did not end the
-  round (`FUN_0003a7e0`, test 55). A CPU's counter starts the 12-press race (`battle::Input::Race`,
+  round (`FUN_0003a7e0`, test 55); a combo that ends on a missed sequence gets none (test 66). A CPU's counter starts the 12-press race (`battle::Input::Race`,
   `battle::race_won`): the CPU presses with its AI odds +4 each frame; `Auto` presses every 3rd frame
   (`battle::AUTO_RACE`, port-only), in `--window` the keys. A combo stops at a win. Bonus rules apply to the push,
   the gain and the defender's loss (`Battle::bonus`, with each side's history and rule table; rule 9 is not

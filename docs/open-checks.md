@@ -38,10 +38,12 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 
 ## Battle screen
 
-- **A cut-in that starts a combo.** A cut-in card that can start a combo starts it (`FUN_0003f5e8`,
-  `FUN_0003cc30`; [battle-flow.md](battle-flow.md#combos)), and the engine does so. Only KYM's line 200 and MEM's
-  line 53 can, and no CPU is dealt either in a story or other battle, so a normal match never shows it. Check: in
-  the test PPSSPP, write MEM's line 53 card into a CPU MEM's deck and log the match until it cuts in.
+- **A cut-in combo's later lines.** Test 66 saw KYM's line 200 start a combo as a cut-in (choice 3, +0x330 set, one
+  line queued), but its sequence was not pressed. Check: the same set-up with the sequence's buttons pressed, to see
+  the next lines play and whether the last one gets a reply.
+- **The reply after a missed combo sequence.** The code reads as if the last line's push decides it, but test 66 saw
+  none twice ([battle-flow.md](battle-flow.md#combos)); the engine gives none. Check: a breakpoint on
+  `FUN_0003c850` while a combo ends on a missed sequence.
 - **The race's frames.** Test 65 saw the race's prompts, winner and result live, but the hidden emulator ran below
   full speed, so the start (120 frames in the code) and the 240-frame limit were not measured; the engine uses the
   code's numbers. Check: count frames with a breakpoint on the race widget's update (`FUN_00031438`).

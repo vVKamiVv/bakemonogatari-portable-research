@@ -521,6 +521,7 @@ impl Data {
                     }
                     // the cut-in's first line: gauge −100 shown with it, its gain with the next scene
                     let mut cut_in = cut_combo.is_some();
+                    let mut missed = false;
                     loop {
                         let l = line_of(side, card);
                         let gauge = b.gauge;
@@ -580,13 +581,15 @@ impl Data {
                             if landed { "landed" } else { "missed" }
                         );
                         if !landed {
+                            missed = true;
                             break;
                         }
                         b.gauge[side] -= 100;
                         card = next;
                     }
-                    // slot 9 after the combo's last line, as after a card; none after a cut line
-                    if cut_next.is_none() && b.replies() {
+                    // slot 9 after the combo's last line, as after a card; none after a cut line, nor after a missed
+                    // sequence (test 66: none in the game after pushes of 302 and 660, though FUN_00038b1c reads as if)
+                    if cut_next.is_none() && !missed && b.replies() {
                         show(
                             side ^ 1,
                             battle::first_card_line(s.chr[side ^ 1]) - 1,

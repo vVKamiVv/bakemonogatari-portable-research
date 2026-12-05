@@ -230,7 +230,9 @@ The cost is not paid. A next line must also exist (below).
 - A cut-in card (choice 3) that can start a combo starts one: `FUN_0003f5e8`'s □ path sets +0x330 when a next line
   exists, the card stays a cut-in (+0x30 = 3) and `FUN_0003cc30` queues the combo, so the cut-in's line is the
   combo's first (read from the code). Only KYM's line 200 and MEM's line 53 are both cut-in cards and combo starters,
-  and neither is in a deck a CPU is dealt in a story or other battle (read from the deck tables).
+  and neither is in a deck a CPU is dealt in a story or other battle (read from the deck tables). Seen live for side
+  0 in test 66: □ on KYM's line 200 during TUB's card gave choice 3 with +0x330 = 1 and one line queued (+0x434 = 1),
+  took 100 gauge, pushed 660 (220 × 300 %) and gained 50; the sequence was not pressed, so the combo ended there.
 - A CPU rolls its AI record's odds +0x14 at every card choice (`FUN_000407b4`, one random number). If the roll passes
   and a hand card can start a combo, a second random number picks among those cards.
 
@@ -252,13 +254,20 @@ follows each line.
 
 - The player must press the buttons in order; a wrong button misses.
 - A CPU rolls once, with AI odds +0x16, +0x18 or +0x1A for +0x434 = 0, 1, or 2 and more lines queued. The first
-  sequence runs with +0x434 = 1.
+  sequence runs with +0x434 = 1. A CPU's landed sequence takes its 100 gauge as the sequence starts (test 66).
 
 A landed sequence takes 100 gauge and plays the next line. A missed one ends the combo.
 
 **The reply after a combo** (`FUN_00038b1c`): the defender's reply is decided only when no next line is queued, so a
-middle line never gets one. After a missed sequence the line just played is the last, and its push decides the
-reply (read from the code).
+middle line never gets one. The code reads as if, after a missed sequence, the line just played decides the reply.
+In the game no reply followed in either of test 66's cases: TUB's combo pushed 302 on its second line, then missed
+its sequence (state 4 straight to 7), and KYM's cut-in combo pushed 660 (state 5 straight to 7) though the reply
+counter (battle +0xA8 + defender × 4, raised by `FUN_0003a7e0` for a push of 300 or more) rose. What skips it is
+not yet known; the engine gives no reply after a missed sequence.
+
+**CPU combos, live** (test 66, TUB's group 18: lines 413–416): the pushes were 360 and 302 (KYM had played nothing,
+so × 1.2 each), and 360, 252 and 220 against KYM's line 453 (type 0: × 1.2, 1.0 and 0.8). The second ended the
+round at −1000.
 
 KYM's tutorial combo (group 3): cards 96 (line 150: step 1, cost 500, type 0, strength 220), 97 (line 151: step 2,
 type 1, 220) and 98 (line 152: step 3, type 2, 190). 96 and 97 carry rule 3. Against TUB both percents (+0x46,
@@ -268,7 +277,9 @@ type 1, 220) and 98 (line 152: step 3, type 2, 190). 96 and 97 carry rule 3. Aga
 
 A line's bonus rule (+0x24), with its condition (+0x25) and argument (+0x26), changes the push (`FUN_0003e610`, in
 every choice), the gauge gain (`FUN_0003ea38`) and the defender's loss (+0x18, `FUN_0003ed70`). Read from the code;
-rules 3, 4 and 16 seen live in test 63.
+rules 3, 4 and 16 seen live in test 63, rules 2, 10 and 13 in test 66. Rules 7–9, 11, 12 and 17 are in no line
+file (read from the 11 files, 2026-12-05). Rule 2's push confirmed the order: int(int(276 × 3) × 0.8) = 662, where
+the type factor first would give 660.
 
 **The condition** (`FUN_00040e14`) is on the opponent's character, by its code (KYM 1, HTG 2, MYO 3, KAN 4,
 NAD 5, TUB 6, BLK 7, KRN 8, TUK 9, MEM 10, SNB 11):
@@ -426,7 +437,7 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 | 0, 1 | the attacker chooses (human: buttons; CPU: `FUN_000407b4`; read from the code) |
 | 2 | `FUN_0003829c` plays the chosen card's slot (2–7) and sets the next state from the player's +0x30 (3, 4, 5) |
 | 3 | the hand is refilled: the played card's slot gets a new card ([drawing](#drawing-and-the-cpus-choice)); slots 2–7 are preloaded again and slot 9 gets the defender's reply |
-| 6 | the reply (slot 9) plays, only after a card or a combo's last line whose push was 300 or more while the bar is not at an end (`FUN_0003a7e0`, `FUN_00038b1c`; test 55); the attacker's gauge rises (with no reply too, at the card scene's end; test 57) |
+| 6 | the reply (slot 9) plays, only after a card or a combo's last line whose push was 300 or more while the bar is not at an end (`FUN_0003a7e0`, `FUN_00038b1c`; test 55), and not after a combo that ends on a missed sequence (test 66); the attacker's gauge rises (with no reply too, at the card scene's end; test 57) |
 | 7 | the reply is preloaded again; then the sides swap (state 0xF) and the next turn starts at 0 |
 
 **Rounds:** a battle is best of three rounds.
@@ -526,7 +537,7 @@ round 2 forced to TUB with −990 before TUB's card):
 - Each new round started with the bar and both gauges at 0, and TUB attacking.
 - TUB's first card of round 3 pushed −302 and gave 108 gauge, not deck card 0's −331 and 132: a random new hand
   (test 60), not a deck that carried over.
-- Round 3 was not played to its end.
+- Round 3 was not played to its end here; test 66 played a whole match (below).
 
 Bonus rules, live (PPSSPP, 2026-12-05, test 63): the tutorial match with setup +0x28 and both players' +0x34
 cleared in RAM, KYM playing ○. KYM's whole deck was rewritten in three phases:
@@ -542,17 +553,25 @@ cleared in RAM, KYM playing ○. KYM's whole deck was rewritten in three phases:
 A first run cleared only setup +0x28, after the players were made: +0x34 stayed 1, no play counted as run to its
 end, and the rule 4 and 16 lines played at their base values.
 
+A whole match, live (PPSSPP, 2026-12-05, test 66; decks rewritten per round): TUB won round 1, KYM round 2 and
+TUB round 3 (line 413 pushed the bar from 204 to −1000, which only rule 10's 4000 explains). Setup +0x128 became
+[1, 0, 1], the rounds won 1 / 2, battle +0x2C 3, +0x4DC 1 and +0x4E0 7, and the battle went to state 0x14 (the
+start state in [the round](#the-round); what it does after a match is not yet known). The result screen then showed
+結果發表, a 否 stamp for KYM's loss, 思考時間 0:19, 割り込みに成功！, the battle's name and a coin count ×0000.
+
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
 `kamimashita_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
 
 ## Not yet known
 
 - The race's timing in frames (the 120-frame start and 240-frame limit are read from the code; test 65's emulator
-  ran below full speed), a combo percent other than 100, a CPU's combo
-  and a cut-in combo in play, and rules 1, 2, 5, 6, 10–15, 17 and 18 live. (A press's t is the scene's frame + 1, and a
-  missed sequence plays 失敗 and ends the combo: both seen in test 55.)
+  ran below full speed), a combo percent other than 100, a cut-in combo's later lines in play, and rules 1, 5, 6,
+  14, 15 and 18 live (KYM's and TUB's line files have none of them but two rule 6 lines of KYM's whose condition is
+  HTG; read from the files, 2026-12-05). (A press's t is the scene's frame + 1, and a missed sequence plays 失敗 and
+  ends the combo: both seen in test 55.)
+- What skips the reply after a combo that ends on a missed sequence (test 66; see [combos](#combos)).
 - What the event recorder that `FUN_000561e0` writes to is for (probably the replays).
 - Which cards the deck editor offers, and so whether a deck can hold KYM's line 214 (see [the gauge](#the-rules)).
 - The system lines' meanings (only their slots are known).
-- A whole round 3 and a match's end, live.
+- The result screen's numbers: its 思考時間 (thinking time) and the bonus lines such as 割り込みに成功！ (test 66).
 - Setup words 4–6 beyond the tutorial, and how `SDGAME.BIN` is encrypted and laid out.
