@@ -176,8 +176,8 @@ special or counters (`FUN_0003cdc0`, `FUN_0003ceac`; not in the tutorial), so a 
 per battle. The players are made once, at the battle's start (`FUN_00034854`), and the set-up that shows a round's title
 (`FUN_00043398` step 3: `FUN_000350d8` → `FUN_00034b70` → `FUN_0003c048` → `FUN_0003c18c`) clears +0x28 only while
 battle +0x2C (the rounds played, [The round](#the-round)) is 0.
-Whether that set-up runs between rounds is not settled (see the decks in [open-checks.md](open-checks.md)); either
-way +0x28 lasts the battle (read from the code, not yet seen live).
+That set-up runs at every round's start (test 60), so +0x28 lasts the battle (read from the code, not yet seen
+live).
 
 The CPU's AI record (`FUN_0004cdf4` → `FUN_0004d818`):
 
@@ -263,7 +263,8 @@ card's slot is refilled in place; the other cards stay where they are.
 - Random draw (player +0x5CC = 1, set for every player by `FUN_0003c048`): the undealt positions are listed in
   order and the slot gets list[random % count]. The position is marked dealt (deck entry +8).
 - In order (+0x5CC = 0): the next undealt position from +0x30C. `FUN_0003d184` sets this for the CPU in a setup
-  with mode 2: every used one, story and other battles.
+  with mode 2 (every used one, story and other battles), but only while no round has been played: from round 2
+  the CPU draws at random too (read from the code; seen live in test 60, its +0x30C stayed 0 in round 2).
 - Tutorial (setup +0x28 set): both players get +0x34 = 1, and the player's hand is always deck positions 0–2.
 
 **The CPU's card** (`FUN_000407b4`) uses the AI record from `FUN_0004cdf4` (`FUN_0004d818`; see
@@ -271,8 +272,8 @@ card's slot is refilled in place; the other cards stay where they are.
 
 1. Combos: one random number against odds +0x14 at every choice, then a random hand card that can start a combo
    (see [Combos](#combos)).
-2. With player +0x5A4 (set with +0x5CC = 0, so in story and other battles): the hand card with the lowest deck
-   position, so the deck plays in table order.
+2. With player +0x5A4 (set by `FUN_0003d184` in story and other battles, every round): the hand card with the
+   lowest deck position, so in the first round, drawn in order, the deck plays in table order.
 3. Otherwise (no used setup): with odds +0x1C, only cards that win the type matchup (`FUN_0004b5dc`) count,
    unless none does. Then with odds +0x1E the strongest (+0x14), or with odds +0x1E + +0x20 the one with the most power
    (+0x16), or else any of them. Ties are broken at random.
@@ -379,8 +380,10 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 - At a round's end `FUN_0002f174` writes the winner to setup +0x128 + round × 4 (2 = not played) and adds 1 to the
   winner's rounds won (setup +0x134 + side × 4). `FUN_0002f0f4` clears both at the start of a battle. The battle's
   +0x2C counts the rounds (`FUN_000354d8`).
-- The next round starts with the bar and both gauges at 0. The decks are not dealt again from the start (test 26;
-  the code's round set-up copies them again, see [open-checks.md](open-checks.md)).
+- The next round starts with the bar and both gauges at 0. Its set-up (`FUN_00043398` step 3 → `FUN_000350d8` →
+  `FUN_0003c048`) copies both decks from the setup again, empties the hands, clears the last lines played (+0x324)
+  and deals new hands, at random for both sides ([drawing](#drawing-and-the-cpus-choice)). Seen live in test 60:
+  the set-up ran at round 2's start and both hands changed completely.
 - The loser's line (slot 14, `FUN_00037eac` with 5) comes from `FUN_0004c4dc` while the winner has fewer than 2
   rounds, and from `FUN_0004c364` at 2.
 - Between rounds the game offers to save a replay (the PSP save dialog).
@@ -452,8 +455,8 @@ round 2 forced to TUB with −990 before TUB's card):
 - After round 1: setup +0x128 = [0, 2, 2], +0x134 / +0x138 = 1 / 0. The result screen showed 壹試合目 (01) 勝利.
 - After round 2: [0, 1, 2], 1 / 1. Battle +0x2C went 0 → 1 → 2.
 - Each new round started with the bar and both gauges at 0, and TUB attacking.
-- TUB's first card of round 3 pushed −302 and gave 108 gauge, not deck card 0's −331 and 132, so its deck was not
-  dealt again from the start.
+- TUB's first card of round 3 pushed −302 and gave 108 gauge, not deck card 0's −331 and 132: a random new hand
+  (test 60), not a deck that carried over.
 - Round 3 was not played to its end.
 
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
@@ -464,6 +467,5 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 - Whether a timed press's t is its scene's frame or one more (the press scenes' lengths suggest one more), the counter and the 12-press race in play, choice 5,
   the bonus rules in practice, a missed combo sequence, a combo percent other than 100 and a CPU's combo in play.
 - The system lines' meanings (only their slots are known).
-- A whole round 3 and a match's end, live. Whether a new round keeps each side's last line for the type matchup
-  (the engine clears it).
+- A whole round 3 and a match's end, live.
 - Setup words 4–6 beyond the tutorial, and how `SDGAME.BIN` is encrypted and laid out.

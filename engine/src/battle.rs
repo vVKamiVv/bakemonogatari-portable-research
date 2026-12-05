@@ -252,8 +252,8 @@ impl Hand {
         self.slots.iter().all(Option::is_none)
     }
 
-    /// FUN_000407b4, a story battle's CPU (player +0x5A4): the slot holding the earliest deck position, so the
-    /// deck plays in order. Its combo roll (AI record +0x14) comes first.
+    /// FUN_000407b4, a story battle's CPU (player +0x5A4): the slot holding the earliest deck position, so in a
+    /// battle's first round (drawn in order) the deck plays in order. Its combo roll (AI record +0x14) comes first.
     pub fn oldest(&self) -> Option<usize> {
         (0..3)
             .filter(|&i| self.slots[i].is_some())

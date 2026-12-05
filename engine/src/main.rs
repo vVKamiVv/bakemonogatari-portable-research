@@ -224,15 +224,16 @@ impl Data {
         )
     }
 
-    /// --battle CH:BT | other:N: plays the battle with the battle rules and prints every card as CHR:LINE (render
-    /// one with --line CHR:LINE), its type factor, the bar and both gauges. Hands are dealt as in the game: side 0
-    /// draws random undealt cards (`seed` is the random state), a story battle's CPU draws in order and plays its
-    /// oldest card. The CPU starts specials and combos, lands their presses and sequences and counters with its AI
-    /// record's odds. `me` makes side 0's choices and says whether side 0 landed each press and sequence
-    /// (battle::Auto: the engine's own rule, which lands them all). port-only: side 0 wins every 12-press race; the
-    /// tutorial's lessons are not played. Side 1 starts, as in every story and other battle (FUN_000353a4). `show`
-    /// gets the (side, talk line) of every scene shown, in order, with the bar and gauges after the card it follows,
-    /// its card's banner, what side 0 is asked to press during it, and its frames when an interrupt cuts it.
+    /// --battle CH:BT | other:N: plays the battle with the battle rules and prints every card as CHR:LINE (render one
+    /// with --line CHR:LINE), its type factor, the bar and both gauges. Hands are dealt as in the game: side 0 draws
+    /// random undealt cards (`seed` is the random state), a story battle's CPU draws in order in the first round, at
+    /// random after it, and plays its oldest card. The CPU starts specials and combos, lands their presses and
+    /// sequences and counters with its AI record's odds. `me` makes side 0's choices and says whether side 0 landed
+    /// each press and sequence (battle::Auto: the engine's own rule, which lands them all). port-only: side 0 wins
+    /// every 12-press race; the tutorial's lessons are not played. Side 1 starts, as in every story and other battle
+    /// (FUN_000353a4). `show` gets the (side, talk line) of every scene shown, in order, with the bar and gauges after
+    /// the card it follows, its card's banner, what side 0 is asked to press during it, and its frames when an
+    /// interrupt cuts it.
     #[allow(clippy::type_complexity)]
     fn battle(
         &self,
@@ -285,11 +286,6 @@ impl Data {
             cards.into_iter().filter(|&c| c >= 0).collect::<Vec<_>>()
         };
         let mut rng = battle::Rng(seed);
-        let mut hands = [
-            battle::Hand::new(deck(0), true),
-            battle::Hand::new(deck(1), false),
-        ];
-        hands.iter_mut().for_each(|h| h.refill(&mut rng));
         let lines = s.chr.map(|c| talk_lines(&self.file(TALK_LINES[c])));
         let presses = s.chr.map(|c| battle::presses(&self.file(14307), c));
         let text = s.chr.map(|c| strings(&self.file(TALK_TEXT[c])));
@@ -314,8 +310,7 @@ impl Data {
         // a signed compare as in the game: negative odds never land
         let roll = |rng: &mut battle::Rng, odds: i16| ((rng.next() % 100) as i32) < odds as i32;
         // FUN_0002f174: a match is best of three rounds (setup +0x134 / +0x138 count the rounds won). Each round
-        // starts with the bar and both gauges at 0 and side 1 attacking (FUN_000353a4); the hands carry over.
-        // shortcut: the last lines played are cleared between rounds too; not checked
+        // starts with the bar and both gauges at 0 and side 1 attacking (FUN_000353a4).
         let mut won = [0; 2];
         // player +0x28 (Battle::used) lasts the match
         let mut used = [false; 2];
@@ -325,6 +320,14 @@ impl Data {
                 .expect("AI record");
             let mut b = battle::Battle::new(s.chr);
             b.used = used;
+            // FUN_000350d8 -> FUN_0003c048 at every round's start (test 60): both decks are dealt again from the
+            // setup and the last lines cleared (+0x324 = -1, a new Battle). Side 0 draws at random (+0x5CC = 1); a
+            // story CPU draws in order only before the first round (FUN_0003d184), at random after it.
+            let mut hands = [
+                battle::Hand::new(deck(0), true),
+                battle::Hand::new(deck(1), won != [0, 0]),
+            ];
+            hands.iter_mut().for_each(|h| h.refill(&mut rng));
             let mut side = 1;
             // the CPU's interrupt, decided during side 0's turn (battle::interrupt): a special starts side 1's next
             // turn, a cut-in card (the hand slot) is played as it (choice 3 is kept through the swap)
@@ -386,8 +389,8 @@ impl Data {
                     side = 0;
                     continue;
                 }
-                // shortcut: a later round with both hands still empty ends at once (bar 0, so side 0 wins it); what
-                // the game does then is not checked; a special decided as an interrupt still plays first
+                // shortcut: a round whose two decks run out ends at once (the bar's sign decides, a tie to side 0);
+                // what the game does then is not checked; a special decided as an interrupt still plays first
                 if !special_next && hands.iter().all(|h| h.is_empty()) {
                     b.out_of_cards();
                     println!("both out of cards");
