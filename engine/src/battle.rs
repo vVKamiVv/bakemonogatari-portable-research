@@ -593,6 +593,9 @@ pub fn allowed(c: Choice, hand: &[Option<Card>; 3], combos: &[usize], full: bool
 
 /// Side 0's decisions. `combos` are the slots that can start a combo; `full`: the gauge is full.
 pub trait Me {
+    /// Side 0's turn starts, the battle as it stands: the last card's gauge has risen (FUN_0003af30 at its scene's
+    /// end, test 57), whether or not a reply was shown.
+    fn turn(&mut self, _b: &Battle) {}
     fn choose(&mut self, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> Choice;
     /// Whether side 0 landed `input`, asked once its scene has been shown.
     /// shortcut: the engine's own side 0 (Auto) lands every press and sequence

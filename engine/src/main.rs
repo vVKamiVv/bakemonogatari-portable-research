@@ -418,6 +418,7 @@ impl Data {
                                 }
                             })
                         });
+                        me.turn(&b);
                         let c = me.choose(&hand, &starters, full);
                         assert!(
                             battle::allowed(c, &hand, &starters, full),
@@ -1867,6 +1868,8 @@ mod window {
             Option<battle::Input>,
             Option<u32>,
         ),
+        /// side 0's turn starts: the bar and gauges as they stand (the last card's gauge has risen)
+        Meters(hud::Meters),
         Ask(Ask),
         /// the match is over: rounds won by each side
         End([usize; 2]),
@@ -1880,6 +1883,12 @@ mod window {
     }
 
     impl battle::Me for Remote {
+        fn turn(&mut self, b: &battle::Battle) {
+            let _ = self.ev.send(Ev::Meters(hud::Meters {
+                bar: b.bar,
+                gauge: b.gauge,
+            }));
+        }
         fn choose(&mut self, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> Choice {
             let _ = self.ev.send(Ev::Ask((hand.clone(), combos.to_vec(), full)));
             self.pick.recv().unwrap_or_else(|_| left())
@@ -1993,6 +2002,8 @@ mod window {
                             None => {}
                         }
                     }
+                    // a card with no reply: its gauge rises as its scene ends (no tone when nothing changed)
+                    Ok(Ev::Meters(m)) => self.screen.set(m, false, None),
                     Ok(Ev::Ask(ask)) => {
                         self.cursor = (0..3).find(|&i| ask.0[i].is_some()).unwrap_or(0);
                         self.choosing = Some(true);

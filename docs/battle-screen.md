@@ -95,8 +95,8 @@ the gauge (+0x20). Setting a new gauge with its animation plays sound effect 0x1
 0x15 when below, once per change (`FUN_00073bb0`; heard live in test 53), and the shown value reaching 1000 plays
 0x16 (`FUN_00073fd4`). The attacker's gauge rises when the defender's reply starts (state 6), not with the card.
 When no reply follows (a push under 300, test 55), it rises at the card scene's end, as the next turn starts
-(test 57); the engine raises it with the next scene, so in `--window`, when side 0 attacks next, only after side
-0's choice.
+(test 57). The engine raises it with the next scene, and in `--window` when side 0's turn starts (`Me::turn`),
+before side 0 chooses.
 The engine follows these rules ([audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
 Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**:
