@@ -35,8 +35,14 @@ Title (the game's own)
 
 Main menu (the game's own)
     Left / Right   choose an item; only Single mode works so far
-    Z              open it / choose (circle): its Story mode and Free battle open the start screen
+    Z              open it / choose (circle): its Story mode opens the story list, Free battle the start screen
     V              back (cross): closes Single mode, or goes back to the title
+    Esc            quit
+
+Story list (the game's own)
+    Left / Right   choose a story
+    Z              play it (circle): its first battle; the story list comes back after it
+    V              back to the main menu (cross)
     Esc            quit
 
 Start screen (the engine's own battle list)
@@ -53,14 +59,16 @@ Your turn
 Button prompts (specials and combos)
     Z circle   X square   C triangle   V cross   A L   S R   A and S together L + R
 
-Esc leaves a match. When a match is over, Z goes back to the start screen.
+Esc leaves a match. When a match is over, Z goes back to the start screen (or to the story list, after
+a story's match).
 
 
 Not in this version
 -------------------
 
-The story's talk parts, the game's menus past the main menu (story list, character select, options and the
-rest), saves, the battle end scenes, the tutorial's lessons, and your own counter to the computer's special.
+The story's talk parts, the dialogs, the next battle after a story's first, the game's menus past the story
+list (character select, options and the rest), saves, the battle end scenes, the tutorial's lessons, and your
+own counter to the computer's special.
 Other gaps and what is not yet checked against the game are listed in the source repository's docs:
 docs/release.md and docs/open-checks.md.
 

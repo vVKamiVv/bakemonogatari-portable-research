@@ -439,13 +439,231 @@ impl MainMenu {
     }
 }
 
+/// `n` signed words at `addr` in the EBOOT (file offset = address + 0xC0).
+pub fn words(eboot: &[u8], addr: usize, n: usize) -> Vec<i32> {
+    (0..n)
+        .map(|k| addr + 0xC0 + 4 * k)
+        .map(|o| i32::from_le_bytes(eboot[o..o + 4].try_into().unwrap()))
+        .collect()
+}
+
+/// The button bar along the bottom of the menus (`DAT_0017934c`, `FUN_00096008`): sprite file ID14131 (loaded by
+/// `FUN_000984e8`), anim 0 the strip, then one icon anim per button (table 0x154310: ○ 1, ✕ 2, △ 4).
+pub const BAR_FILE: u32 = 14131;
+/// The bar's buttons and labels: each {button, label}, as `FUN_00096354` takes them. The main menu's
+/// (`FUN_0009b05c`): ○ 決定, ✕ 戻る; the story list's (sequence 11, `FUN_00018d6c`): △ 暦語録選択, ○ 決定, ✕ 戻る.
+pub const MAIN_BAR: [(usize, usize); 2] = [(0, 0), (1, 1)];
+pub const STORY_BAR: [(usize, usize); 3] = [(3, 3), (0, 0), (1, 1)];
+/// Button n's icon anim (12 words) and the labels' system text group 0 ids (33 words, `FUN_000984e8`).
+pub const BAR_ANIMS: usize = 0x154310;
+pub const BAR_LABELS: usize = 0x179718;
+/// The labels' size (`FUN_00021828(14.0)`).
+pub const BAR_SIZE: f32 = 14.0;
+
+/// `FUN_000969cc`: where the bar's icons and labels go, from the last button to the first, leftwards from `start`
+/// (anim 12's point, (476, 270)). Each label's right edge is at x, then x moves left by the label's width + 2; the
+/// button's icon is placed there (its right edge), then x moves left by the icon's width + 6. As (icon anim's x
+/// offset, label's right edge) per button, in the buttons' order.
+pub fn bar_layout(start: f32, icon_w: &[f32], label_w: &[f32]) -> Vec<(f32, f32)> {
+    let mut x = start;
+    let mut out = vec![(0.0, 0.0); icon_w.len()];
+    for k in (0..icon_w.len()).rev() {
+        let label = x;
+        x -= label_w[k] + 2.0;
+        out[k] = (x, label);
+        x -= icon_w[k] + 6.0;
+    }
+    out
+}
+
+/// The story list page's sprite files, in its widget order (page 13, `FUN_000a5af8`, loaded by `FUN_000a5c5c`):
+/// ID14147 the green background (anim 0) and each story's animal (anims 1–5), ID14149 the ストーリー header, ID14151
+/// the bottom band (anim 0, its segment 1 holds the description) and each story's skyline (anims 1–6), ID14145 the
+/// cursor bar (anim 0), the titles (1–6), the "new" marks (7–12) and the rank stamps (13–18).
+pub const STORY_FILES: [u32; 4] = [14147, 14149, 14151, 14145];
+
+/// The story list's tables (address, rows), applied to ID14145 (`FUN_000a6ccc`).
+const STORY_INTRO: (usize, usize) = (0x156330, 19);
+const STORY_IDLE: (usize, usize) = (0x156200, 19);
+const STORY_LEAVE: (usize, usize) = (0x156460, 19);
+/// The stories: つばさチュートリアル, ひたぎクラブ, まよいマイマイ, するがモンキー, なでこスネイク, つばさキャット
+/// (system text group 0, 103–108).
+pub const STORIES: usize = 6;
+/// Each story's description, system text group 1: 260 + the story (`FUN_000a67c0`).
+const STORY_TEXT: usize = 260;
+
+/// What the story list does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StoryState {
+    /// the titles coming in (0x156330)
+    Intro,
+    /// choosing a story
+    Items,
+    /// the page going out (0x156460); then `result`
+    Leaving,
+}
+
+/// How the story list was left (`FUN_00018e4c`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StoryResult {
+    /// ○ on a story: the game asks first (`FUN_00019124`), then plays it from its first battle: setup +0x1C = the
+    /// story, +0x24 = −1, and sequence 21 (`FUN_000193d0`)
+    Story(usize),
+    /// ✕: back to the main menu (sequence 4)
+    Back,
+}
+
+/// The story list page (page 13, `FUN_000a5af8`, vtable 0x1960B8), opened by sequence 11 (`FUN_00018a64`).
+pub struct StoryMenu {
+    /// each widget's animations, in `STORY_FILES`' order
+    pub anims: [Vec<Anim>; 4],
+    pub state: StoryState,
+    pub cursor: usize,
+    pub result: Option<StoryResult>,
+    /// `es_s_sys` tones to play
+    pub tones: Vec<i32>,
+    tables: [Vec<(usize, Play)>; 3],
+    leaving: Option<StoryResult>,
+}
+
+impl StoryMenu {
+    /// The page once loaded (`FUN_000a67c0`) and started (`FUN_000a5fd8`): the background on its frame, the
+    /// header on frame 0, the band playing, then the intro table. `counts` is each file's number of animations.
+    /// `cursor` is the story to start on (the game's, after a battle: setup +0x1C, `FUN_00018bcc`).
+    pub fn new(eboot: &[u8], counts: [usize; 4], cursor: usize) -> StoryMenu {
+        let tables = [STORY_INTRO, STORY_IDLE, STORY_LEAVE].map(|(addr, n)| table(eboot, addr, n));
+        // at least the tables' 19 anims, so a file with fewer draws nothing for the rest instead of panicking
+        let mut anims = counts.map(|n| vec![Anim::default(); n.max(STORY_INTRO.1)]);
+        anims[0][0].set(Play::Keep);
+        anims[1][0].set(Play::Hold(Some(0.0)));
+        anims[2][0].set(Play::Hold(None));
+        let mut m = StoryMenu {
+            anims,
+            state: StoryState::Intro,
+            cursor: cursor.min(STORIES - 1),
+            result: None,
+            tones: vec![],
+            tables,
+            leaving: None,
+        };
+        m.apply(0);
+        m
+    }
+
+    /// `FUN_000a6ccc`: a table on ID14145, the anims it does not list hidden. The titles (1–6) show for a story
+    /// the save has opened, the "new" marks (7–12) for a new one, the rank stamps (13–18) from its rank
+    /// (`FUN_000a6640`). shortcut: the engine has no save, so every story is open and none is new or ranked;
+    /// until saves are in
+    fn apply(&mut self, table: usize) {
+        let rows = &self.tables[table];
+        for (i, a) in self.anims[3].iter_mut().enumerate() {
+            let row = rows.iter().find(|r| r.0 == i).filter(|_| i < 7);
+            a.set(row.map_or(Play::Hidden, |r| r.1));
+        }
+    }
+
+    /// `FUN_000a6478`: a story's animal (ID14147 anim n, none for the tutorial) and skyline (ID14151 anim n + 1)
+    /// going out (frames 110–120 / 110–115) or coming in (0–10 / 0–11).
+    fn scenery(&mut self, story: usize, coming: bool) {
+        let (animal, skyline) = if coming {
+            (Play::Once(Some((0.0, 10.0))), Play::Once(Some((0.0, 11.0))))
+        } else {
+            (
+                Play::Once(Some((110.0, 120.0))),
+                Play::Once(Some((110.0, 115.0))),
+            )
+        };
+        if story > 0 {
+            self.anims[0][story].set(animal);
+        }
+        self.anims[2][story + 1].set(skyline);
+    }
+
+    /// One frame (`FUN_000a5ec8`; `FUN_000a5d24` after the intro). `len(w, i)` is widget w's anim i's length.
+    pub fn step(&mut self, len: impl Fn(usize, usize) -> f32) {
+        for w in &mut self.anims {
+            for a in w.iter_mut() {
+                a.step();
+            }
+        }
+        // the page waits on ID14145's anims only (`FUN_00093a8c` on widget 3)
+        let done = self.anims[3]
+            .iter()
+            .enumerate()
+            .all(|(i, a)| a.done(len(3, i)));
+        match self.state {
+            StoryState::Intro if done => {
+                self.apply(1);
+                self.scenery(self.cursor, true);
+                self.state = StoryState::Items;
+            }
+            StoryState::Leaving if done => self.result = self.leaving,
+            _ => {}
+        }
+        // `FUN_000a6310`: the cursor's title held on frame 120, the others on 20
+        if self.state == StoryState::Items {
+            for i in 0..STORIES {
+                let f = if i == self.cursor { 120.0 } else { 20.0 };
+                self.anims[3][1 + i].set(Play::Hold(Some(f)));
+            }
+        }
+    }
+
+    /// ← / → (`FUN_000a60c8`, `FUN_000a6140`): ← adds one (the titles run right to left), → takes one; both wrap
+    /// over the open stories, with tone 0; the old story's scenery goes out and the new one's comes in.
+    pub fn move_cursor(&mut self, left: bool) {
+        if self.state != StoryState::Items {
+            return;
+        }
+        let old = self.cursor;
+        self.cursor = (old + if left { 1 } else { STORIES - 1 }) % STORIES;
+        self.scenery(old, false);
+        self.scenery(self.cursor, true);
+        self.tones.push(0);
+    }
+
+    /// ○ (`FUN_000a6b60`): the story is chosen, with tone 1. shortcut: the game's yes/no dialog
+    /// (…を開始します。よろしいですか？, `FUN_00019124`) and the navigator's voice are not there, the page leaves
+    /// at once; until the dialog box is decoded
+    pub fn confirm(&mut self) {
+        self.leave(StoryResult::Story(self.cursor), 1);
+    }
+
+    /// ✕ (`FUN_000a6204`): back to the main menu, with tone 2.
+    pub fn cancel(&mut self) {
+        self.leave(StoryResult::Back, 2);
+    }
+
+    /// `FUN_000a602c`: the leave table, then the page closes.
+    fn leave(&mut self, res: StoryResult, tone: i32) {
+        if self.state == StoryState::Items {
+            self.apply(2);
+            self.leaving = Some(res);
+            self.state = StoryState::Leaving;
+            self.tones.push(tone);
+        }
+    }
+
+    /// The description (system text group 1), always the cursor's story's (`FUN_000a5f58`).
+    pub fn text(&self) -> usize {
+        STORY_TEXT + self.cursor
+    }
+
+    /// Where the cursor bar (ID14145 anim 0) goes: the cursor's title (anim 1 + n), its segment 5 + 3n (table
+    /// 0x17A390, `FUN_000a6310`). As (anim, frame, segment id).
+    pub fn bar(&self) -> (usize, f32, u32) {
+        let anim = 1 + self.cursor;
+        (anim, self.anims[3][anim].t, 5 + 3 * self.cursor as u32)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// An EBOOT holding the main menu's tables: each row {anim, mode, from, to}.
+    /// An EBOOT holding a page's tables: each row {anim, mode, from, to}.
     fn eboot(tables: &[((usize, usize), &[(i32, i32, f32, f32)])]) -> Vec<u8> {
-        let mut d = vec![0u8; 0x155000];
+        let mut d = vec![0u8; 0x157000];
         for ((addr, _), rows) in tables {
             for (k, r) in rows.iter().enumerate() {
                 let o = addr + 0xC0 + 16 * k;
@@ -541,6 +759,60 @@ mod tests {
         }
         assert_eq!(m.result, Some(MainResult::Single(1)));
         assert_eq!(m.tones, [0, 0, 0, 0, 1, 0, 2, 1, 0, 4]);
+    }
+
+    #[test]
+    fn bar_layout_right_to_left() {
+        // △ 暦語録選択, ○ 決定, ✕ 戻る: icons 16 wide, labels 70 / 28 / 28
+        let l = bar_layout(476.0, &[16.0; 3], &[70.0, 28.0, 28.0]);
+        assert_eq!(l, [(300.0, 372.0), (394.0, 424.0), (446.0, 476.0)]);
+    }
+
+    #[test]
+    fn story_flow() {
+        let intro: Vec<_> = (0..19).map(|i| (i, 4, 0.0, 11.0)).collect();
+        let idle: Vec<_> = (0..19)
+            .map(|i| match i {
+                0 => (0, 3, 20.0, 80.0),
+                1..=6 => (i, 2, -1.0, -1.0),
+                _ => (i, 2, 20.0, -1.0),
+            })
+            .collect();
+        let leave: Vec<_> = (0..19).map(|i| (i, 4, 110.0, 119.0)).collect();
+        let d = eboot(&[
+            (STORY_INTRO, &intro),
+            (STORY_IDLE, &idle),
+            (STORY_LEAVE, &leave),
+        ]);
+        let len = |_, _| 300.0;
+        let mut m = StoryMenu::new(&d, [6, 1, 7, 19], 0);
+        // the "new" marks and rank stamps stay hidden (no save); the intro takes 11 frames
+        assert!(m.anims[3][1].shown() && !m.anims[3][7].shown() && !m.anims[3][13].shown());
+        for _ in 0..11 {
+            m.step(len);
+        }
+        assert_eq!(m.state, StoryState::Items);
+        assert_eq!((m.anims[3][1].t, m.anims[3][2].t), (120.0, 20.0));
+        assert_eq!(
+            (m.anims[2][1].play, m.text()),
+            (Play::Once(Some((0.0, 11.0))), 260)
+        );
+        // → from the tutorial wraps to つばさキャット: its animal and skyline come in, the tutorial's go out
+        m.move_cursor(false);
+        m.step(len);
+        assert_eq!((m.cursor, m.anims[3][6].t, m.bar().2), (5, 120.0, 20));
+        assert_eq!(m.anims[0][5].play, Play::Once(Some((0.0, 10.0))));
+        assert_eq!(m.anims[2][1].play, Play::Once(Some((110.0, 115.0))));
+        m.move_cursor(true);
+        m.move_cursor(true);
+        m.confirm();
+        // input is not taken while leaving
+        m.cancel();
+        for _ in 0..9 {
+            m.step(len);
+        }
+        assert_eq!(m.result, Some(StoryResult::Story(1)));
+        assert_eq!(m.tones, [0, 0, 0, 1]);
     }
 
     #[test]

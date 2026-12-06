@@ -2376,6 +2376,8 @@ mod window {
         hud: Hud,
         /// system text group 1 (ID14266): the descriptions
         texts: Vec<String>,
+        /// system text group 0 (ID14267): the button bar's labels
+        labels: Vec<String>,
         /// as the title's
         start: Option<Instant>,
         steps: u32,
@@ -2396,6 +2398,7 @@ mod window {
                 page: menu::MainMenu::new(&data.registry.0, n),
                 hud: Hud::default(),
                 texts: strings(&data.file(14266)),
+                labels: strings(&data.file(14267)),
                 start: None,
                 steps: 0,
             }
@@ -2451,6 +2454,132 @@ mod window {
                     self.hud.text(data, r, row, false, DESC_SIZE, at, &mut out);
                 }
             }
+            bar_draws(&mut self.hud, data, r, &self.labels, &menu::MAIN_BAR, &mut out);
+            out
+        }
+    }
+
+    /// The button bar (`menu::bar_layout`): ID14131's strip, each button's icon and its label (system text group
+    /// 0, size 14, right- and bottom-aligned on the bar's point, `FUN_000984e8`).
+    fn bar_draws(
+        hud: &mut Hud,
+        data: &Data,
+        r: &mut render::Renderer,
+        labels: &[String],
+        buttons: &[(usize, usize)],
+        out: &mut Vec<SpriteDraw>,
+    ) {
+        let id = menu::BAR_FILE;
+        hud.load(data, r, id);
+        let eboot = &data.registry.0;
+        let anims = menu::words(eboot, menu::BAR_ANIMS, 12);
+        let ids = menu::words(eboot, menu::BAR_LABELS, 33);
+        let texts: Vec<&str> = buttons
+            .iter()
+            .map(|&(_, l)| labels.get(ids[l] as usize).map_or("", |s| s.as_str()))
+            .collect();
+        let size = menu::BAR_SIZE;
+        let label_w: Vec<f32> = texts
+            .iter()
+            .map(|t| {
+                hud.text(data, r, t, false, size, [0.0; 2], &mut vec![]);
+                // without the texture's 2-pixel pad on each side (`pgf::Font::line`): fitted to test 75's captures
+                (hud.texts[&(t.to_string(), false)].1 as f32 - 4.0) * size / 24.0
+            })
+            .collect();
+        let (ama, sizes) = &hud.files[&id];
+        // an icon's width: its quad's (`FUN_0002b928` reads the node's rect)
+        let icon_w: Vec<f32> = buttons
+            .iter()
+            .map(|&(b, _)| {
+                let q = ama.quads(anims[b] as usize, 0.0);
+                q.first().map_or(0.0, |q| {
+                    let xs = q.corners.map(|c| c[0]);
+                    xs.iter().fold(f32::MIN, |a, &x| a.max(x)) - xs.iter().fold(f32::MAX, |a, &x| a.min(x))
+                })
+            })
+            .collect();
+        // the start point: anim 12's, segment 13 (`FUN_000967bc`)
+        let [x0, y0] = ama.node_pos(12, 0.0, 13).unwrap_or([476.0, 270.0]);
+        let set = HUD_SET + id as usize;
+        sprite_draws(ama, sizes, set, 0, 0.0, HUD_LAYER, [0.0; 2], out);
+        let layout = menu::bar_layout(x0, &icon_w, &label_w);
+        for (k, &(b, _)) in buttons.iter().enumerate() {
+            sprite_draws(ama, sizes, set, anims[b] as usize, 0.0, HUD_LAYER, [layout[k].0, 0.0], out);
+        }
+        for (k, &(_, label)) in layout.iter().enumerate() {
+            hud.text(data, r, texts[k], false, size, [label - label_w[k] / 2.0, y0], out);
+        }
+    }
+
+    /// The game's story list page (`menu::StoryMenu`) in the window, stepped 30 times a second as the title.
+    struct StoryScreen {
+        page: menu::StoryMenu,
+        hud: Hud,
+        /// system text groups 1 (the descriptions) and 0 (the bar's labels)
+        texts: Vec<String>,
+        labels: Vec<String>,
+        start: Option<Instant>,
+        steps: u32,
+    }
+
+    /// The description's size (`FUN_000a67c0`: 20, centred both ways on ID14151's segment 1).
+    const STORY_DESC_SIZE: f32 = 20.0;
+
+    impl StoryScreen {
+        fn new(data: &Data, cursor: usize) -> StoryScreen {
+            println!("story list");
+            let counts = menu::STORY_FILES.map(|id| sprite::Ama(data.file(id)).anims());
+            StoryScreen {
+                page: menu::StoryMenu::new(&data.registry.0, counts, cursor),
+                hud: Hud::default(),
+                texts: strings(&data.file(14266)),
+                labels: strings(&data.file(14267)),
+                start: None,
+                steps: 0,
+            }
+        }
+
+        /// Steps the page to now; its four files' shown animations (the cursor bar on its title), the
+        /// description and the button bar.
+        fn draws(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
+            for id in menu::STORY_FILES {
+                self.hud.load(data, r, id);
+            }
+            let start = *self.start.get_or_insert_with(Instant::now);
+            let now = (start.elapsed().as_secs_f32() * 30.0) as u32;
+            let files = &self.hud.files;
+            for _ in self.steps..now {
+                self.page
+                    .step(|w, i| files[&menu::STORY_FILES[w]].0.len(i));
+            }
+            self.steps = self.steps.max(now);
+            let mut out = vec![];
+            for (w, id) in menu::STORY_FILES.into_iter().enumerate() {
+                let (ama, sizes) = &self.hud.files[&id];
+                for (i, a) in self.page.anims[w].iter().enumerate() {
+                    if !a.shown() {
+                        continue;
+                    }
+                    let at = if w == 3 && i == 0 {
+                        let (anim, t, seg) = self.page.bar();
+                        ama.node_pos(anim, t, seg).unwrap_or_default()
+                    } else {
+                        [0.0; 2]
+                    };
+                    let set = HUD_SET + id as usize;
+                    sprite_draws(ama, sizes, set, i, a.t, HUD_LAYER, at, &mut out);
+                }
+            }
+            let band = &self.hud.files[&menu::STORY_FILES[2]].0;
+            let [x, y] = band
+                .node_pos(0, self.page.anims[2][0].t, 1)
+                .unwrap_or([240.0, 220.0]);
+            if let Some(text) = self.texts.get(self.page.text()) {
+                let at = [x, y + STORY_DESC_SIZE / 2.0];
+                self.hud.text(data, r, text, false, STORY_DESC_SIZE, at, &mut out);
+            }
+            bar_draws(&mut self.hud, data, r, &self.labels, &menu::STORY_BAR, &mut out);
             out
         }
     }
@@ -2523,6 +2652,10 @@ mod window {
         title: Option<TitleScreen>,
         /// the game's main menu, after the title
         main: Option<MainScreen>,
+        /// the game's story list, from the main menu's ストーリーモード
+        story: Option<StoryScreen>,
+        /// the story a match was started from: the story list comes back after it
+        story_back: Option<usize>,
         /// the sound device; silent with --background
         sound: Option<audio::Output>,
         state: Option<(
@@ -2606,6 +2739,22 @@ mod window {
                 }
                 return;
             }
+            // the story list: ←/→ choose, Z is ○, V is ✕, X is △
+            if let Some(s) = &mut self.story {
+                if down {
+                    match k {
+                        KeyCode::ArrowLeft | KeyCode::ArrowRight => {
+                            s.page.move_cursor(k == KeyCode::ArrowLeft)
+                        }
+                        KeyCode::KeyZ => s.page.confirm(),
+                        KeyCode::KeyV => s.page.cancel(),
+                        KeyCode::KeyX => println!("not in the engine yet: 暦語録選択"),
+                        KeyCode::Escape => el.exit(),
+                        _ => {}
+                    }
+                }
+                return;
+            }
             if let Some(l) = &mut self.live {
                 // Esc leaves the match; once it is over, Z goes back to the start screen
                 // Z counts after a second of the result, so a Z still mashed for the last prompt does not skip it
@@ -2621,6 +2770,12 @@ mod window {
                 }
                 // the battle thread ends at its next wait (left)
                 self.live = None;
+                // a story's match goes back to the story list, on that story (sequence 11 opened after a battle,
+                // `FUN_00018bcc`). port-only: the game goes on to the story's next battle (sequence 21)
+                if let Some(c) = self.story_back.take() {
+                    self.story = Some(StoryScreen::new(self.data, c));
+                    return self.reload();
+                }
                 let data = self.data;
                 let m = self.menu.get_or_insert_with(|| Menu::new(data));
                 // its texts' textures were the match's since
@@ -2663,13 +2818,28 @@ mod window {
                     self.main = Some(MainScreen::new(self.data));
                 }
             }
-            // the main menu has closed: ✕ goes back to the title; シングルモード's ストーリーモード and フリー対戦モード
-            // go to the engine's start screen (port-only: the story list and character select are not there yet)
+            // the main menu has closed: ✕ goes back to the title; シングルモード's ストーリーモード opens the story list
+            // and フリー対戦モード goes to the engine's start screen (port-only: character select is not there yet)
             if let Some(res) = self.main.as_ref().and_then(|m| m.page.result) {
                 self.main = None;
                 match res {
                     menu::MainResult::Back => self.title = Some(TitleScreen::new()),
+                    menu::MainResult::Single(0) => self.story = Some(StoryScreen::new(self.data, 0)),
                     menu::MainResult::Single(_) => println!("start screen"),
+                }
+            }
+            // the story list has closed: a story plays its first battle; ✕ goes back to the main menu
+            if let Some(res) = self.story.as_ref().and_then(|s| s.page.result) {
+                self.story = None;
+                match res {
+                    menu::StoryResult::Story(c) => {
+                        let arg = format!("{c}:0");
+                        println!("battle {arg}");
+                        self.live = Some(start(&self.args, self.data, &arg));
+                        self.story_back = Some(c);
+                        self.reload();
+                    }
+                    menu::StoryResult::Back => self.main = Some(MainScreen::new(self.data)),
                 }
             }
             let Some((win, surface, r, scene, t0)) = &mut self.state else {
@@ -2699,6 +2869,9 @@ mod window {
             if let Some(m) = &mut self.main {
                 sys.append(&mut m.page.tones);
             }
+            if let Some(s) = &mut self.story {
+                sys.append(&mut s.page.tones);
+            }
             let sys = sys.into_iter().map(scene::Sound::Sys);
             for s in scene.player.sounds.drain(..).chain(tones).chain(sys) {
                 if let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
@@ -2726,6 +2899,8 @@ mod window {
                 sprites.extend(t.draws(self.data, r));
             } else if let Some(m) = &mut self.main {
                 sprites.extend(m.draws(self.data, r));
+            } else if let Some(s) = &mut self.story {
+                sprites.extend(s.draws(self.data, r));
             } else if let Some(m) = &mut self.menu {
                 sprites.extend(m.draws(self.data, r));
             }
@@ -2841,6 +3016,8 @@ mod window {
             menu,
             title,
             main: None,
+            story: None,
+            story_back: None,
             sound: None,
             state: None,
         };

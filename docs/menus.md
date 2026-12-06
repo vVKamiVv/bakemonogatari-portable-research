@@ -57,6 +57,8 @@ for `addiu` / `ori` from `$zero` with an immediate in the menu files' range, ID1
 |---|---|---|
 | 1, the title | `FUN_000a720c` | ID14157 |
 | 2, the main menu | `FUN_00098fd8` | ID14197, 14199, 14201, 14203 (loaded by `FUN_0009922c`) |
+| 13, the story list | `FUN_000a5af8` | ID14147, 14149, 14151, 14145 (loaded by `FUN_000a5c5c`) |
+| 22, the dialog box | `FUN_0008b31c` (base `FUN_0008a534`) | its files are held by `DAT_001788a0`, not yet read |
 
 The other pages' files: ID14125 (page 0), ID14087–14091 (page 3, エクストラ), ID14061–14067 (page 4), and more
 pages up to 0x1D, not yet matched one by one.
@@ -127,6 +129,11 @@ item is chosen it is held on frame 120 and the others on 20 (`FUN_0009b2cc`, `FU
 120 + the sub-cursor. Anim 0 is drawn on the chosen item's root (`FUN_0009aa3c`), anim 1 on the column's node 53 +
 the sub-cursor (`FUN_0009aae4`, table 0x179C68).
 
+A page's buttons are slots of its vtable, 8 bytes apart (read from the title's and the story list's handlers): +0x15C
+↑, +0x164 →, +0x16C ↓, +0x174 ←, +0x17C △, +0x1AC START, +0x1B4 ○, +0x1BC ✕. The title's ↑ and ↓ are +0x15C and +0x16C;
+→ and ← follow the PSP's pad bit order (↑ 0x10, → 0x20, ↓ 0x40, ← 0x80), and △ is the story list's 暦語録選択, so those
+three are read from the order, not seen live.
+
 Input (`FUN_00097800`, events through `FUN_0009424c`): ← adds one to the cursor and → takes one, both wrapping (the
 items run right to left). ○ opens シングルモード (sound 1), シアター, ライブラリー, プレイレコード or オプション, or
 leaves for 通信対戦モード, カスタマイズ or しのびューアー (sound 4). In a column, ○ chooses (sound 4) and ✕ closes
@@ -140,27 +147,88 @@ items 27, 29, 30, 31, 33, 35, 34, 36; for シングルモード's sub-items 37, 
 left-aligned in a block centred on x 240, 21 pixels apart.
 
 Also read but not in the engine: the navigator's voice on each item (`FUN_000ca10c`, ids 3, 0xC, 0x18, 0x1B, 0x1E,
-0x27, 0x37, 0x2E, 0x31, 0x3D, and more for the sub-items; which file each plays is not yet known), the ○ 決定 ✕ 戻る bar (`DAT_0017934c`,
-`FUN_00096354`), the "new" marks (`FUN_0009bfd4`, from the save's flags), notices before input (`FUN_00096c84`), and
+0x27, 0x37, 0x2E, 0x31, 0x3D, and more for the sub-items; which file each plays is not yet known), the "new" marks (`FUN_0009bfd4`, from the save's flags), notices before input (`FUN_00096c84`), and
 the dialogs shown on the first visit to シアター, ライブラリー and プレイレコード.
+
+## The button bar
+
+Most menus show their buttons along the bottom, as in "○ 決定 ✕ 戻る" (read): the bar object `DAT_0017934c`
+(`FUN_00096008`, "openavi_manager"). It loads sprite file ID14131 (`FUN_000984e8`): anim 0 the strip, then one icon
+anim per button through the table at 0x154310 (button 0 ○ → anim 1, 1 ✕ → 2, 3 △ → 4, up to 11 → anim 14). Its 33
+labels are system text group 0 (ID14267, the group's file ids are at 0x174F64) at the ids listed at 0x179718: label 0
+決定 (17), 1 戻る (18), 3 暦語録選択 (20), 22 OK (16), and others; size 14 (`FUN_00021828(14.0)`), alignment 1.
+
+A page sets its buttons with `FUN_00096354(bar, {button, label}…, n, 1)`: the main menu ○ 決定, ✕ 戻る
+(`FUN_0009b05c`), the story list △ 暦語録選択, ○ 決定, ✕ 戻る (sequence 11, `FUN_00018d6c`). `FUN_000969cc` lays them
+out from the last button to the first, leftwards from anim 12's point, (476, 270): the label's right edge at x, x
+moves left by the label's width + 2, the button's icon is placed there (its right edge), and x moves left by the
+icon's width + 6. The icons' widths come from their rects (`FUN_0002b928`): 16 for ○ ✕ □ △. The lookup that gives
+anim 12's point (`FUN_0002b830`, index 13) counts from 1. Alignment 1 is taken as right and bottom: that matches two
+captures (test 75) to about a pixel.
+
+## The story list (page 13)
+
+ストーリーモード leads to sequence 11 ("SEQ SINGLE STORY", `FUN_00018a64`). It opens page 13 (`FUN_00018bcc`; after
+a battle, with the cursor on setup +0x1C, the story just played), shows the button bar, and waits for a result
+(`FUN_00018e4c`, read):
+
+- 0, a story chosen: the game asks first. With no progress on that story (`DAT_00176320` + 0x20 + 4n = 0) the dialog
+  is "<name>を開始します。\nよろしいですか？" (group 0 text 103 + n, then group 1 text 255; はい / いいえ,
+  `FUN_00019124`), else a choice of 続きから始める / 最初から始める (group 1 texts 256, 257). Yes sets setup +0x1C to the
+  story and +0x24 to −1 (or to the saved battle − 1 to go on), and sequence 21 (next battle) follows (`FUN_000193d0`).
+- 1, ✕: back to the main menu (sequence 4).
+- 3, △ 暦語録選択: sequence 22 (story edit deck).
+
+The page (`FUN_000a5af8`, vtable 0x1960B8, 6 items) has four widgets: ID14147 (anim 0 the green background, anims 1–5
+each story's animal: crab, snail, gorilla, snake, cat), ID14149 (the ストーリー header), ID14151 (anim 0 the bottom
+band, anims 1–6 each story's skyline) and ID14145 (anim 0 the cursor bar, anims 1–6 the titles, 7–12 the "new"
+marks, 13–18 the rank stamps 良 可 秀 優). The stories are つばさチュートリアル, ひたぎクラブ, まよいマイマイ,
+するがモンキー, なでこスネイク, つばさキャット (group 0 texts 103–108); story n is chapter n of the battles
+(setup +0x1C is a setup's chapter word, [battle-flow.md](battle-flow.md#battle-setups)).
+
+| Step | What plays |
+|---|---|
+| Loaded (`FUN_000a67c0`) | ID14147 anim 0 held, ID14149 anim 0 on frame 0, ID14151 anim 0 playing, ID14145 hidden |
+| Start (`FUN_000a5fd8`) | table 0x156330 (19 rows: every anim played once, frames 0–11) on ID14145 |
+| Open (`FUN_000a5d24`) | when ID14145's anims are done: table 0x156200 (cursor bar 20–80 looped, titles held) and the story's scenery coming in |
+| Move (`FUN_000a6140`, `FUN_000a60c8`) | → takes one, ← adds one, both wrapping over the open stories, tone 0; the old story's animal 110–120 and skyline 110–115 go out, the new one's 0–10 and 0–11 come in (`FUN_000a6478`) |
+| ○ (`FUN_000a6b60`) | tone 1 and the navigator's voice (0x66 + n) |
+| ✕ (`FUN_000a6204`) | tone 2 |
+| △ (`FUN_000a61b8`) | tone 4 |
+| Leave (`FUN_000a602c`) | table 0x156460 (every anim played once, frames 110–119) |
+
+Tables on ID14145 go through `FUN_000a6ccc`: the titles show only for a story the save has opened (`FUN_000a6694` →
+`FUN_000c6e78`), the "new" marks only for a new one (`FUN_000c6eec`), the rank stamps by the story's rank
+(`DAT_00176320` + 0x38 + 4n: 2 → frame 79, 3 → 59, 4 → 39, 5 → 19, played in from 20 frames before on the intro;
+others hidden). The cursor's title is held on frame 120, the others on 20, and the cursor bar sits on the cursor's
+title's segment 5 + 3n (table 0x17A390, `FUN_000a6310`). The description is group 1 text 260 + n ("…です。"), size
+20, centred on ID14151 anim 0's segment 1 (`FUN_000a67c0`).
 
 ## In the engine
 
-`engine/src/menu.rs` holds the page player (`menu::Play`, `menu::Anim`), the title page (`menu::Title`) and the main
-menu page (`menu::MainMenu`); the window code in `engine/src/main.rs` (`TitleScreen`, `MainScreen`) draws them. The
+`engine/src/menu.rs` holds the page player (`menu::Play`, `menu::Anim`), the title page (`menu::Title`), the main
+menu page (`menu::MainMenu`), the story list (`menu::StoryMenu`) and the button bar's layout (`menu::bar_layout`); the
+window code in `engine/src/main.rs` (`TitleScreen`, `MainScreen`, `StoryScreen`, `bar_draws`) draws them. The
 window's start (`--menu`, or no option) opens the title first: Enter is START, ↑/↓ choose, Z is ○, Esc ends the
 program. はじめから plays the tutorial's match (`--battle 0:0`; the game's new game also has the tutorial's story
 scene and dialogs, not there yet); つづきから and データインストール open the main menu (port-only: the game loads the
 save first, and the engine has no saves). The title never goes to the logo when left alone. The main menu
 (`menu::MainMenu`) plays the game's tables from the EBOOT: ←/→ choose, Z is ○, V is ✕, Esc ends the program.
-シングルモード opens its column; ストーリーモード and フリー対戦モード go to the engine's start screen (port-only: the
-story list and character select are not there yet). The other items are refused (`not in the engine yet` is
-printed). ✕ at the items goes back to the title at once (the game asks first). Both pages play their `es_s_sys`
-tones (not yet heard: test 74 ran silent). The description's rows are placed as fitted to a capture (test 74); the
-○ 決定 ✕ 戻る bar, the "new" marks, the wallpaper and the navigator's voices are not drawn or played.
+シングルモード opens its column; ストーリーモード opens the story list, and フリー対戦モード goes to the engine's
+start screen (port-only: character select is not there yet). The other items are refused (`not in the engine yet` is
+printed). ✕ at the items goes back to the title at once (the game asks first). The story list: ←/→ choose, Z is ○,
+V is ✕, X is △ (refused: 暦語録選択 is not there yet). ○ plays the story's first battle at once (`--battle n:0`; the
+game asks first and then runs sequence 21), and after that match the story list comes back on that story
+(port-only: the game goes on to the story's next battle). With no saves, all six stories are open and none is new or
+ranked. Every page plays its `es_s_sys` tones (not yet heard: tests 74 and 75 ran silent). The main menu and the story
+list draw the button bar. The description's rows are placed as fitted to a capture (test 74); the "new" marks, the
+wallpaper, the dialogs and the navigator's voices are not drawn or played.
 
-The engine steps both pages 30 times a second, the game's rate read above; not yet measured for the menus.
+The engine steps the pages 30 times a second, the game's rate read above; not yet measured for the menus.
 
 Checked in a window (test 74), for what is drawn: the title's "press START button" screen matches a capture of the
 game's within about 1 level, the idle main menu within 2–3 and the opened シングルモード within 2–5. The title's
-choices, the cursor bars' places and the animations in motion were not compared.
+choices, the cursor bars' places and the animations in motion were not compared. Test 75: the idle story list on the
+tutorial matches a capture within about 2 levels above the band (the capture's save had only two stories open, so
+the other four titles differ), its description and skyline within a few pixels, and both bars' labels and icons
+within about a pixel. Moving, leaving and the other stories were not compared.

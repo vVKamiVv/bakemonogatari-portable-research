@@ -185,15 +185,15 @@ checked. An item leaves this list once a test settles it. The open research ques
   from the screen's "press START button" and from the handler's vtable slot (0x1AC, `FUN_000a788c`); the input code
   that maps buttons to the page's slots is not yet found. Check: in the test PPSSPP, press ○ on the title, then
   START, and see which one opens the choices.
-- **The menus' update rate.** The engine steps the title and the main menu 30 times a second, read from the code:
+- **The menus' update rate.** The engine steps the title, the main menu and the story list 30 times a second, read from the code:
   the game's frame rate is the float at `DAT_001682f0` + 4, set to 30.0 (`FUN_00002f1c`), and the title's idle time
   is that rate × 60, so 60 seconds (`FUN_0001ebec`); scene frames run 30 a second (seen live,
   [scene-opcodes.md](scene-opcodes.md)). Not measured for the menus.
   Check: in the test PPSSPP, log the title page's anim 1 frame against the emulator's frame count over a few
   seconds.
-- **The menus' tones.** The title and the main menu play `es_s_sys` tones (`FUN_00006c4c(DAT_00174fb8, 0, id)`,
-  read). Test 74 ran with `--background`, so none was heard, and none was compared with the game's. Check: the
-  window run with sound and test 53's breakpoint on `FUN_00006c4c` on the game's title and main menu.
+- **The menus' tones.** The title, the main menu and the story list play `es_s_sys` tones (`FUN_00006c4c(DAT_00174fb8, 0, id)`,
+  read). Tests 74 and 75 ran with `--background`, so none was heard, and none was compared with the game's. Check: the
+  window run with sound and test 53's breakpoint on `FUN_00006c4c` on the game's title, main menu and story list.
 - **The end of a played-once animation.** A page's animation played to its own end (the title's START flash, anim
   2) ends, in the engine, at its root node's first segment's length (`sprite::Ama::len`). The game asks the
   animation (`FUN_0002bdf0` → `FUN_000f2f78` == 0xFF), not yet read. Check: read `FUN_000f2f78`, or time the flash
@@ -219,6 +219,32 @@ checked. An item leaves this list once a test settles it. The open research ques
   −1 to play it from its own start, read from `FUN_00093750`'s callers; the stepping function `FUN_0002b400` is not
   yet read, so whether a held animation's frame still advances is not known. The engine never advances it. Check:
   read `FUN_0002b400`, or watch an item held on frame 20 in the game's main menu for a second.
+- **The story list's buttons.** → and ← on the story list are vtable slots +0x164 and +0x174, and △ is +0x17C:
+  read from the PSP's pad bit order and the button bar's 暦語録選択, not seen live (only ↑ +0x15C and ↓ +0x16C are
+  known from the title). Check: in the test PPSSPP, press ← on the story list and see the cursor move left.
+- **The story list beyond one capture.** Test 75 compared the idle list on the tutorial only, with a save that had
+  two stories open. Not compared: the intro, moving (the animals and skylines going out and in), leaving, the other
+  stories' cursor bar places and descriptions, the "new" marks and rank stamps. Check: capture the game's story list
+  on each story and during a move, with a save that opens more stories.
+- **The story list's first idle frame and early input.** The engine holds the titles on 120 / 20 in the same step
+  that applies the idle table; the game applies the table in `FUN_000a5d24` and holds them from the next
+  `FUN_000a5ec8`, so one frame may differ. The engine also refuses ○ and ✕ during the intro, where the game's
+  handlers check only +0x80; whether the manager passes input then is not read. Check: read the page manager's
+  state 3 → 4 step (`FUN_00094bb8`'s update), or press ○ during the intro in the test PPSSPP.
+- **The stories without a save.** The engine opens all six stories and marks none new or ranked (no saves). Which
+  stories a new game opens (`FUN_000c6e78`) is not yet read. Check: read `FUN_000c6e78` and `FUN_000c6a7c`, or open
+  the story list in the test PPSSPP right after the tutorial.
+- **What follows a story.** ○ on a story plays its first battle at once and comes back to the story list after it.
+  The game asks first (the dialog, below) and then runs sequence 21 (next battle) with setup +0x24 = −1, which is
+  not yet read; the story's scenes before and between battles are not played. Test 75 left the story's match with
+  Esc; leaving it with Z once it is over takes the same path but was not run. Tone 1 of ○ may be cut short when the
+  match's BGM starts about 9 frames later (`Output::stop`), as on the title's はじめから. Check: read sequence 21
+  (`FUN_00017040`) and the story sequence 12 (`FUN_00018924`).
+- **The button bar's text.** The labels are right- and bottom-aligned on y 270, read as alignment 1; each label's
+  width is its texture's less the 2-pixel pad on each side, fitted to two captures (test 75), not read from the text
+  object (+0x10 × 0x108 + 0x2C). The engine draws the bar on the main menu and the story list whenever they show;
+  the game hides it while the main menu's movie object is in state 5, and its show / hide animation (states 2–5 of
+  `FUN_000961e4`'s table) is not drawn. Check: compare more pages' bars, and read `FUN_00021628`'s layout.
 
 ## Not yet known
 
@@ -229,12 +255,16 @@ Open research questions, one line each; the details are in each document's own s
 - What the title starts with `FUN_0007a784(0, 0, 0)`: entry 109 of category 1 (`DAT_00175328`) and entry 108
   (`DAT_00176540`), from the tables at 0x151FB0 and 0x1521F0; the engine plays no sound on the title
   ([menus.md](menus.md#the-title-page-1)).
-- The main menu's ○ 決定 ✕ 戻る bar (`DAT_0017934c`, `FUN_00096354`): its file and labels; the "new" marks' tests
-  (`FUN_000a676c`, `FUN_00091b44`); which file each navigator voice id plays (`FUN_000ca10c`); the quit dialog's box
+- The main menu's "new" marks' tests (`FUN_000a676c`, `FUN_00091b44`); which file each navigator voice id plays (`FUN_000ca10c`); the quit dialog's box
   (`FUN_000954c0`) ([menus.md](menus.md#the-main-menu-page-2)).
+- The dialog box (page 22, `FUN_0008b31c`, base `FUN_0008a534`): its 14 kinds (+0x80), its files (held by
+  `DAT_001788a0`), its layout and input; the story list and the main menu's quit both open it
+  ([menus.md](menus.md#the-story-list-page-13)).
+- The story list's navigator voice (vt+0x9C with 0x66 + the story) and the stories' progress and rank words
+  (`DAT_00176320` + 0x20 and + 0x38) ([menus.md](menus.md#the-story-list-page-13)).
 - What the word at `DAT_00176320` + 8 holds: when it is set, sequence 24 (the first tutorial) goes straight on to
   the main menu (`FUN_00014c68`) ([menus.md](menus.md#sequences)).
-- The game's menus past the main menu, the story's order and saves (`SDGAME.BIN` is encrypted) ([release.md](release.md#scope),
+- The game's menus past the story list, the story's order and saves (`SDGAME.BIN` is encrypted) ([release.md](release.md#scope),
   [battle-flow.md](battle-flow.md#not-yet-known)).
 - Movies (`.pmf`, `MOVIE_START`): not played by the engine ([scene-opcodes.md](scene-opcodes.md#sound)).
 - Particles (`.ame`, the `PARTICLE_*` opcodes): not decoded ([formats.md](formats.md#file-types)).
