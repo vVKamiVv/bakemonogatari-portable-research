@@ -1,7 +1,8 @@
 //! The game's menu pages. The menu manager (`FUN_00094bb8`) opens numbered pages (`FUN_00097c50`); a page plays
 //! animations of its sprite files with `FUN_00093750` and steps them once a frame with `FUN_000934b0`. So far the
 //! title page (page 1, `FUN_000a720c`, sprite file ID14157), opened by the title sequence (sequence 3,
-//! `FUN_0001ebec`), and the main menu page (page 2, `FUN_00098fd8`).
+//! `FUN_0001ebec`), the main menu page (page 2, `FUN_00098fd8`), the story list (page 13, `FUN_000a5af8`), the
+//! yes/no dialog (page 22 of the dialog manager, `FUN_0008b31c`) and the button bar's layout (`FUN_000969cc`).
 
 /// How a page plays one animation: `FUN_00093750`'s mode with its from / to frames (−1 = the animation's own
 /// timing).
@@ -17,6 +18,8 @@ pub enum Play {
     Loop(f32, f32),
     /// mode 4: played once from `from` to `to` and held there, or (None) from the start to the animation's length
     Once(Option<(f32, f32)>),
+    /// mode 5: as mode 4 but not drawn (a dialog's text anchors)
+    Unseen(Option<(f32, f32)>),
 }
 
 /// One animation of a page's sprite file and its frame.
@@ -40,7 +43,10 @@ impl Anim {
     pub fn set(&mut self, play: Play) {
         self.play = play;
         self.t = match play {
-            Play::Hold(Some(f)) | Play::Loop(f, _) | Play::Once(Some((f, _))) => f,
+            Play::Hold(Some(f))
+            | Play::Loop(f, _)
+            | Play::Once(Some((f, _)))
+            | Play::Unseen(Some((f, _))) => f,
             Play::Keep => self.t,
             _ => 0.0,
         };
@@ -50,7 +56,7 @@ impl Anim {
     fn step(&mut self) {
         match self.play {
             Play::Hidden | Play::Hold(Some(_)) | Play::Keep => {}
-            Play::Hold(None) | Play::Once(None) => self.t += 1.0,
+            Play::Hold(None) | Play::Once(None) | Play::Unseen(None) => self.t += 1.0,
             Play::Loop(from, to) => {
                 self.t = if self.t + 1.0 > to {
                     from
@@ -58,21 +64,23 @@ impl Anim {
                     self.t + 1.0
                 }
             }
-            Play::Once(Some((_, to))) => self.t = (self.t + 1.0).min(to),
+            Play::Once(Some((_, to))) | Play::Unseen(Some((_, to))) => {
+                self.t = (self.t + 1.0).min(to)
+            }
         }
     }
 
     /// `FUN_00093b08`: a played-once animation is done at its to frame (or its length); the others count as done.
     fn done(&self, len: f32) -> bool {
         match self.play {
-            Play::Once(Some((_, to))) => self.t >= to,
-            Play::Once(None) => self.t >= len,
+            Play::Once(Some((_, to))) | Play::Unseen(Some((_, to))) => self.t >= to,
+            Play::Once(None) | Play::Unseen(None) => self.t >= len,
             _ => true,
         }
     }
 
     pub fn shown(&self) -> bool {
-        self.play != Play::Hidden
+        !matches!(self.play, Play::Hidden | Play::Unseen(_))
     }
 }
 
@@ -202,24 +210,27 @@ impl Title {
 /// A page's animation table (`FUN_0009fa94`): `n` 16-byte rows {s32 anim, s32 mode, f32 from, f32 to} at `addr`
 /// in the EBOOT (file offset = address + 0xC0). Each row as `FUN_00093750` plays it.
 pub fn table(eboot: &[u8], addr: usize, n: usize) -> Vec<(usize, Play)> {
+    rows(eboot, addr, n, 16)
+}
+
+/// `table` with rows of `stride` bytes: the dialog box's are 20 (`FUN_00093958`, a fifth word not yet known).
+fn rows(eboot: &[u8], addr: usize, n: usize, stride: usize) -> Vec<(usize, Play)> {
     let at = |o: usize| eboot[o..o + 4].try_into().unwrap();
     (0..n)
-        .map(|k| addr + 0xC0 + 16 * k)
+        .map(|k| addr + 0xC0 + stride * k)
         .map(|o| {
             let (anim, mode) = (i32::from_le_bytes(at(o)), i32::from_le_bytes(at(o + 4)));
             let (from, to) = (
                 f32::from_le_bytes(at(o + 8)),
                 f32::from_le_bytes(at(o + 12)),
             );
-            let range = from >= 0.0 && to >= 0.0;
+            let range = (from >= 0.0 && to >= 0.0).then_some((from, to));
             let play = match mode {
                 2 if from >= 0.0 => Play::Hold(Some(from)),
                 2 => Play::Keep,
-                3 if range => Play::Loop(from, to),
-                3 => Play::Hold(None),
-                // shortcut: mode 5 (4 but hidden, FUN_00093750) is drawn, until a table read uses it
-                4 | 5 if range => Play::Once(Some((from, to))),
-                4 | 5 => Play::Once(None),
+                3 => range.map_or(Play::Hold(None), |(f, t)| Play::Loop(f, t)),
+                4 => Play::Once(range),
+                5 => Play::Unseen(range),
                 _ => Play::Hidden,
             };
             (anim as usize, play)
@@ -400,23 +411,29 @@ impl MainMenu {
         true
     }
 
-    /// ✕: at the items, back to the title (tone 2; the game asks first, タイトルに戻ります…, `FUN_0009a8c8`); in
-    /// シングルモード, its column closes (`FUN_0009e744`, tone 2).
-    /// shortcut: the yes/no dialog is not drawn, ✕ goes back at once; until the dialog box is decoded
-    pub fn cancel(&mut self) {
-        match self.state {
-            MainState::Items => {
-                self.apply(2);
-                self.leaving = Some(MainResult::Back);
-                self.state = MainState::Leaving;
-            }
+    /// ✕, with tone 2: at the items the game asks タイトルに戻ります… (`FUN_0009a8c8`, a yes/no `Dialog`), so this
+    /// returns true and `quit` leaves on はい; in シングルモード its column closes (`FUN_0009e744`).
+    pub fn cancel(&mut self) -> bool {
+        let ask = match self.state {
+            MainState::Items => true,
             MainState::Subs => {
                 self.apply(6);
                 self.state = MainState::Closing;
+                false
             }
-            _ => return,
-        }
+            _ => return false,
+        };
         self.tones.push(2);
+        ask
+    }
+
+    /// はい to the quit dialog: the page leaves (0x1546A0), back to the title.
+    pub fn quit(&mut self) {
+        if self.state == MainState::Items {
+            self.apply(2);
+            self.leaving = Some(MainResult::Back);
+            self.state = MainState::Leaving;
+        }
     }
 
     /// The description shown (system text group 1), while an item or sub-item is chosen.
@@ -622,25 +639,36 @@ impl StoryMenu {
         self.tones.push(0);
     }
 
-    /// ○ (`FUN_000a6b60`): the story is chosen, with tone 1. shortcut: the game's yes/no dialog
-    /// (…を開始します。よろしいですか？, `FUN_00019124`) and the navigator's voice are not there, the page leaves
-    /// at once; until the dialog box is decoded
-    pub fn confirm(&mut self) {
-        self.leave(StoryResult::Story(self.cursor), 1);
+    /// ○ (`FUN_000a6b60`): the story is chosen, with tone 1; true when the game then asks
+    /// "…を開始します。よろしいですか？" (`FUN_00019124`, a yes/no `Dialog`), and `play` leaves on はい.
+    /// shortcut: the navigator's voice (0x66 + the story) is not played; until the voices' files are known
+    pub fn confirm(&mut self) -> bool {
+        let ok = self.state == StoryState::Items;
+        if ok {
+            self.tones.push(1);
+        }
+        ok
+    }
+
+    /// はい to the dialog: the page leaves for the story.
+    pub fn play(&mut self) {
+        self.leave(StoryResult::Story(self.cursor));
     }
 
     /// ✕ (`FUN_000a6204`): back to the main menu, with tone 2.
     pub fn cancel(&mut self) {
-        self.leave(StoryResult::Back, 2);
+        if self.state == StoryState::Items {
+            self.tones.push(2);
+        }
+        self.leave(StoryResult::Back);
     }
 
     /// `FUN_000a602c`: the leave table, then the page closes.
-    fn leave(&mut self, res: StoryResult, tone: i32) {
+    fn leave(&mut self, res: StoryResult) {
         if self.state == StoryState::Items {
             self.apply(2);
             self.leaving = Some(res);
             self.state = StoryState::Leaving;
-            self.tones.push(tone);
         }
     }
 
@@ -654,6 +682,130 @@ impl StoryMenu {
     pub fn bar(&self) -> (usize, f32, u32) {
         let anim = 1 + self.cursor;
         (anim, self.anims[3][anim].t, 5 + 3 * self.cursor as u32)
+    }
+}
+
+/// The dialog box (page 22, `FUN_0008b31c`, base `FUN_0008a534`, vtable 0x193F50) in its yes/no form (kind 4, with
+/// group 0 texts 12 はい and 13 いいえ, which sets +0x90): sprite file ID14057 (`FUN_0008a2ec`), anim 0 the box, 1 the
+/// "!" icon, 5 the cursor bar; its texts sit on anims 8, 9 and 10 (segments 13, 14, 15: the message, はい, いいえ),
+/// size 16, centred (`FUN_0008d684`). The screen behind is whitened (`FUN_0008a6dc`: a 480 × 272 rectangle,
+/// 0xC0FFFFFF) and the button bar shows ○ 決定 ✕ 戻る while it is open (`FUN_0008b160`).
+pub const DIALOG_FILE: u32 = 14057;
+/// Its tables (`FUN_0008ae14`, `FUN_0008af20`): 29 rows of 20 bytes.
+const DIALOG_OPEN: (usize, usize) = (0x178970, 29);
+const DIALOG_CLOSE: (usize, usize) = (0x178C90, 29);
+/// The texts' anchors: (anim, segment id) for the message, はい and いいえ (`FUN_0008e120`).
+pub const DIALOG_TEXTS: [(usize, u32); 3] = [(8, 13), (9, 14), (10, 15)];
+/// The text size (`FUN_00021828(16.0)`).
+pub const DIALOG_SIZE: f32 = 16.0;
+
+/// What the dialog box does (its state +0x84, `FUN_0008cff4`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DialogState {
+    /// 2: the open table playing (tone 3 as it starts)
+    Opening,
+    /// 4: choosing
+    Choosing,
+    /// 5: the close table playing; then `answer`
+    Closing,
+}
+
+/// A yes/no dialog box.
+pub struct Dialog {
+    /// ID14057's animations
+    pub anims: Vec<Anim>,
+    pub state: DialogState,
+    /// 0 はい, 1 いいえ; it starts on いいえ: the open call's cursor word is 1 for both callers (`FUN_000954c0`'s
+    /// argument in the main menu's quit, the template's third word in the story's `FUN_00019124`)
+    pub cursor: usize,
+    /// once closed: true for はい
+    pub answer: Option<bool>,
+    /// `es_s_sys` tones to play
+    pub tones: Vec<i32>,
+    /// はい's tone: the row's sound (4 in the story's template 0x175B78), else 1 (`FUN_0008ac50`)
+    yes_tone: i32,
+    close: Vec<(usize, Play)>,
+    chosen: Option<bool>,
+}
+
+impl Dialog {
+    /// The dialog as it opens (`FUN_0008d214`, `FUN_0008ae14`), with tone 3.
+    pub fn new(eboot: &[u8], yes_tone: i32) -> Dialog {
+        let mut d = Dialog {
+            // the tables reach anim 38; ID14057's further anims, if any, are hidden (`FUN_00093958`)
+            anims: vec![Anim::default(); 39],
+            state: DialogState::Opening,
+            cursor: 1,
+            answer: None,
+            tones: vec![3],
+            yes_tone,
+            close: rows(eboot, DIALOG_CLOSE.0, DIALOG_CLOSE.1, 20),
+            chosen: None,
+        };
+        let mut open = rows(eboot, DIALOG_OPEN.0, DIALOG_OPEN.1, 20);
+        // the "!" icon's row: mode 4 when +0x98 is set, as both the story list and the main menu set it, else 1
+        if let Some(r) = open.iter_mut().find(|r| r.0 == 1) {
+            r.1 = Play::Once(Some((0.0, 10.0)));
+        }
+        d.apply(&open);
+        d
+    }
+
+    /// `FUN_00093958`: the rows' anims as they say, the others hidden.
+    fn apply(&mut self, rows: &[(usize, Play)]) {
+        for (i, a) in self.anims.iter_mut().enumerate() {
+            a.set(rows.iter().find(|r| r.0 == i).map_or(Play::Hidden, |r| r.1));
+        }
+    }
+
+    /// One frame. `len` is each anim's length.
+    pub fn step(&mut self, len: impl Fn(usize) -> f32) {
+        for a in &mut self.anims {
+            a.step();
+        }
+        let done = self.anims.iter().enumerate().all(|(i, a)| a.done(len(i)));
+        match self.state {
+            DialogState::Opening if done => self.state = DialogState::Choosing,
+            DialogState::Closing if done => self.answer = self.chosen,
+            _ => {}
+        }
+    }
+
+    /// ↑ / ↓ (`FUN_0008ab50`, `FUN_0008abcc`): the cursor wraps over the two rows, with tone 0.
+    pub fn move_cursor(&mut self) {
+        if self.state == DialogState::Choosing {
+            self.cursor = 1 - self.cursor;
+            self.tones.push(0);
+        }
+    }
+
+    /// ○ (`FUN_0008ac50`): はい with its tone; いいえ with tone 2 and counted as cancelled (`FUN_0008a91c`).
+    pub fn confirm(&mut self) {
+        let yes = self.cursor == 0;
+        self.close(yes, if yes { self.yes_tone } else { 2 });
+    }
+
+    /// ✕ (`FUN_0008ad68`): cancelled, with tone 2.
+    pub fn cancel(&mut self) {
+        self.close(false, 2);
+    }
+
+    /// The close table (`FUN_0008a7f4`, `FUN_0008af20`). shortcut: the game closes the box when the sequence asks
+    /// (vt+0x1D4); the engine closes it as soon as it is answered, until that call is read
+    fn close(&mut self, yes: bool, tone: i32) {
+        if self.state == DialogState::Choosing {
+            let close = std::mem::take(&mut self.close);
+            self.apply(&close);
+            self.chosen = Some(yes);
+            self.state = DialogState::Closing;
+            self.tones.push(tone);
+        }
+    }
+
+    /// Where the cursor bar (anim 5) goes: down by the chosen row's anchor's y (`FUN_0008d524`: anim cursor + 9,
+    /// segment cursor + 14). As (anim, segment id).
+    pub fn bar(&self) -> (usize, u32) {
+        (9 + self.cursor, 14 + self.cursor as u32)
     }
 }
 
@@ -805,14 +957,83 @@ mod tests {
         assert_eq!(m.anims[2][1].play, Play::Once(Some((110.0, 115.0))));
         m.move_cursor(true);
         m.move_cursor(true);
-        m.confirm();
+        // ○ asks (the dialog); はい leaves
+        assert!(m.confirm());
+        assert_eq!(m.state, StoryState::Items);
+        m.play();
         // input is not taken while leaving
         m.cancel();
+        assert!(!m.confirm());
         for _ in 0..9 {
             m.step(len);
         }
         assert_eq!(m.result, Some(StoryResult::Story(1)));
         assert_eq!(m.tones, [0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn dialog_flow() {
+        // the game's rows, shortened: the box and icon 0-10 once, the cursor bar too, a text anchor unseen
+        let row = |a: i32, m: i32, f: f32, t: f32| {
+            [
+                a.to_le_bytes(),
+                m.to_le_bytes(),
+                f.to_le_bytes(),
+                t.to_le_bytes(),
+                [0; 4],
+            ]
+            .concat()
+        };
+        let mut d = vec![0u8; 0x17A000];
+        for (addr, from, to) in [(DIALOG_OPEN.0, 0.0, 10.0), (DIALOG_CLOSE.0, 110.0, 119.0)] {
+            let rows: Vec<u8> = [(0, 4), (1, 0), (5, 4), (8, 5)]
+                .iter()
+                .flat_map(|&(a, m)| {
+                    row(
+                        a,
+                        if addr == DIALOG_CLOSE.0 && m == 0 {
+                            4
+                        } else {
+                            m
+                        },
+                        from,
+                        to,
+                    )
+                })
+                .collect();
+            d[addr + 0xC0..addr + 0xC0 + rows.len()].copy_from_slice(&rows);
+        }
+        let len = |_| 300.0;
+        let mut b = Dialog::new(&d, 4);
+        // the "!" icon plays though its row says mode 0; the text anchor plays unseen
+        assert!(b.anims[1].shown() && !b.anims[8].shown());
+        assert_eq!((b.cursor, b.bar()), (1, (10, 15)));
+        b.move_cursor();
+        assert_eq!(b.cursor, 1);
+        for _ in 0..10 {
+            b.step(len);
+        }
+        assert_eq!(b.state, DialogState::Choosing);
+        // ↓ wraps to はい; ○ answers yes after the close table's 9 frames
+        b.move_cursor();
+        b.confirm();
+        b.cancel();
+        for _ in 0..8 {
+            b.step(len);
+        }
+        assert_eq!(b.answer, None);
+        b.step(len);
+        assert_eq!((b.answer, b.tones.as_slice()), (Some(true), &[3, 0, 4][..]));
+        // いいえ is a no, with tone 2
+        let mut b = Dialog::new(&d, 4);
+        for _ in 0..10 {
+            b.step(len);
+        }
+        b.confirm();
+        for _ in 0..9 {
+            b.step(len);
+        }
+        assert_eq!((b.answer, b.tones.as_slice()), (Some(false), &[3, 2][..]));
     }
 
     #[test]

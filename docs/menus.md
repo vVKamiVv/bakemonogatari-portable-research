@@ -58,7 +58,7 @@ for `addiu` / `ori` from `$zero` with an immediate in the menu files' range, ID1
 | 1, the title | `FUN_000a720c` | ID14157 |
 | 2, the main menu | `FUN_00098fd8` | ID14197, 14199, 14201, 14203 (loaded by `FUN_0009922c`) |
 | 13, the story list | `FUN_000a5af8` | ID14147, 14149, 14151, 14145 (loaded by `FUN_000a5c5c`) |
-| 22, the dialog box | `FUN_0008b31c` (base `FUN_0008a534`) | its files are held by `DAT_001788a0`, not yet read |
+| 22, the dialog box | `FUN_0008b31c` (base `FUN_0008a534`) | ID14057 (`FUN_0008a2ec`, held by `DAT_001788a0`) |
 
 The other pages' files: ID14125 (page 0), ID14087–14091 (page 3, エクストラ), ID14061–14067 (page 4), and more
 pages up to 0x1D, not yet matched one by one.
@@ -166,6 +166,30 @@ icon's width + 6. The icons' widths come from their rects (`FUN_0002b928`): 16 f
 anim 12's point (`FUN_0002b830`, index 13) counts from 1. Alignment 1 is taken as right and bottom: that matches two
 captures (test 75) to about a pixel.
 
+## The dialog box (page 22)
+
+Yes/no questions are page 22 of a second menu manager ("dialog_manager", `DAT_00179344`, `FUN_000950f4`), opened
+with a template (`FUN_00095574`, or `FUN_000954c0` with the same fields as arguments, read): {kind, rows, cursor,
+which cursor block, button bar, …, "!" icon, voice}. Each row is 6 words {group, text id, text pointer, ?, grey,
+tone}. The story list's template (0x175B78) and the main menu's quit (`FUN_0009a8c8`) are both kind 4: the message
+(the story's "<name>を開始します。\nよろしいですか？", or group 1 text 26, タイトルに戻ります…), はい (group 0 text 12)
+and いいえ (13); with those two rows the page sets +0x90, which turns いいえ into a cancel (`FUN_0008a91c`).
+
+| What | Where |
+|---|---|
+| File | ID14057 (`FUN_0008a2ec`): anim 0 the box, 1 the "!" icon, 5 the cursor bar; anims 8–38 are text anchors |
+| Texts | rows 0–2 on anims 8, 9, 10, segments 13, 14, 15 (`FUN_0008e120`); size 16, alignment 2 (`FUN_0008d684`); a grey row is 0x808080 |
+| Open | tone 3 (`FUN_0008cff4`), then table 0x178970 (`FUN_0008ae14`): 29 rows of 20 bytes {anim, mode, from, to, ?} (`FUN_00093958`), frames 0–10, the anchors in mode 5 (played, not drawn); the "!" icon's row has mode 4 when the template's icon word is set, else 1 |
+| Cursor | starts on row 2 (いいえ, the template's cursor 1); ↑/↓ wrap with tone 0 (`FUN_0008ab50`, `FUN_0008abcc`); the bar (anim 5) moves down to anim 9 + cursor's segment 14 + cursor (`FUN_0008d524`) |
+| ○ | `FUN_0008ac50`: the row's tone (4 for the story's はい), else tone 1; いいえ (with +0x90) tone 2 |
+| ✕ | `FUN_0008ad68`: cancelled, tone 2 |
+| Close | table 0x178C90 (`FUN_0008af20`): frames 110–119 (`FUN_0008a7f4`, called through vt+0x1D4) |
+| Draw | `FUN_0008a6dc`: a 480 × 272 rectangle of 0xC0FFFFFF (the page behind whitened), the box, the texts, then the button bar |
+| Button bar | ○ 決定 ✕ 戻る while it shows; the page's own buttons come back after (`FUN_0008b160`, `FUN_0008b2c8`) |
+
+The voice 0x3A plays as the box opens when the template's voice word is set (the main menu's quit); not in the
+engine. The other 13 kinds (+0x80: other row counts and layouts, a list of 7) are not yet read.
+
 ## The story list (page 13)
 
 ストーリーモード leads to sequence 11 ("SEQ SINGLE STORY", `FUN_00018a64`). It opens page 13 (`FUN_00018bcc`; after
@@ -207,8 +231,9 @@ title's segment 5 + 3n (table 0x17A390, `FUN_000a6310`). The description is grou
 ## In the engine
 
 `engine/src/menu.rs` holds the page player (`menu::Play`, `menu::Anim`), the title page (`menu::Title`), the main
-menu page (`menu::MainMenu`), the story list (`menu::StoryMenu`) and the button bar's layout (`menu::bar_layout`); the
-window code in `engine/src/main.rs` (`TitleScreen`, `MainScreen`, `StoryScreen`, `bar_draws`) draws them. The
+menu page (`menu::MainMenu`), the story list (`menu::StoryMenu`), the yes/no dialog (`menu::Dialog`) and the button
+bar's layout (`menu::bar_layout`); the window code in `engine/src/main.rs` (`TitleScreen`, `MainScreen`,
+`StoryScreen`, `dialog_draws`, `bar_draws`) draws them. The
 window's start (`--menu`, or no option) opens the title first: Enter is START, ↑/↓ choose, Z is ○, Esc ends the
 program. はじめから plays the tutorial's match (`--battle 0:0`; the game's new game also has the tutorial's story
 scene and dialogs, not there yet); つづきから and データインストール open the main menu (port-only: the game loads the
@@ -216,13 +241,17 @@ save first, and the engine has no saves). The title never goes to the logo when 
 (`menu::MainMenu`) plays the game's tables from the EBOOT: ←/→ choose, Z is ○, V is ✕, Esc ends the program.
 シングルモード opens its column; ストーリーモード opens the story list, and フリー対戦モード goes to the engine's
 start screen (port-only: character select is not there yet). The other items are refused (`not in the engine yet` is
-printed). ✕ at the items goes back to the title at once (the game asks first). The story list: ←/→ choose, Z is ○,
-V is ✕, X is △ (refused: 暦語録選択 is not there yet). ○ plays the story's first battle at once (`--battle n:0`; the
-game asks first and then runs sequence 21), and after that match the story list comes back on that story
-(port-only: the game goes on to the story's next battle). With no saves, all six stories are open and none is new or
-ranked. Every page plays its `es_s_sys` tones (not yet heard: tests 74 and 75 ran silent). The main menu and the story
-list draw the button bar. The description's rows are placed as fitted to a capture (test 74); the "new" marks, the
-wallpaper, the dialogs and the navigator's voices are not drawn or played.
+printed). ✕ at the items asks タイトルに戻ります… in the yes/no dialog, and はい goes back to the title. The story
+list: ←/→ choose, Z is ○, V is ✕, X is △ (refused: 暦語録選択 is not there yet). ○ asks "…を開始します。
+よろしいですか？", and はい plays the story's first battle (`--battle n:0`; the game runs sequence 21 there); after that
+match the story list comes back on that story (port-only: the game goes on to the story's next battle). The dialog
+(`menu::Dialog`, `dialog_draws`): ↑/↓ choose, Z is ○, V is ✕. With no saves, all six stories are open and none is new or
+ranked. Every page plays its `es_s_sys` tones (not yet heard: tests 74–76 ran silent). The main menu and the story
+list draw the button bar. Centred texts (the descriptions, the dialog's) are placed by one rule fitted to captures
+(`text_block`: rows left-aligned in a block centred on the anchor, 1.5 × size apart); it puts the story list's
+one-row description within 1 pixel and two-row texts about 3–4 pixels high, so the main menu's descriptions sit
+3.5 pixels higher than test 74's fit. The "new" marks, the wallpaper, the first-visit dialogs and the navigator's
+voices are not drawn or played.
 
 The engine steps the pages 30 times a second, the game's rate read above; not yet measured for the menus.
 
@@ -231,4 +260,6 @@ game's within about 1 level, the idle main menu within 2–3 and the opened シ�
 choices, the cursor bars' places and the animations in motion were not compared. Test 75: the idle story list on the
 tutorial matches a capture within about 2 levels above the band (the capture's save had only two stories open, so
 the other four titles differ), its description and skyline within a few pixels, and both bars' labels and icons
-within about a pixel. Moving, leaving and the other stories were not compared.
+within about a pixel. Moving, leaving and the other stories were not compared. Test 76: the story's dialog over the
+list matches a capture within about 4 levels over the box, its message about 3 pixels high; the flows (the quit
+dialog's いいえ, the story's ✕ and はい) ran as read.

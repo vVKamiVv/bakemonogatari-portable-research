@@ -2378,17 +2378,33 @@ mod window {
         texts: Vec<String>,
         /// system text group 0 (ID14267): the button bar's labels
         labels: Vec<String>,
+        /// the quit dialog and its message, while it shows
+        dialog: Option<(menu::Dialog, String)>,
         /// as the title's
         start: Option<Instant>,
         steps: u32,
     }
 
-    /// The description's size and centre (`FUN_0009f474`: size 14, on ID14203's segment 1 at (240, 220)). Its rows
-    /// are left-aligned in a block centred there, 21 pixels apart: fitted to a capture of the game's main menu
-    /// (test 74; the code's alignment value 2 is not yet read).
+    /// The description's size and centre (`FUN_0009f474`: size 14, on ID14203's segment 1 at (240, 220)), drawn as
+    /// `text_block`.
     const DESC_SIZE: f32 = 14.0;
     const DESC_AT: [f32; 2] = [240.0, 220.0];
-    const DESC_PITCH: f32 = 21.0;
+
+    /// One frame of a page's dialog, its tones handed to the page's.
+    fn step_dialog(dialog: &mut Option<(menu::Dialog, String)>, ama: &sprite::Ama, tones: &mut Vec<i32>) {
+        if let Some((d, _)) = dialog {
+            d.step(|i| ama.len(i));
+            tones.append(&mut d.tones);
+        }
+    }
+
+    /// A closed dialog's answer (true for はい); the dialog is gone after.
+    fn take_answer(dialog: &mut Option<(menu::Dialog, String)>) -> Option<bool> {
+        let yes = dialog.as_ref()?.0.answer?;
+        *dialog = None;
+        println!("dialog: {}", if yes { "yes" } else { "no" });
+        Some(yes)
+    }
 
     impl MainScreen {
         fn new(data: &Data) -> MainScreen {
@@ -2399,8 +2415,18 @@ mod window {
                 hud: Hud::default(),
                 texts: strings(&data.file(14266)),
                 labels: strings(&data.file(14267)),
+                dialog: None,
                 start: None,
                 steps: 0,
+            }
+        }
+
+        /// ✕: at the items, the quit dialog (group 1 text 26, タイトルに戻ります…; はい's tone 1).
+        fn cancel(&mut self, data: &Data) {
+            if self.page.cancel() {
+                let message = self.texts.get(26).cloned().unwrap_or_default();
+                self.dialog = Some((menu::Dialog::new(&data.registry.0, 1), message));
+                println!("dialog");
             }
         }
 
@@ -2412,9 +2438,15 @@ mod window {
             }
             let start = *self.start.get_or_insert_with(Instant::now);
             let now = (start.elapsed().as_secs_f32() * 30.0) as u32;
+            self.hud.load(data, r, menu::DIALOG_FILE);
             let items = &self.hud.files[&menu::MAIN_FILES[3]].0;
+            let boxes = &self.hud.files[&menu::DIALOG_FILE].0;
             for _ in self.steps..now {
                 self.page.step(|i| items.len(i));
+                step_dialog(&mut self.dialog, boxes, &mut self.page.tones);
+            }
+            if take_answer(&mut self.dialog) == Some(true) {
+                self.page.quit();
             }
             self.steps = self.steps.max(now);
             let mut out = vec![];
@@ -2437,25 +2469,93 @@ mod window {
                 let set = HUD_SET + id as usize;
                 sprite_draws(ama, sizes, set, i, a.t, HUD_LAYER, at, &mut out);
             }
-            if let Some(text) = self.page.text().and_then(|i| self.texts.get(i)).cloned() {
-                let rows: Vec<&str> = text.lines().collect();
-                // each row's width, from its texture (made on the first call)
-                let widths: Vec<f32> = rows
-                    .iter()
-                    .map(|row| {
-                        self.hud.text(data, r, row, false, DESC_SIZE, [0.0; 2], &mut vec![]);
-                        self.hud.texts[&(row.to_string(), false)].1 as f32 * DESC_SIZE / 24.0
-                    })
-                    .collect();
-                let left = DESC_AT[0] - widths.iter().fold(0.0f32, |a, &w| a.max(w)) / 2.0;
-                let top = DESC_AT[1] - DESC_PITCH * rows.len() as f32 / 2.0;
-                for (k, row) in rows.iter().enumerate() {
-                    let at = [left + widths[k] / 2.0, top + DESC_PITCH * (k + 1) as f32];
-                    self.hud.text(data, r, row, false, DESC_SIZE, at, &mut out);
-                }
+            if let Some(text) = self.page.text().and_then(|i| self.texts.get(i)) {
+                text_block(&mut self.hud, data, r, text, DESC_SIZE, DESC_AT, &mut out);
+            }
+            if let Some((d, message)) = &self.dialog {
+                dialog_draws(&mut self.hud, data, r, d, message, &self.labels, &mut out);
             }
             bar_draws(&mut self.hud, data, r, &self.labels, &menu::MAIN_BAR, &mut out);
             out
+        }
+    }
+
+    /// A text's width on screen at `size`: its texture's, less the 2-pixel pad on each side (`pgf::Font::line`),
+    /// fitted to test 75's captures.
+    fn text_width(hud: &mut Hud, data: &Data, r: &mut render::Renderer, text: &str, size: f32) -> f32 {
+        hud.text(data, r, text, false, size, [0.0; 2], &mut vec![]);
+        (hud.texts[&(text.to_string(), false)].1 as f32 - 4.0) * size / 24.0
+    }
+
+    /// A text drawn as the menus' centred texts (alignment 2): its rows left-aligned in a block centred on
+    /// `centre`, 1.5 × `size` apart, the block `size` + 1.5 × `size` per further row high. shortcut: fitted to
+    /// captures, the story list's one-row description within 1 pixel, two-row texts (the dialog's message, test 76;
+    /// the main menu's descriptions, test 74) about 3–4 pixels high; until the code's layout (`FUN_00021628`) is read
+    #[allow(clippy::too_many_arguments)]
+    fn text_block(
+        hud: &mut Hud,
+        data: &Data,
+        r: &mut render::Renderer,
+        text: &str,
+        size: f32,
+        centre: [f32; 2],
+        out: &mut Vec<SpriteDraw>,
+    ) {
+        let rows: Vec<&str> = text.lines().collect();
+        let widths: Vec<f32> = rows.iter().map(|row| text_width(hud, data, r, row, size)).collect();
+        let left = centre[0] - widths.iter().fold(0.0f32, |a, &w| a.max(w)) / 2.0;
+        let pitch = 1.5 * size;
+        let top = centre[1] - (size + pitch * (rows.len().max(1) - 1) as f32) / 2.0;
+        for (k, row) in rows.iter().enumerate() {
+            let at = [left + widths[k] / 2.0, top + size + pitch * k as f32];
+            hud.text(data, r, row, false, size, at, out);
+        }
+    }
+
+    /// The yes/no dialog (`menu::Dialog`) over a page: the page whitened (0xC0FFFFFF over the whole screen,
+    /// `FUN_0008a6dc`), the box's anims (the cursor bar moved down to its row), the message, はい and いいえ.
+    fn dialog_draws(
+        hud: &mut Hud,
+        data: &Data,
+        r: &mut render::Renderer,
+        d: &menu::Dialog,
+        message: &str,
+        labels: &[String],
+        out: &mut Vec<SpriteDraw>,
+    ) {
+        let vert = |x: f32, y: f32| Vertex {
+            pos: [x / 240.0 - 1.0, 1.0 - y / 136.0, 0.0],
+            nrm: [0.0; 3],
+            uv: [0.0; 2],
+            col: [1.0, 1.0, 1.0, 192.0 / 255.0],
+        };
+        let q = [vert(0.0, 0.0), vert(0.0, 272.0), vert(480.0, 0.0), vert(480.0, 272.0)];
+        out.push(([0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec(), None, false, HUD_LAYER, [0.0; 4]));
+        let id = menu::DIALOG_FILE;
+        hud.load(data, r, id);
+        let (ama, sizes) = &hud.files[&id];
+        let set = HUD_SET + id as usize;
+        for (i, a) in d.anims.iter().enumerate() {
+            if !a.shown() {
+                continue;
+            }
+            let at = if i == 5 {
+                let (anim, seg) = d.bar();
+                [0.0, ama.node_pos(anim, d.anims[anim].t, seg).map_or(0.0, |p| p[1])]
+            } else {
+                [0.0; 2]
+            };
+            sprite_draws(ama, sizes, set, i, a.t, HUD_LAYER, at, out);
+        }
+        // the texts show once the box is open (`FUN_0008e120` draws from state 2; shortcut: from the start of
+        // its open table, until the text's fade is read)
+        let anchors: Vec<[f32; 2]> = menu::DIALOG_TEXTS
+            .iter()
+            .map(|&(anim, seg)| ama.node_pos(anim, d.anims[anim].t, seg).unwrap_or([240.0, 136.0]))
+            .collect();
+        let rows = [message, labels.get(12).map_or("はい", |s| s.as_str()), labels.get(13).map_or("いいえ", |s| s.as_str())];
+        for (text, at) in rows.into_iter().zip(anchors) {
+            text_block(hud, data, r, text, menu::DIALOG_SIZE, at, out);
         }
     }
 
@@ -2479,14 +2579,7 @@ mod window {
             .map(|&(_, l)| labels.get(ids[l] as usize).map_or("", |s| s.as_str()))
             .collect();
         let size = menu::BAR_SIZE;
-        let label_w: Vec<f32> = texts
-            .iter()
-            .map(|t| {
-                hud.text(data, r, t, false, size, [0.0; 2], &mut vec![]);
-                // without the texture's 2-pixel pad on each side (`pgf::Font::line`): fitted to test 75's captures
-                (hud.texts[&(t.to_string(), false)].1 as f32 - 4.0) * size / 24.0
-            })
-            .collect();
+        let label_w: Vec<f32> = texts.iter().map(|t| text_width(hud, data, r, t, size)).collect();
         let (ama, sizes) = &hud.files[&id];
         // an icon's width: its quad's (`FUN_0002b928` reads the node's rect)
         let icon_w: Vec<f32> = buttons
@@ -2519,6 +2612,8 @@ mod window {
         /// system text groups 1 (the descriptions) and 0 (the bar's labels)
         texts: Vec<String>,
         labels: Vec<String>,
+        /// the dialog before a story and its message, while it shows
+        dialog: Option<(menu::Dialog, String)>,
         start: Option<Instant>,
         steps: u32,
     }
@@ -2535,8 +2630,20 @@ mod window {
                 hud: Hud::default(),
                 texts: strings(&data.file(14266)),
                 labels: strings(&data.file(14267)),
+                dialog: None,
                 start: None,
                 steps: 0,
+            }
+        }
+
+        /// ○: the dialog "<the story's name>を開始します。\nよろしいですか？" (group 0 text 103 + the story, then group
+        /// 1 text 255; `FUN_0001909c`), はい's tone 4 (template 0x175B78).
+        fn confirm(&mut self, data: &Data) {
+            if self.page.confirm() {
+                let name = self.labels.get(103 + self.page.cursor).map_or("", |s| s.as_str());
+                let ask = self.texts.get(255).map_or("", |s| s.as_str());
+                self.dialog = Some((menu::Dialog::new(&data.registry.0, 4), format!("{name}{ask}")));
+                println!("dialog");
             }
         }
 
@@ -2548,10 +2655,16 @@ mod window {
             }
             let start = *self.start.get_or_insert_with(Instant::now);
             let now = (start.elapsed().as_secs_f32() * 30.0) as u32;
+            self.hud.load(data, r, menu::DIALOG_FILE);
             let files = &self.hud.files;
             for _ in self.steps..now {
                 self.page
                     .step(|w, i| files[&menu::STORY_FILES[w]].0.len(i));
+                let boxes = &files[&menu::DIALOG_FILE].0;
+                step_dialog(&mut self.dialog, boxes, &mut self.page.tones);
+            }
+            if take_answer(&mut self.dialog) == Some(true) {
+                self.page.play();
             }
             self.steps = self.steps.max(now);
             let mut out = vec![];
@@ -2576,10 +2689,17 @@ mod window {
                 .node_pos(0, self.page.anims[2][0].t, 1)
                 .unwrap_or([240.0, 220.0]);
             if let Some(text) = self.texts.get(self.page.text()) {
-                let at = [x, y + STORY_DESC_SIZE / 2.0];
-                self.hud.text(data, r, text, false, STORY_DESC_SIZE, at, &mut out);
+                text_block(&mut self.hud, data, r, text, STORY_DESC_SIZE, [x, y], &mut out);
             }
-            bar_draws(&mut self.hud, data, r, &self.labels, &menu::STORY_BAR, &mut out);
+            // while the dialog shows, the bar is its ○ 決定 ✕ 戻る (`FUN_0008b160`), drawn over it
+            let buttons: &[(usize, usize)] = match &self.dialog {
+                Some((d, message)) => {
+                    dialog_draws(&mut self.hud, data, r, d, message, &self.labels, &mut out);
+                    &menu::MAIN_BAR
+                }
+                None => &menu::STORY_BAR,
+            };
+            bar_draws(&mut self.hud, data, r, &self.labels, buttons, &mut out);
             out
         }
     }
@@ -2720,6 +2840,24 @@ mod window {
                 }
                 return;
             }
+            // a dialog over the main menu or the story list: ↑/↓ choose, Z is ○, V is ✕
+            let dialog = match (&mut self.main, &mut self.story) {
+                (Some(m), _) => m.dialog.as_mut(),
+                (_, Some(s)) => s.dialog.as_mut(),
+                _ => None,
+            };
+            if let Some((d, _)) = dialog {
+                if down {
+                    match k {
+                        KeyCode::ArrowUp | KeyCode::ArrowDown => d.move_cursor(),
+                        KeyCode::KeyZ => d.confirm(),
+                        KeyCode::KeyV => d.cancel(),
+                        KeyCode::Escape => el.exit(),
+                        _ => {}
+                    }
+                }
+                return;
+            }
             // the main menu: ←/→ choose, Z is ○, V is ✕
             if let Some(m) = &mut self.main {
                 if down {
@@ -2732,7 +2870,7 @@ mod window {
                                 println!("not in the engine yet: main menu item {}", m.page.cursor);
                             }
                         }
-                        KeyCode::KeyV => m.page.cancel(),
+                        KeyCode::KeyV => m.cancel(self.data),
                         KeyCode::Escape => el.exit(),
                         _ => {}
                     }
@@ -2746,7 +2884,7 @@ mod window {
                         KeyCode::ArrowLeft | KeyCode::ArrowRight => {
                             s.page.move_cursor(k == KeyCode::ArrowLeft)
                         }
-                        KeyCode::KeyZ => s.page.confirm(),
+                        KeyCode::KeyZ => s.confirm(self.data),
                         KeyCode::KeyV => s.page.cancel(),
                         KeyCode::KeyX => println!("not in the engine yet: 暦語録選択"),
                         KeyCode::Escape => el.exit(),

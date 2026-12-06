@@ -192,7 +192,7 @@ checked. An item leaves this list once a test settles it. The open research ques
   Check: in the test PPSSPP, log the title page's anim 1 frame against the emulator's frame count over a few
   seconds.
 - **The menus' tones.** The title, the main menu and the story list play `es_s_sys` tones (`FUN_00006c4c(DAT_00174fb8, 0, id)`,
-  read). Tests 74 and 75 ran with `--background`, so none was heard, and none was compared with the game's. Check: the
+  read). Tests 74–76 ran with `--background`, so none was heard, and none was compared with the game's. Check: the
   window run with sound and test 53's breakpoint on `FUN_00006c4c` on the game's title, main menu and story list.
 - **The end of a played-once animation.** A page's animation played to its own end (the title's START flash, anim
   2) ends, in the engine, at its root node's first segment's length (`sprite::Ama::len`). The game asks the
@@ -202,10 +202,12 @@ checked. An item leaves this list once a test settles it. The open research ques
   "press START button" screen (the logo within about 1 level). The choices, the cursor bar's place on each choice
   and the bar's 200–210 exit were not compared with the game (no capture of them). Check: capture the game's title
   after START, with the cursor on each choice, and compare with the engine's.
-- **The main menu's description text.** Its rows are drawn left-aligned in a block centred on (240, 220), 21
-  pixels apart, fitted to a capture (test 74). The code's alignment value (2, `FUN_00021860` / `FUN_00021890`) and
-  line pitch are not yet read; the second row starts about 7 pixels right of the game's and the game's glyphs are a
-  little bolder and closer. Check: read `FUN_00021628`'s layout, or compare more descriptions.
+- **Centred text placement.** The main menu's descriptions, the story list's and the dialog's texts are drawn by
+  one rule fitted to captures (`text_block`: rows left-aligned in a block centred on the anchor, 1.5 × size apart).
+  It puts the story list's one-row description within 1 pixel, but two-row texts about 3–4 pixels high (the dialog's
+  message, test 76; the main menu's descriptions now sit 3.5 pixels above test 74's fit). The code's alignment value
+  (2, `FUN_00021860` / `FUN_00021890`) and layout are not yet read; the main menu's second row starts about 7 pixels
+  right of the game's and the game's glyphs are a little bolder and closer. Check: read `FUN_00021628`'s layout.
 - **The main menu against the game, beyond two captures.** Test 74 compared the idle main menu and the opened
   シングルモード with captures. Not compared: the intro (frames 0–11), the cursor bar on other items, the closing
   and leaving animations, and the description of each item. Check: capture the game's main menu on each item and
@@ -234,12 +236,18 @@ checked. An item leaves this list once a test settles it. The open research ques
 - **The stories without a save.** The engine opens all six stories and marks none new or ranked (no saves). Which
   stories a new game opens (`FUN_000c6e78`) is not yet read. Check: read `FUN_000c6e78` and `FUN_000c6a7c`, or open
   the story list in the test PPSSPP right after the tutorial.
-- **What follows a story.** ○ on a story plays its first battle at once and comes back to the story list after it.
-  The game asks first (the dialog, below) and then runs sequence 21 (next battle) with setup +0x24 = −1, which is
-  not yet read; the story's scenes before and between battles are not played. Test 75 left the story's match with
-  Esc; leaving it with Z once it is over takes the same path but was not run. Tone 1 of ○ may be cut short when the
-  match's BGM starts about 9 frames later (`Output::stop`), as on the title's はじめから. Check: read sequence 21
-  (`FUN_00017040`) and the story sequence 12 (`FUN_00018924`).
+- **What follows a story.** はい in the story's dialog plays its first battle and comes back to the story list after
+  it. The game runs sequence 21 (next battle) with setup +0x24 = −1 there, which is not yet read; the story's
+  scenes before and between battles are not played. Test 75 left the story's match with Esc; leaving it with Z once
+  it is over takes the same path but was not run. はい's tone 4 may be cut short when the match's BGM starts about
+  18 frames later (the dialog's close table, then the page's leave table; `Output::stop`), as on the title's
+  はじめから. Check: read sequence 21 (`FUN_00017040`) and the story sequence 12 (`FUN_00018924`).
+- **The dialog box against the game.** Test 76 compared one frame of the story's dialog, on いいえ, with a capture.
+  Not compared: its opening and closing, the cursor on はい, the main menu's quit dialog. The engine closes the box
+  as soon as it is answered (the game when the sequence calls vt+0x1D4, not read). It draws its texts at full
+  strength from the start of the open table (`FUN_0008e120` draws them from state 2, the open table); whether the
+  game fades them in is not yet read. The voice 0x3A of the quit dialog is not played. Check:
+  capture the game's dialogs opening, on はい, and closing.
 - **The button bar's text.** The labels are right- and bottom-aligned on y 270, read as alignment 1; each label's
   width is its texture's less the 2-pixel pad on each side, fitted to two captures (test 75), not read from the text
   object (+0x10 × 0x108 + 0x2C). The engine draws the bar on the main menu and the story list whenever they show;
@@ -255,11 +263,9 @@ Open research questions, one line each; the details are in each document's own s
 - What the title starts with `FUN_0007a784(0, 0, 0)`: entry 109 of category 1 (`DAT_00175328`) and entry 108
   (`DAT_00176540`), from the tables at 0x151FB0 and 0x1521F0; the engine plays no sound on the title
   ([menus.md](menus.md#the-title-page-1)).
-- The main menu's "new" marks' tests (`FUN_000a676c`, `FUN_00091b44`); which file each navigator voice id plays (`FUN_000ca10c`); the quit dialog's box
-  (`FUN_000954c0`) ([menus.md](menus.md#the-main-menu-page-2)).
-- The dialog box (page 22, `FUN_0008b31c`, base `FUN_0008a534`): its 14 kinds (+0x80), its files (held by
-  `DAT_001788a0`), its layout and input; the story list and the main menu's quit both open it
-  ([menus.md](menus.md#the-story-list-page-13)).
+- The main menu's "new" marks' tests (`FUN_000a676c`, `FUN_00091b44`); which file each navigator voice id plays
+  (`FUN_000ca10c`) ([menus.md](menus.md#the-main-menu-page-2)).
+- The dialog box's other 13 kinds (+0x80) and the fifth word of its table rows ([menus.md](menus.md#the-dialog-box-page-22)).
 - The story list's navigator voice (vt+0x9C with 0x66 + the story) and the stories' progress and rank words
   (`DAT_00176320` + 0x20 and + 0x38) ([menus.md](menus.md#the-story-list-page-13)).
 - What the word at `DAT_00176320` + 8 holds: when it is set, sequence 24 (the first tutorial) goes straight on to
