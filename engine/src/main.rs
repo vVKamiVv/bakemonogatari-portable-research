@@ -2096,7 +2096,7 @@ mod window {
                     }
                     Ok(Ev::End(won)) => {
                         println!(
-                            "match over {}-{}: Z goes back to the start screen",
+                            "match over {}-{}: Z goes on (the start screen, or a story's list)",
                             won[0], won[1]
                         );
                         self.over = Some((won, Instant::now()));
@@ -2378,8 +2378,8 @@ mod window {
         texts: Vec<String>,
         /// system text group 0 (ID14267): the button bar's labels
         labels: Vec<String>,
-        /// the quit dialog and its message, while it shows
-        dialog: Option<(menu::Dialog, String)>,
+        /// the quit dialog and its texts, while it shows
+        dialog: Option<(menu::Dialog, Vec<String>)>,
         /// as the title's
         start: Option<Instant>,
         steps: u32,
@@ -2391,7 +2391,7 @@ mod window {
     const DESC_AT: [f32; 2] = [240.0, 220.0];
 
     /// One frame of a page's dialog, its tones handed to the page's.
-    fn step_dialog(dialog: &mut Option<(menu::Dialog, String)>, ama: &sprite::Ama, tones: &mut Vec<i32>) {
+    fn step_dialog(dialog: &mut Option<(menu::Dialog, Vec<String>)>, ama: &sprite::Ama, tones: &mut Vec<i32>) {
         if let Some((d, _)) = dialog {
             d.step(|i| ama.len(i));
             tones.append(&mut d.tones);
@@ -2399,7 +2399,7 @@ mod window {
     }
 
     /// A closed dialog's answer (true for はい); the dialog is gone after.
-    fn take_answer(dialog: &mut Option<(menu::Dialog, String)>) -> Option<bool> {
+    fn take_answer(dialog: &mut Option<(menu::Dialog, Vec<String>)>) -> Option<bool> {
         let yes = dialog.as_ref()?.0.answer?;
         *dialog = None;
         println!("dialog: {}", if yes { "yes" } else { "no" });
@@ -2425,7 +2425,7 @@ mod window {
         fn cancel(&mut self, data: &Data) {
             if self.page.cancel() {
                 let message = self.texts.get(26).cloned().unwrap_or_default();
-                self.dialog = Some((menu::Dialog::new(&data.registry.0, 1), message));
+                self.dialog = Some((menu::Dialog::new(&data.registry.0, 1), yes_no(message, &self.labels)));
                 println!("dialog");
             }
         }
@@ -2472,8 +2472,8 @@ mod window {
             if let Some(text) = self.page.text().and_then(|i| self.texts.get(i)) {
                 text_block(&mut self.hud, data, r, text, DESC_SIZE, DESC_AT, &mut out);
             }
-            if let Some((d, message)) = &self.dialog {
-                dialog_draws(&mut self.hud, data, r, d, message, &self.labels, &mut out);
+            if let Some((d, texts)) = &self.dialog {
+                dialog_draws(&mut self.hud, data, r, d, texts, &mut out);
             }
             bar_draws(&mut self.hud, data, r, &self.labels, &menu::MAIN_BAR, &mut out);
             out
@@ -2512,15 +2512,20 @@ mod window {
         }
     }
 
-    /// The yes/no dialog (`menu::Dialog`) over a page: the page whitened (0xC0FFFFFF over the whole screen,
-    /// `FUN_0008a6dc`), the box's anims (the cursor bar moved down to its row), the message, はい and いいえ.
+    /// A yes/no dialog's texts: the message, はい and いいえ (system text group 0, texts 12 and 13).
+    fn yes_no(message: String, labels: &[String]) -> Vec<String> {
+        let label = |i: usize, s: &str| labels.get(i).cloned().unwrap_or_else(|| s.to_string());
+        vec![message, label(12, "はい"), label(13, "いいえ")]
+    }
+
+    /// A dialog (`menu::Dialog`) over a page: the page whitened (0xC0FFFFFF over the whole screen,
+    /// `FUN_0008a6dc`), the box's anims (the cursor bar moved down to its row) and its texts on their anchors.
     fn dialog_draws(
         hud: &mut Hud,
         data: &Data,
         r: &mut render::Renderer,
         d: &menu::Dialog,
-        message: &str,
-        labels: &[String],
+        texts: &[String],
         out: &mut Vec<SpriteDraw>,
     ) {
         let vert = |x: f32, y: f32| Vertex {
@@ -2549,12 +2554,12 @@ mod window {
         }
         // the texts show once the box is open (`FUN_0008e120` draws from state 2; shortcut: from the start of
         // its open table, until the text's fade is read)
-        let anchors: Vec<[f32; 2]> = menu::DIALOG_TEXTS
+        let anchors: Vec<[f32; 2]> = d
+            .texts
             .iter()
             .map(|&(anim, seg)| ama.node_pos(anim, d.anims[anim].t, seg).unwrap_or([240.0, 136.0]))
             .collect();
-        let rows = [message, labels.get(12).map_or("はい", |s| s.as_str()), labels.get(13).map_or("いいえ", |s| s.as_str())];
-        for (text, at) in rows.into_iter().zip(anchors) {
+        for (text, at) in texts.iter().zip(anchors) {
             text_block(hud, data, r, text, menu::DIALOG_SIZE, at, out);
         }
     }
@@ -2612,8 +2617,8 @@ mod window {
         /// system text groups 1 (the descriptions) and 0 (the bar's labels)
         texts: Vec<String>,
         labels: Vec<String>,
-        /// the dialog before a story and its message, while it shows
-        dialog: Option<(menu::Dialog, String)>,
+        /// the dialog before a story and its texts, while it shows
+        dialog: Option<(menu::Dialog, Vec<String>)>,
         start: Option<Instant>,
         steps: u32,
     }
@@ -2642,7 +2647,8 @@ mod window {
             if self.page.confirm() {
                 let name = self.labels.get(103 + self.page.cursor).map_or("", |s| s.as_str());
                 let ask = self.texts.get(255).map_or("", |s| s.as_str());
-                self.dialog = Some((menu::Dialog::new(&data.registry.0, 4), format!("{name}{ask}")));
+                let texts = yes_no(format!("{name}{ask}"), &self.labels);
+                self.dialog = Some((menu::Dialog::new(&data.registry.0, 4), texts));
                 println!("dialog");
             }
         }
@@ -2693,14 +2699,134 @@ mod window {
             }
             // while the dialog shows, the bar is its ○ 決定 ✕ 戻る (`FUN_0008b160`), drawn over it
             let buttons: &[(usize, usize)] = match &self.dialog {
-                Some((d, message)) => {
-                    dialog_draws(&mut self.hud, data, r, d, message, &self.labels, &mut out);
+                Some((d, texts)) => {
+                    dialog_draws(&mut self.hud, data, r, d, texts, &mut out);
                     &menu::MAIN_BAR
                 }
                 None => &menu::STORY_BAR,
             };
             bar_draws(&mut self.hud, data, r, &self.labels, buttons, &mut out);
             out
+        }
+    }
+
+    /// Where a story match's end leads (`FUN_00047df8`).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Next {
+        /// the story's battle (chapter, battle): the next after a win (sequence 21, `FUN_000170f8`, battle + 1),
+        /// the same again after a loss (state 2)
+        Battle(usize, usize),
+        /// the story list on that story (sequence 11)
+        Story(usize),
+        /// the main menu (sequence 4)
+        Main,
+    }
+
+    /// The list's row taken after the story battle `at`, as (chapter, battle) (`FUN_00047df8`). A win in chapter 0
+    /// or in a chapter's battle 3 ends the story: the main menu whatever the row. Rows 0 and 1 play on (port-only:
+    /// row 1's deck edit, sequence 22, is not in the engine, so it plays on as row 0); row 2 the story list, row 3
+    /// the main menu.
+    fn decide((c, b): (usize, usize), won: bool, row: usize) -> Next {
+        if won && (c == 0 || b == 3) {
+            return Next::Main;
+        }
+        match row {
+            0 | 1 => Next::Battle(c, if won { b + 1 } else { b }),
+            2 => Next::Story(c),
+            _ => Next::Main,
+        }
+    }
+
+    #[test]
+    fn decide_after_battle() {
+        assert_eq!(decide((1, 0), true, 0), Next::Battle(1, 1));
+        assert_eq!(decide((1, 2), false, 1), Next::Battle(1, 2));
+        assert_eq!(decide((1, 3), true, 2), Next::Main);
+        assert_eq!(decide((0, 0), true, 0), Next::Main);
+        assert_eq!(decide((0, 0), false, 0), Next::Battle(0, 0));
+        assert_eq!(decide((2, 1), false, 2), Next::Story(2));
+        assert_eq!(decide((2, 1), true, 3), Next::Main);
+    }
+
+    /// After a story match: the list of what next (a 4-row dialog, `FUN_00046dd0`), and the yes/no before leaving
+    /// the story (`FUN_00047ac4`), over the battle's last frame; stepped 30 times a second as the title.
+    /// shortcut: the game shows its own result screens first; the engine's 勝利 / 敗北 stands in for them
+    struct After {
+        /// the battle played, as (chapter, battle), and whether side 0 won
+        at: (usize, usize),
+        won: bool,
+        /// system text groups 1 (the rows, the confirms) and 0 (はい, いいえ, the bar's labels)
+        texts: Vec<String>,
+        labels: Vec<String>,
+        /// the dialog showing and its texts; `row` is the list's row its yes/no confirms, if it is one
+        dialog: Option<(menu::Dialog, Vec<String>)>,
+        row: Option<usize>,
+        tones: Vec<i32>,
+        start: Instant,
+        steps: u32,
+        /// once decided
+        next: Option<Next>,
+    }
+
+    impl After {
+        fn new(data: &Data, at: (usize, usize), won: bool) -> After {
+            let mut a = After {
+                at,
+                won,
+                texts: strings(&data.file(14266)),
+                labels: strings(&data.file(14267)),
+                dialog: None,
+                row: None,
+                tones: vec![],
+                start: Instant::now(),
+                steps: 0,
+                next: None,
+            };
+            a.list(data);
+            a
+        }
+
+        /// The list (group 1): won 0xB0 次へ, 0xB1 語録選択して次へ; lost 0xB4 再戦する, 0xB5 語録選択して再戦する;
+        /// then 0xB2 ストーリーセレクトへ戻る, 0xB3 メインメニューに戻る.
+        fn list(&mut self, data: &Data) {
+            let ids = if self.won { [0xB0, 0xB1, 0xB2, 0xB3] } else { [0xB4, 0xB5, 0xB2, 0xB3] };
+            let rows = ids.map(|i| self.texts.get(i).cloned().unwrap_or_default());
+            self.dialog = Some((menu::Dialog::list(&data.registry.0), rows.to_vec()));
+            self.row = None;
+            println!("after battle: {}", if self.won { "won" } else { "lost" });
+        }
+
+        /// Steps to now: a list's row 2 or 3 asks first (group 1 texts 0xB7 and 0xB8, はい's tone 4, `FUN_00047ac4`);
+        /// いいえ opens the list again (state 0xF, `FUN_000471c0`). Then the dialog, the button bar (○ 決定 for the
+        /// list, as its open call's fifth word is 0; ○ 決定 ✕ 戻る for the yes/no, `FUN_0008b160`).
+        fn draws(&mut self, hud: &mut Hud, data: &Data, r: &mut render::Renderer, out: &mut Vec<SpriteDraw>) {
+            hud.load(data, r, menu::DIALOG_FILE);
+            let now = (self.start.elapsed().as_secs_f32() * 30.0) as u32;
+            let boxes = &hud.files[&menu::DIALOG_FILE].0;
+            for _ in self.steps..now {
+                step_dialog(&mut self.dialog, boxes, &mut self.tones);
+            }
+            self.steps = self.steps.max(now);
+            let cursor = self.dialog.as_ref().map_or(0, |d| d.0.cursor);
+            match (take_answer(&mut self.dialog), self.row) {
+                (Some(_), None) if cursor >= 2 => {
+                    let message = self.texts.get(0xB5 + cursor).cloned().unwrap_or_default();
+                    let texts = yes_no(message, &self.labels);
+                    self.dialog = Some((menu::Dialog::new(&data.registry.0, 4), texts));
+                    self.row = Some(cursor);
+                    println!("dialog");
+                }
+                (Some(_), None) => self.next = Some(decide(self.at, self.won, cursor)),
+                (Some(true), Some(row)) => self.next = Some(decide(self.at, self.won, row)),
+                (Some(false), Some(_)) => self.list(data),
+                (None, _) => {}
+            }
+            let Some((d, texts)) = &self.dialog else {
+                return;
+            };
+            dialog_draws(hud, data, r, d, texts, out);
+            let buttons: &[(usize, usize)] = if self.row.is_some() { &menu::MAIN_BAR } else { &[(0, 0)] };
+            bar_draws(hud, data, r, &self.labels, buttons, out);
         }
     }
 
@@ -2774,8 +2900,9 @@ mod window {
         main: Option<MainScreen>,
         /// the game's story list, from the main menu's ストーリーモード
         story: Option<StoryScreen>,
-        /// the story a match was started from: the story list comes back after it
-        story_back: Option<usize>,
+        /// the story battle a match was started from, as (chapter, battle), and the list after it
+        story_back: Option<(usize, usize)>,
+        after: Option<After>,
         /// the sound device; silent with --background
         sound: Option<audio::Output>,
         state: Option<(
@@ -2849,7 +2976,7 @@ mod window {
             if let Some((d, _)) = dialog {
                 if down {
                     match k {
-                        KeyCode::ArrowUp | KeyCode::ArrowDown => d.move_cursor(),
+                        KeyCode::ArrowUp | KeyCode::ArrowDown => d.move_cursor(k == KeyCode::ArrowDown),
                         KeyCode::KeyZ => d.confirm(),
                         KeyCode::KeyV => d.cancel(),
                         KeyCode::Escape => el.exit(),
@@ -2894,11 +3021,32 @@ mod window {
                 return;
             }
             if let Some(l) = &mut self.live {
-                // Esc leaves the match; once it is over, Z goes back to the start screen
+                // the list after a story match: ↑/↓ choose, Z is ○ (V is ignored, `Dialog::cancel`); no key reaches the match
+                // until its choice has been taken, so a press between the answer and the next frame is not lost
+                if let Some(a) = &mut self.after {
+                    if let (true, Some((d, _))) = (down, &mut a.dialog) {
+                        match k {
+                            KeyCode::ArrowUp | KeyCode::ArrowDown => d.move_cursor(k == KeyCode::ArrowDown),
+                            KeyCode::KeyZ => d.confirm(),
+                            KeyCode::KeyV => d.cancel(),
+                            KeyCode::Escape => el.exit(),
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
+                // Esc leaves the match; once it is over, Z goes back to the start screen, or after a story's match
+                // opens the list of what next
                 // Z counts after a second of the result, so a Z still mashed for the last prompt does not skip it
                 let done = l
                     .over
                     .is_some_and(|(_, t)| t.elapsed().as_secs_f32() >= 1.0);
+                if let (true, true, KeyCode::KeyZ, Some(at), Some((won, _))) =
+                    (down, done, k, self.story_back, l.over)
+                {
+                    self.after = Some(After::new(self.data, at, won[0] > won[1]));
+                    return;
+                }
                 let leave = down && (k == KeyCode::Escape || (done && k == KeyCode::KeyZ));
                 if !leave {
                     if l.over.is_none() {
@@ -2908,9 +3056,9 @@ mod window {
                 }
                 // the battle thread ends at its next wait (left)
                 self.live = None;
-                // a story's match goes back to the story list, on that story (sequence 11 opened after a battle,
-                // `FUN_00018bcc`). port-only: the game goes on to the story's next battle (sequence 21)
-                if let Some(c) = self.story_back.take() {
+                // Esc from a story's match goes back to the story list, on that story (sequence 11 opened after a
+                // battle, `FUN_00018bcc`; port-only: the game has no leaving a match)
+                if let Some((c, _)) = self.story_back.take() {
                     self.story = Some(StoryScreen::new(self.data, c));
                     return self.reload();
                 }
@@ -2974,11 +3122,30 @@ mod window {
                         let arg = format!("{c}:0");
                         println!("battle {arg}");
                         self.live = Some(start(&self.args, self.data, &arg));
-                        self.story_back = Some(c);
+                        self.story_back = Some((c, 0));
                         self.reload();
                     }
                     menu::StoryResult::Back => self.main = Some(MainScreen::new(self.data)),
                 }
+            }
+            // the list after a story match has decided: the story's next battle (or the same again), the story list
+            // or the main menu
+            if let Some(next) = self.after.as_ref().and_then(|a| a.next) {
+                self.after = None;
+                self.live = None;
+                self.story_back = None;
+                println!("after battle: {next:?}");
+                match next {
+                    Next::Battle(c, b) => {
+                        let arg = format!("{c}:{b}");
+                        println!("battle {arg}");
+                        self.live = Some(start(&self.args, self.data, &arg));
+                        self.story_back = Some((c, b));
+                    }
+                    Next::Story(c) => self.story = Some(StoryScreen::new(self.data, c)),
+                    Next::Main => self.main = Some(MainScreen::new(self.data)),
+                }
+                self.reload();
             }
             let Some((win, surface, r, scene, t0)) = &mut self.state else {
                 return;
@@ -3010,6 +3177,9 @@ mod window {
             if let Some(s) = &mut self.story {
                 sys.append(&mut s.page.tones);
             }
+            if let Some(a) = &mut self.after {
+                sys.append(&mut a.tones);
+            }
             let sys = sys.into_iter().map(scene::Sound::Sys);
             for s in scene.player.sounds.drain(..).chain(tones).chain(sys) {
                 if let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
@@ -3033,6 +3203,9 @@ mod window {
             let mut sprites = scene.sprites(self.data, r, f);
             if let Some(l) = &mut self.live {
                 sprites.extend(l.hud(self.data, r));
+                if let Some(a) = &mut self.after {
+                    a.draws(&mut l.hud, self.data, r, &mut sprites);
+                }
             } else if let Some(t) = &mut self.title {
                 sprites.extend(t.draws(self.data, r));
             } else if let Some(m) = &mut self.main {
@@ -3156,6 +3329,7 @@ mod window {
             main: None,
             story: None,
             story_back: None,
+            after: None,
             sound: None,
             state: None,
         };

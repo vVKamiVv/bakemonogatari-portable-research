@@ -41,8 +41,14 @@ Main menu (the game's own)
 
 Story list (the game's own)
     Left / Right   choose a story
-    Z              play it (circle): asks first, then its first battle; the story list comes back after it
+    Z              play it (circle): asks first, then its first battle
     V              back to the main menu (cross)
+    Esc            quit
+
+After a story's battle (the game's own list)
+    Up / Down      choose: the next battle (or the same again after a loss), back to the story list,
+                   or back to the main menu
+    Z              choose it (circle); the last two ask first
     Esc            quit
 
 Yes / no questions (the game's own)
@@ -65,16 +71,16 @@ Your turn
 Button prompts (specials and combos)
     Z circle   X square   C triangle   V cross   A L   S R   A and S together L + R
 
-Esc leaves a match. When a match is over, Z goes back to the start screen (or to the story list, after
-a story's match).
+Esc leaves a match. When a match is over, Z goes back to the start screen, or after a story's match
+opens the list of what next.
 
 
 Not in this version
 -------------------
 
-The story's talk parts, the next battle after a story's first, the game's menus past the story
-list (character select, options and the rest), saves, the battle end scenes, the tutorial's lessons, and your
-own counter to the computer's special.
+The story's talk parts, the deck editor (its rows in the list after a battle play on as the first
+row), the game's menus past the story list (character select, options and the rest), saves, the battle
+end scenes, the tutorial's lessons, and your own counter to the computer's special.
 Other gaps and what is not yet checked against the game are listed in the source repository's docs:
 docs/release.md and docs/open-checks.md.
 

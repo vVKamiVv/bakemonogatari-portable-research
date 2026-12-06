@@ -236,12 +236,26 @@ checked. An item leaves this list once a test settles it. The open research ques
 - **The stories without a save.** The engine opens all six stories and marks none new or ranked (no saves). Which
   stories a new game opens (`FUN_000c6e78`) is not yet read. Check: read `FUN_000c6e78` and `FUN_000c6a7c`, or open
   the story list in the test PPSSPP right after the tutorial.
-- **What follows a story.** はい in the story's dialog plays its first battle and comes back to the story list after
-  it. The game runs sequence 21 (next battle) with setup +0x24 = −1 there, which is not yet read; the story's
-  scenes before and between battles are not played. Test 75 left the story's match with Esc; leaving it with Z once
-  it is over takes the same path but was not run. はい's tone 4 may be cut short when the match's BGM starts about
-  18 frames later (the dialog's close table, then the page's leave table; `Output::stop`), as on the title's
-  はじめから. Check: read sequence 21 (`FUN_00017040`) and the story sequence 12 (`FUN_00018924`).
+- **The story's scenes.** The story's scenes before and between battles are not played; the story sequence 12
+  (`FUN_00018924`) is not yet read. はい's tone 4 may be cut short when the match's BGM starts about 18 frames later
+  (the dialog's close table, then the page's leave table; `Output::stop`), as on the title's はじめから. Check: read
+  `FUN_00018924`, and listen to the story's はい with sound on.
+- **The list after a story battle against the game.** The engine draws it (dialog kind 9) from the decoded anchors
+  and the shared tables, over the battle's last frame with the "!" icon and the bar's ○ 決定 only; none of it was
+  compared with a capture. Test 77 ran it after two won battles: 次へ, the main menu's confirm answered いいえ, and
+  the story list's confirm answered はい. Not run: the list after a loss (再戦する, the same battle again) and the
+  main menu's はい; both are covered by the unit test `decide_after_battle` only. The game shows its result screens
+  first, which the engine does not (its 勝利 / 敗北 stands in, and shows faintly through the list's box, test 77),
+  and fades out before the next sequence (`FUN_00097270(0.2, 1)`), not done. Check: capture the game's list after a
+  won and a lost story battle, and the screens before it; lose a story battle in the engine and take 再戦する.
+- **✕ on the list after a story battle.** The game closes the list on ✕ too (`FUN_0008ad68` refuses only kinds 0
+  and 2), and `FUN_00047ac4` then reads the cursor's row without a check seen, so ✕ may act as ○; the engine ignores
+  ✕ there. Check: press ✕ on the list in the test PPSSPP.
+- **The end of a chapter.** A win in a chapter's battle 3 or in the tutorial goes to the main menu whatever the row
+  (`FUN_00047df8`; read, not run: test 77 played battles 0 and 1 only). The engine takes the same path; what the
+  game shows before (an ending scene, a rank) is not yet read. Check: win a chapter's last battle in the test PPSSPP.
+- **The player's deck in chapters 1–5.** Sequence 21 takes side 0's deck from the save there (`FUN_0002ece0`); the
+  engine, with no saves, gives the new game's deck for that character. Check: compare once saves are read.
 - **The dialog box against the game.** Test 76 compared one frame of the story's dialog, on いいえ, with a capture.
   Not compared: its opening and closing, the cursor on はい, the main menu's quit dialog. The engine closes the box
   as soon as it is answered (the game when the sequence calls vt+0x1D4, not read). It draws its texts at full
@@ -265,7 +279,10 @@ Open research questions, one line each; the details are in each document's own s
   ([menus.md](menus.md#the-title-page-1)).
 - The main menu's "new" marks' tests (`FUN_000a676c`, `FUN_00091b44`); which file each navigator voice id plays
   (`FUN_000ca10c`) ([menus.md](menus.md#the-main-menu-page-2)).
-- The dialog box's other 13 kinds (+0x80) and the fifth word of its table rows ([menus.md](menus.md#the-dialog-box-page-22)).
+- The dialog box's other 11 kinds (+0x80; kinds 4 and 9 are read, kind 8's anchors too) and the fifth word of its
+  table rows ([menus.md](menus.md#the-dialog-box-page-22)).
+- What the battle end does after ✕ on its list, and the result screens before the list (states before 0xF of the
+  battle's end, `FUN_00046dd0` and the functions near it) ([menus.md](menus.md#after-a-story-battle)).
 - The story list's navigator voice (vt+0x9C with 0x66 + the story) and the stories' progress and rank words
   (`DAT_00176320` + 0x20 and + 0x38) ([menus.md](menus.md#the-story-list-page-13)).
 - What the word at `DAT_00176320` + 8 holds: when it is set, sequence 24 (the first tutorial) goes straight on to

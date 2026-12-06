@@ -694,8 +694,10 @@ pub const DIALOG_FILE: u32 = 14057;
 /// Its tables (`FUN_0008ae14`, `FUN_0008af20`): 29 rows of 20 bytes.
 const DIALOG_OPEN: (usize, usize) = (0x178970, 29);
 const DIALOG_CLOSE: (usize, usize) = (0x178C90, 29);
-/// The texts' anchors: (anim, segment id) for the message, はい and いいえ (`FUN_0008e120`).
-pub const DIALOG_TEXTS: [(usize, u32); 3] = [(8, 13), (9, 14), (10, 15)];
+/// The texts' anchors (`FUN_0008e120`), as (anim, segment id): the yes/no form's message, はい and いいえ (kind 4)
+const YES_NO_TEXTS: [(usize, u32); 3] = [(8, 13), (9, 14), (10, 15)];
+/// and the 4-row list's rows (kind 9, no message; the battle end's choices, `FUN_00046dd0`).
+const LIST_TEXTS: [(usize, u32); 4] = [(19, 24), (20, 25), (21, 26), (22, 27)];
 /// The text size (`FUN_00021828(16.0)`).
 pub const DIALOG_SIZE: f32 = 16.0;
 
@@ -710,16 +712,22 @@ pub enum DialogState {
     Closing,
 }
 
-/// A yes/no dialog box.
+/// A dialog box: yes/no (kind 4) or a list of 4 rows (kind 9). Both play the same tables (`FUN_0008ae14` takes
+/// one table for kinds 3-11); the kind only picks the texts' anchors and the rows.
 pub struct Dialog {
     /// ID14057's animations
     pub anims: Vec<Anim>,
     pub state: DialogState,
-    /// 0 はい, 1 いいえ; it starts on いいえ: the open call's cursor word is 1 for both callers (`FUN_000954c0`'s
-    /// argument in the main menu's quit, the template's third word in the story's `FUN_00019124`)
+    /// the row: for yes/no 0 はい, 1 いいえ, and it starts on いいえ (the open call's cursor word is 1 for every
+    /// yes/no caller read: `FUN_000954c0`'s argument in the main menu's quit and the battle end's `FUN_00047ac4`,
+    /// the template's third word in the story's `FUN_00019124`); the list starts on row 0 (`FUN_00046dd0`)
     pub cursor: usize,
-    /// once closed: true for はい
+    /// once closed: true for はい, or for a list's row (the row is `cursor`)
     pub answer: Option<bool>,
+    /// the texts' anchors (anim, segment id): the message's, if any, then the rows'
+    pub texts: &'static [(usize, u32)],
+    rows: usize,
+    list: bool,
     /// `es_s_sys` tones to play
     pub tones: Vec<i32>,
     /// はい's tone: the row's sound (4 in the story's template 0x175B78), else 1 (`FUN_0008ac50`)
@@ -729,21 +737,35 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    /// The dialog as it opens (`FUN_0008d214`, `FUN_0008ae14`), with tone 3.
+    /// The yes/no dialog as it opens (`FUN_0008d214`, `FUN_0008ae14`), with tone 3.
     pub fn new(eboot: &[u8], yes_tone: i32) -> Dialog {
+        Dialog::open(eboot, &YES_NO_TEXTS, 1, yes_tone)
+    }
+
+    /// The 4-row list as it opens; a row's tone is 1 (its sixth word is 0, `FUN_0008ac50`).
+    pub fn list(eboot: &[u8]) -> Dialog {
+        Dialog::open(eboot, &LIST_TEXTS, 0, 1)
+    }
+
+    fn open(eboot: &[u8], texts: &'static [(usize, u32)], cursor: usize, yes_tone: i32) -> Dialog {
+        let list = texts.len() == LIST_TEXTS.len();
         let mut d = Dialog {
             // the tables reach anim 38; ID14057's further anims, if any, are hidden (`FUN_00093958`)
             anims: vec![Anim::default(); 39],
             state: DialogState::Opening,
-            cursor: 1,
+            cursor,
             answer: None,
+            texts,
+            rows: if list { 4 } else { 2 },
+            list,
             tones: vec![3],
             yes_tone,
             close: rows(eboot, DIALOG_CLOSE.0, DIALOG_CLOSE.1, 20),
             chosen: None,
         };
         let mut open = rows(eboot, DIALOG_OPEN.0, DIALOG_OPEN.1, 20);
-        // the "!" icon's row: mode 4 when +0x98 is set, as both the story list and the main menu set it, else 1
+        // the "!" icon's row: mode 4 when +0x98 is set, else 1; the open call always sets it (`FUN_0008a7a0`
+        // passes 1 as the eighth word, `FUN_0008d214` stores it)
         if let Some(r) = open.iter_mut().find(|r| r.0 == 1) {
             r.1 = Play::Once(Some((0.0, 10.0)));
         }
@@ -771,23 +793,27 @@ impl Dialog {
         }
     }
 
-    /// ↑ / ↓ (`FUN_0008ab50`, `FUN_0008abcc`): the cursor wraps over the two rows, with tone 0.
-    pub fn move_cursor(&mut self) {
+    /// ↑ / ↓ (`FUN_0008ab50`, `FUN_0008abcc`): the cursor wraps over the rows, with tone 0.
+    pub fn move_cursor(&mut self, down: bool) {
         if self.state == DialogState::Choosing {
-            self.cursor = 1 - self.cursor;
+            self.cursor = (self.cursor + if down { 1 } else { self.rows - 1 }) % self.rows;
             self.tones.push(0);
         }
     }
 
-    /// ○ (`FUN_0008ac50`): はい with its tone; いいえ with tone 2 and counted as cancelled (`FUN_0008a91c`).
+    /// ○ (`FUN_0008ac50`): はい or a list's row with its tone; いいえ with tone 2 and counted as cancelled
+    /// (`FUN_0008a91c`).
     pub fn confirm(&mut self) {
-        let yes = self.cursor == 0;
+        let yes = self.list || self.cursor == 0;
         self.close(yes, if yes { self.yes_tone } else { 2 });
     }
 
-    /// ✕ (`FUN_0008ad68`): cancelled, with tone 2.
+    /// ✕ (`FUN_0008ad68`): cancelled, with tone 2. shortcut: a list ignores ✕; the game closes it too, and what the
+    /// battle end does then is not yet known (`FUN_00047ac4` reads the cursor's row without a check seen)
     pub fn cancel(&mut self) {
-        self.close(false, 2);
+        if !self.list {
+            self.close(false, 2);
+        }
     }
 
     /// The close table (`FUN_0008a7f4`, `FUN_0008af20`). shortcut: the game closes the box when the sequence asks
@@ -802,10 +828,10 @@ impl Dialog {
         }
     }
 
-    /// Where the cursor bar (anim 5) goes: down by the chosen row's anchor's y (`FUN_0008d524`: anim cursor + 9,
-    /// segment cursor + 14). As (anim, segment id).
+    /// Where the cursor bar (anim 5) goes: down by the chosen row's anchor's y (`FUN_0008d524`: yes/no anim
+    /// cursor + 9, segment cursor + 14; the list anim cursor + 19, segment cursor + 24). As (anim, segment id).
     pub fn bar(&self) -> (usize, u32) {
-        (9 + self.cursor, 14 + self.cursor as u32)
+        self.texts[self.texts.len() - self.rows + self.cursor]
     }
 }
 
@@ -1008,14 +1034,14 @@ mod tests {
         // the "!" icon plays though its row says mode 0; the text anchor plays unseen
         assert!(b.anims[1].shown() && !b.anims[8].shown());
         assert_eq!((b.cursor, b.bar()), (1, (10, 15)));
-        b.move_cursor();
+        b.move_cursor(true);
         assert_eq!(b.cursor, 1);
         for _ in 0..10 {
             b.step(len);
         }
         assert_eq!(b.state, DialogState::Choosing);
         // ↓ wraps to はい; ○ answers yes after the close table's 9 frames
-        b.move_cursor();
+        b.move_cursor(true);
         b.confirm();
         b.cancel();
         for _ in 0..8 {
@@ -1034,6 +1060,23 @@ mod tests {
             b.step(len);
         }
         assert_eq!((b.answer, b.tones.as_slice()), (Some(false), &[3, 2][..]));
+        // the list: from row 0, ↑ wraps to row 3, ✕ is ignored, ○ answers the row with tone 1
+        let mut b = Dialog::list(&d);
+        assert_eq!((b.cursor, b.bar(), b.anims[1].shown()), (0, (19, 24), true));
+        for _ in 0..10 {
+            b.step(len);
+        }
+        b.move_cursor(false);
+        b.cancel();
+        assert_eq!((b.cursor, b.state), (3, DialogState::Choosing));
+        b.confirm();
+        for _ in 0..9 {
+            b.step(len);
+        }
+        assert_eq!(
+            (b.answer, b.bar(), b.tones.as_slice()),
+            (Some(true), (22, 27), &[3, 0, 1][..])
+        );
     }
 
     #[test]

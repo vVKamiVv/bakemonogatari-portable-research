@@ -170,7 +170,8 @@ captures (test 75) to about a pixel.
 
 Yes/no questions are page 22 of a second menu manager ("dialog_manager", `DAT_00179344`, `FUN_000950f4`), opened
 with a template (`FUN_00095574`, or `FUN_000954c0` with the same fields as arguments, read): {kind, rows, cursor,
-which cursor block, button bar, …, "!" icon, voice}. Each row is 6 words {group, text id, text pointer, ?, grey,
+which cursor block, button bar, …, "!" icon, voice}. `FUN_000954c0` sets the last two words to 1 for every call
+(`FUN_0008a7a0`; read). Each row is 6 words {group, text id, text pointer, ?, grey,
 tone}. The story list's template (0x175B78) and the main menu's quit (`FUN_0009a8c8`) are both kind 4: the message
 (the story's "<name>を開始します。\nよろしいですか？", or group 1 text 26, タイトルに戻ります…), はい (group 0 text 12)
 and いいえ (13); with those two rows the page sets +0x90, which turns いいえ into a cancel (`FUN_0008a91c`).
@@ -187,8 +188,17 @@ and いいえ (13); with those two rows the page sets +0x90, which turns いい�
 | Draw | `FUN_0008a6dc`: a 480 × 272 rectangle of 0xC0FFFFFF (the page behind whitened), the box, the texts, then the button bar |
 | Button bar | ○ 決定 ✕ 戻る while it shows; the page's own buttons come back after (`FUN_0008b160`, `FUN_0008b2c8`) |
 
-The voice 0x3A plays as the box opens when the template's voice word is set (the main menu's quit); not in the
-engine. The other 13 kinds (+0x80: other row counts and layouts, a list of 7) are not yet read.
+The voice 0x3A plays as the box opens for a yes/no (+0x90) whose template's voice word is set (`FUN_0008cff4`).
+Every `FUN_000954c0` call sets it, so the main menu's quit and the battle end's confirms play it (read, not heard);
+for the story's template (0x175B78, opened through `FUN_00095574`) the word is not yet read. Not in the engine.
+
+Kind 9 is a list of 4 rows with no message, used after a story battle ([below](#after-a-story-battle)). It plays the
+same open and close tables (`FUN_0008ae14` and `FUN_0008af20` take one table for kinds 3–11). Its rows sit on anims
+19–22, segments 24–27, and the cursor bar moves to anim 19 + cursor's segment 24 + cursor (`FUN_0008e120`,
+`FUN_0008d524`). The battle end opens it with the cursor on row 0 and a button bar word of 0, so the bar shows only
+○ 決定 (`FUN_0008b160`). ✕ closes it too (`FUN_0008ad68` refuses only kinds 0 and 2); what the battle end does then is
+not yet known. Kind 8 is a list of 3 rows (anims 16–18, segments 21–23). The other 11 kinds (+0x80: other row counts
+and layouts, a list of 7) are not yet read.
 
 ## The story list (page 13)
 
@@ -228,12 +238,42 @@ others hidden). The cursor's title is held on frame 120, the others on 20, and t
 title's segment 5 + 3n (table 0x17A390, `FUN_000a6310`). The description is group 1 text 260 + n ("…です。"), size
 20, centred on ID14151 anim 0's segment 1 (`FUN_000a67c0`).
 
+## After a story battle
+
+The battle sequence (5, `FUN_0001280c`) ends in `FUN_00012bd0`, which asks for the sequence held in `DAT_001764b8` +
+0xC. Before that, the battle's end shows a list (`FUN_00046dd0`; group 1 texts; read). In a story (setup mode 2) it
+is a dialog of kind 9:
+
+| Result | Rows |
+|---|---|
+| Won | 0xB0 次へ, 0xB1 語録選択して次へ, 0xB2 ストーリーセレクトへ戻る, 0xB3 メインメニューに戻る |
+| Lost | 0xB4 再戦する, 0xB5 語録選択して再戦する, 0xB2, 0xB3 |
+| Lost, an extra battle | 0xB4, 0xB5, 0xB6 エクストラ選択に戻る, 0xB3 |
+
+Free battles (mode 0) and net battles (mode 1) show lists of 3 rows instead (kind 8: 0xA4–0xA6, 0xAA–0xAC). Rows 2
+and 3 ask first, in a yes/no dialog (`FUN_00047ac4`): group 1 texts 0xB7 and 0xB8 in a story, 0xBA and 0xB9 in an
+extra battle; はい's tone 4, the cursor on いいえ. いいえ opens the list again (state 0xF, `FUN_000471c0`). Then
+`FUN_00047df8` picks the next sequence:
+
+- A win in chapter 0, in an extra battle or in a chapter's battle 3 (its last) goes to the main menu (4), whatever
+  the row.
+- Row 0: after a win, sequence 21 (next battle); after a loss, the same battle again (state 2).
+- Row 1: sequence 22 (story edit deck), with `DAT_00175BC8` = 2 after a win, or 3 and setup +0x24 (the battle) − 1
+  after a loss.
+- Row 2: the story list (11), or the extra list (13) after an extra battle.
+- Row 3: the main menu (4).
+
+Sequence 21 ("SEQ NEXT BATTLE", update `FUN_000170f8`; read): in a story (setup +0x20 = −1) it adds 1 to the battle
+(+0x24), copies that battle's setup from the EBOOT and the decks, then starts sequence 5
+([battle-flow.md](battle-flow.md#battle-setups)). The story list's はい sets the battle to −1 first, so the story's
+first battle is battle 0. An extra battle (+0x20 set) reads its setup from the other table.
+
 ## In the engine
 
 `engine/src/menu.rs` holds the page player (`menu::Play`, `menu::Anim`), the title page (`menu::Title`), the main
-menu page (`menu::MainMenu`), the story list (`menu::StoryMenu`), the yes/no dialog (`menu::Dialog`) and the button
-bar's layout (`menu::bar_layout`); the window code in `engine/src/main.rs` (`TitleScreen`, `MainScreen`,
-`StoryScreen`, `dialog_draws`, `bar_draws`) draws them. The
+menu page (`menu::MainMenu`), the story list (`menu::StoryMenu`), the dialog (`menu::Dialog`: yes/no, or the list of
+4 rows) and the button bar's layout (`menu::bar_layout`); the window code in `engine/src/main.rs` (`TitleScreen`,
+`MainScreen`, `StoryScreen`, `After`, `dialog_draws`, `bar_draws`) draws them. The
 window's start (`--menu`, or no option) opens the title first: Enter is START, ↑/↓ choose, Z is ○, Esc ends the
 program. はじめから plays the tutorial's match (`--battle 0:0`; the game's new game also has the tutorial's story
 scene and dialogs, not there yet); つづきから and データインストール open the main menu (port-only: the game loads the
@@ -243,9 +283,15 @@ save first, and the engine has no saves). The title never goes to the logo when 
 start screen (port-only: character select is not there yet). The other items are refused (`not in the engine yet` is
 printed). ✕ at the items asks タイトルに戻ります… in the yes/no dialog, and はい goes back to the title. The story
 list: ←/→ choose, Z is ○, V is ✕, X is △ (refused: 暦語録選択 is not there yet). ○ asks "…を開始します。
-よろしいですか？", and はい plays the story's first battle (`--battle n:0`; the game runs sequence 21 there); after that
-match the story list comes back on that story (port-only: the game goes on to the story's next battle). The dialog
-(`menu::Dialog`, `dialog_draws`): ↑/↓ choose, Z is ○, V is ✕. With no saves, all six stories are open and none is new or
+よろしいですか？", and はい plays the story's first battle (`--battle n:0`; the game runs sequence 21 there). Once a
+story's match is over, Z opens the list after a story battle over its last frame (`After`, `menu::Dialog::list`,
+[above](#after-a-story-battle)): ↑/↓ choose, Z is ○, V is ignored (shortcut: what the game does on ✕ is not yet
+known). 次へ plays the story's next battle (`--battle n:b+1`) and 再戦する the same battle again; 語録選択して… does the
+same (port-only: the deck editor is not there yet). The last two rows ask first, then open the story list on that
+story or the main menu. A win in the tutorial or in a chapter's last battle goes to the main menu. Esc during a
+story's match goes back to the story list (port-only). The engine's 勝利 / 敗北 stands in for the game's result
+screens, and the game's fade into the next sequence (`FUN_00097270`) is not done. The dialog (`menu::Dialog`,
+`dialog_draws`): ↑/↓ choose, Z is ○, V is ✕. With no saves, all six stories are open and none is new or
 ranked. Every page plays its `es_s_sys` tones (not yet heard: tests 74–76 ran silent). The main menu and the story
 list draw the button bar. Centred texts (the descriptions, the dialog's) are placed by one rule fitted to captures
 (`text_block`: rows left-aligned in a block centred on the anchor, 1.5 × size apart); it puts the story list's
