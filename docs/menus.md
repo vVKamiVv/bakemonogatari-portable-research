@@ -1,0 +1,166 @@
+# Menus
+
+How the game moves between its screens and draws its menus. Found from the EBOOT (module addresses, base 0x08804000
+at run time) in the decompiled code; marks as in [battle-screen.md](battle-screen.md): **checked** = compared with the
+running game or a capture of it, **read** = read in the code only.
+
+## Sequences
+
+The game is a chain of sequences: one runs at a time. The sequence manager (`FUN_000118c0`, "CSEQ_Manager") holds
+the current one; `FUN_00011a4c(manager, n, a, b)` asks for sequence n next (26 = none), and the manager builds it
+from the factory table at 0x17537C (read). Each sequence names itself (the strings are in the EBOOT):
+
+| n | Sequence | Constructor |
+|---|---|---|
+| 0 | SEQ BOOT | `FUN_00012f70` |
+| 1 | CSEQUENCE AUTO SAVE | `FUN_00012478` |
+| 2 | SEQ LOGO | `FUN_0001539c` |
+| 3 | SEQ TITLE | `FUN_0001ebec` |
+| 4 | SEQ MODE (the main menu) | `FUN_00015778` |
+| 5 | SEQ BATTLE | `FUN_0001280c` |
+| 6 | SEQ Chara Select | `FUN_00013438` |
+| 7 | not yet known (no name string) | `FUN_00013d30` |
+| 8 | SEQ Edit Chara Select | `FUN_00014908` |
+| 9 | SEQ Word Edit | `FUN_00020440` |
+| 10 | SEQ NET LOBBY | `FUN_00015da0` |
+| 11 | SEQ SINGLE STORY | `FUN_00018a64` |
+| 12 | SEQ STORY | `FUN_00018924` |
+| 13 | SEQ EXTRA | `FUN_00018060` |
+| 14 | SEQ THEATER REPLAY | `FUN_0001d6ec` |
+| 15 | SEQ THEATER CREATE | `FUN_00019db4` |
+| 16 | SEQ LIBRARY DIAGRAM | `FUN_00014ff8` |
+| 17 | SEQ GALLERY MOVIE | `FUN_00014eb8` |
+| 18, 19 | SEQ PLAY RECORD (two) | `FUN_00017434`, `FUN_00017774` |
+| 20 | SEQ CUSTOM SOUND TRACK | `FUN_0001454c` |
+| 21 | SEQ NEXT BATTLE | `FUN_00017040` |
+| 22 | SEQ STORY EDIT DECK | `FUN_00019800` |
+| 23 | SEQ SHINO VIEWER | `FUN_00017ab4` |
+| 24 | SEQ FIRST TUTORIAL | `FUN_00014c68` |
+
+The game's frame rate is a float at `DAT_001682f0` + 4, set to 30.0 (`FUN_00002f1c`); times in seconds are
+multiplied by it (`FUN_00005aec`; read). This matches the 30 scene frames a second seen live
+([scene-opcodes.md](scene-opcodes.md)). The title goes to sequence 2 (the logo) when it is left alone: its
+constructor sets the idle time to that rate × 60, so 60 seconds, and counts it down once an update (`FUN_0001ebec`,
+`FUN_0001f928`; read). はじめから asks for sequence 24; つづきから loads the save first and then asks for sequence 24
+too (`FUN_0001f928`, `FUN_0001fa88`). Sequence 24's constructor (`FUN_00014c68`) goes straight on to sequence 4 when
+the word at `DAT_00176320` + 8 is set (read); what that word holds is not yet known. The main menu maps its items to
+sequences through the table at 0x175880 (`FUN_000159d0`; read); its cancel goes back to the title (3).
+
+## The menu manager and its pages
+
+The menu manager ("menu_manager", `FUN_00094bb8`, `DAT_00179340`, vtable 0x194F38) opens numbered pages
+(`FUN_00094d30` → `FUN_00097c50`, a switch from page number to constructor). A page derives from `FUN_00093d30`
+(vtable at +0x7C). Each page's code names its sprite files by ID, as immediates (read; found by scanning the code
+for `addiu` / `ori` from `$zero` with an immediate in the menu files' range, ID14019–14204):
+
+| Page | Constructor | Files (`.ama`; each `.amt` is the next ID) |
+|---|---|---|
+| 1, the title | `FUN_000a720c` | ID14157 |
+| 2, the main menu | `FUN_00098fd8` | ID14197, 14199, 14201, 14203 (loaded by `FUN_0009922c`) |
+
+The other pages' files: ID14125 (page 0), ID14087–14091 (page 3, エクストラ), ID14061–14067 (page 4), and more
+pages up to 0x1D, not yet matched one by one.
+
+A page plays an animation of its files with `FUN_00093750(from, to, holder, anim, mode)` and steps them once an
+update with `FUN_000934b0` (read):
+
+| Mode | What the animation does |
+|---|---|
+| 1 | hidden |
+| 2 | shown, held on frame `from`; with `from` −1, played from its start |
+| 3 | frames `from` to `to`, looped |
+| 4 | played once from `from` to `to` and held there; with −1, to the animation's end |
+
+Mode 2 with `from` −1 on an animation already playing keeps it on the frame it is on. A page's state waits until
+all its played-once animations are done (`FUN_00093a8c`). `FUN_0002b808` places an
+animation at a point; `FUN_0002b88c` gives a node's position in another animation (both read).
+
+## The title (page 1)
+
+ID14157 holds five animations: 0 the white background, the logo and the copyright line; 1 "press START button"; 2
+its flash; 3 the cursor bar; 4 the choices はじめから, つづきから and データインストール. The page (`FUN_000a720c`, vtable
+0x1962A8; read) runs these states (+0x80, `FUN_000a7958`):
+
+| State | Animations | Goes on |
+|---|---|---|
+| opening | 0 from its start; 1 frames 0–35 once (`FUN_000a76e8`) | when 1 is done |
+| 0 | 1 frames 35–80, looped | START (`FUN_000a788c`): tone 7 |
+| 1 | 1 hidden; 2 once to its end | when 2 is done |
+| 2 | 2 hidden; 3 and 4 frames 0–15 once | when both are done |
+| 3 | 3 frames 20–110 looped; 4 held on frame 110 + the cursor | ○ (`FUN_000a78dc`): tone 7 |
+| 4 | 3 frames 200–210 once | the page closes |
+
+In state 3, ↑ and ↓ move the cursor over the three choices and wrap (`FUN_000a77d8`, `FUN_000a7830`), with tone 0.
+The cursor bar (anim 3) is drawn on node 7 + the cursor of anim 4 (`FUN_000a7b4c`). The cursor starts on つづきから
+when a save is found (`FUN_000a7344`, +0x88). Tones are `FUN_00006c4c(DAT_00174fb8, 0, id)`: bank 0, `es_s_sys`.
+Which button the game takes as START here is read from the screen's text and the button handler's slot, not yet
+from the input code.
+
+When the title has started, it also calls `FUN_0007a784(0, 0, 0)`, which starts entry 109 of category 1 through
+`DAT_00175328` and entry 108 through `DAT_00176540` (tables at 0x151FB0 and 0x1521F0); what these play is not yet
+known.
+
+## The main menu (page 2)
+
+The main menu sequence (4) opens page 2 (`FUN_00098fd8`, vtable 0x1952F8; read). It draws, in this order
+(`FUN_0009c484`): ID14197 anim 0 (the blue background, frame 0); a wallpaper from the save (+0x11F0, files from
+the table at 0x155E18; 12 = none); ID14201 anim 0 held on frame 0 (the header メインメニュー; its frames 1–7 are the
+other screens' headers); ID14203 anim 0, the skyline, playing on its own; ID14199's animations; one description.
+
+ID14199 holds 78 animations: 0 the item cursor bar, 1 the sub-item cursor bar, 2–9 the eight items (icon and
+vertical label, right to left from x 390, 43 pixels apart), 10–16 the opened items' columns, 59–77 "new" marks.
+The page sets them with 16-byte tables {anim, mode, from, to} (`FUN_0009fa94`; anims not in the table are
+hidden):
+
+| Table (rows) | Used for |
+|---|---|
+| 0x1544A0 (16) | the page's intro: anim 0, the items and their marks frames 0–11 once |
+| 0x1545A0 (16) | choosing an item: anim 0 frames 20–80 looped, the items held on 20 |
+| 0x1546A0 (16) | leaving the page: frames 110–119 once |
+| 0x1547A0 (14) | opening シングルモード: anim 1 0–11, the item 215–218, the others 110–119, its column 10 (11 with エクストラ) 0–8 |
+| 0x154880 (6) | choosing in シングルモード: anim 1 frames 20–110 looped, the column kept |
+| 0x1549B0 (6) | a シングルモード sub-item chosen: 110–119 once |
+| 0x1548E0 (10) | closing シングルモード: the item 225–235, the others 240–245, the column 210–220 |
+
+シアター, ライブラリー, プレイレコード and オプション have tables of the same kind (0x154A10 to 0x155110). While an
+item is chosen it is held on frame 120 and the others on 20 (`FUN_0009b2cc`, `FUN_0009b4cc`); in a column, frame
+120 + the sub-cursor. Anim 0 is drawn on the chosen item's root (`FUN_0009aa3c`), anim 1 on the column's node 53 +
+the sub-cursor (`FUN_0009aae4`, table 0x179C68).
+
+Input (`FUN_00097800`, events through `FUN_0009424c`): ← adds one to the cursor and → takes one, both wrapping (the
+items run right to left). ○ opens シングルモード (sound 1), シアター, ライブラリー, プレイレコード or オプション, or
+leaves for 通信対戦モード, カスタマイズ or しのびューアー (sound 4). In a column, ○ chooses (sound 4) and ✕ closes
+it (sound 2). ✕ at the items (sound 2) asks タイトルに戻ります… (group 1 text 26, はい / いいえ), and はい goes back to
+the title. Each move plays sound 0. The sounds are `es_s_sys`. The chosen item or sub-item gives a result id from the
+table at 0x179990 (parent × 6 + cursor), and the sequence maps that id to a sequence through the table at 0x175880.
+
+The description is one text of system text group 1 (ID14266: u32 count, then {u32 byte length, UTF-16LE}): for the
+items 27, 29, 30, 31, 33, 35, 34, 36; for シングルモード's sub-items 37, 38 (39 with エクストラ). It is drawn at size 14
+(`FUN_0009f474`) on ID14203's segment 1, at (240, 220). In a capture of the game (test 74) its rows are
+left-aligned in a block centred on x 240, 21 pixels apart.
+
+Also read but not in the engine: the navigator's voice on each item (`FUN_000ca10c`, ids 3, 0xC, 0x18, 0x1B, 0x1E,
+0x27, 0x37, 0x2E, 0x31, 0x3D, and more for the sub-items; which file each plays is not yet known), the ○ 決定 ✕ 戻る bar (`DAT_0017934c`,
+`FUN_00096354`), the "new" marks (`FUN_0009bfd4`, from the save's flags), notices before input (`FUN_00096c84`), and
+the dialogs shown on the first visit to シアター, ライブラリー and プレイレコード.
+
+## In the engine
+
+`engine/src/menu.rs` holds the page player (`menu::Play`, `menu::Anim`), the title page (`menu::Title`) and the main
+menu page (`menu::MainMenu`); the window code in `engine/src/main.rs` (`TitleScreen`, `MainScreen`) draws them. The
+window's start (`--menu`, or no option) opens the title first: Enter is START, ↑/↓ choose, Z is ○, Esc ends the
+program. はじめから plays the tutorial's match (`--battle 0:0`; the game's new game also has the tutorial's story
+scene and dialogs, not there yet); つづきから and データインストール open the main menu (port-only: the game loads the
+save first, and the engine has no saves). The title never goes to the logo when left alone. The main menu
+(`menu::MainMenu`) plays the game's tables from the EBOOT: ←/→ choose, Z is ○, V is ✕, Esc ends the program.
+シングルモード opens its column; ストーリーモード and フリー対戦モード go to the engine's start screen (port-only: the
+story list and character select are not there yet). The other items are refused (`not in the engine yet` is
+printed). ✕ at the items goes back to the title at once (the game asks first). Both pages play their `es_s_sys`
+tones (not yet heard: test 74 ran silent). The description's rows are placed as fitted to a capture (test 74); the
+○ 決定 ✕ 戻る bar, the "new" marks, the wallpaper and the navigator's voices are not drawn or played.
+
+The engine steps both pages 30 times a second, the game's rate read above; not yet measured for the menus.
+
+Checked in a window (test 74), for what is drawn: the title's "press START button" screen matches a capture of the
+game's within about 1 level, the idle main menu within 2–3 and the opened シングルモード within 2–5. The title's
+choices, the cursor bars' places and the animations in motion were not compared.

@@ -27,7 +27,19 @@ Playing
 Double-click kamimashita_engine.exe. A console window opens beside the game: it lists the cards in your hand
 and shows errors.
 
-Start screen
+Title (the game's own)
+    Enter          START
+    Up / Down      choose: New game plays the tutorial battle; Continue and Data install open the main menu
+    Z              choose (circle)
+    Esc            quit
+
+Main menu (the game's own)
+    Left / Right   choose an item; only Single mode works so far
+    Z              open it / choose (circle): its Story mode and Free battle open the start screen
+    V              back (cross): closes Single mode, or goes back to the title
+    Esc            quit
+
+Start screen (the engine's own battle list)
     Up / Down      choose a battle
     Z or Enter     play it
     Esc            quit
@@ -47,9 +59,10 @@ Esc leaves a match. When a match is over, Z goes back to the start screen.
 Not in this version
 -------------------
 
-The story's talk parts, the game's own menus and saves, the battle end scenes, the tutorial's lessons, and the
-counter's 12-press race (you always win it). Other gaps and what is not yet checked against the game are listed
-in the source repository's docs: docs/release.md and docs/open-checks.md.
+The story's talk parts, the game's menus past the main menu (story list, character select, options and the
+rest), saves, the battle end scenes, the tutorial's lessons, and your own counter to the computer's special.
+Other gaps and what is not yet checked against the game are listed in the source repository's docs:
+docs/release.md and docs/open-checks.md.
 
 
 Source and license

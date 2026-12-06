@@ -46,7 +46,8 @@ checked. An item leaves this list once a test settles it. The open research ques
   leaving while a timed press or a combo's buttons wait is not yet tried.
 - **A double-click start.** Test 47 started the unzipped program as a double-click does (no options, its own
   folder, Explorer's environment) on a desktop of its own and without a console window: it showed the start screen
-  and Esc ended it with exit code 0. Not covered: the console window a real double-click opens (on the test machine
+  and Esc ended it with exit code 0. Since test 74 the program opens on the game's title instead; a double-click
+  start was not run again. Not covered: the console window a real double-click opens (on the test machine
   Windows hands it to Windows Terminal, test 47), and whether the program's window then takes focus. Check:
   double-click the unzipped program with the two files beside it.
 
@@ -178,13 +179,62 @@ checked. An item leaves this list once a test settles it. The open research ques
   game showed the previous entry's value, probably read before that frame's lip update (not checked;
   [model-format.md](model-format.md#lip-sync)). Check: not yet planned.
 
+## Menus
+
+- **START on the title.** The engine takes Enter as START on the title page. That the game wants START there is read
+  from the screen's "press START button" and from the handler's vtable slot (0x1AC, `FUN_000a788c`); the input code
+  that maps buttons to the page's slots is not yet found. Check: in the test PPSSPP, press ○ on the title, then
+  START, and see which one opens the choices.
+- **The menus' update rate.** The engine steps the title and the main menu 30 times a second, read from the code:
+  the game's frame rate is the float at `DAT_001682f0` + 4, set to 30.0 (`FUN_00002f1c`), and the title's idle time
+  is that rate × 60, so 60 seconds (`FUN_0001ebec`); scene frames run 30 a second (seen live,
+  [scene-opcodes.md](scene-opcodes.md)). Not measured for the menus.
+  Check: in the test PPSSPP, log the title page's anim 1 frame against the emulator's frame count over a few
+  seconds.
+- **The menus' tones.** The title and the main menu play `es_s_sys` tones (`FUN_00006c4c(DAT_00174fb8, 0, id)`,
+  read). Test 74 ran with `--background`, so none was heard, and none was compared with the game's. Check: the
+  window run with sound and test 53's breakpoint on `FUN_00006c4c` on the game's title and main menu.
+- **The end of a played-once animation.** A page's animation played to its own end (the title's START flash, anim
+  2) ends, in the engine, at its root node's first segment's length (`sprite::Ama::len`). The game asks the
+  animation (`FUN_0002bdf0` → `FUN_000f2f78` == 0xFF), not yet read. Check: read `FUN_000f2f78`, or time the flash
+  live.
+- **The title's choices against the game.** Test 74 compared the engine's title with a capture of the game's
+  "press START button" screen (the logo within about 1 level). The choices, the cursor bar's place on each choice
+  and the bar's 200–210 exit were not compared with the game (no capture of them). Check: capture the game's title
+  after START, with the cursor on each choice, and compare with the engine's.
+- **The main menu's description text.** Its rows are drawn left-aligned in a block centred on (240, 220), 21
+  pixels apart, fitted to a capture (test 74). The code's alignment value (2, `FUN_00021860` / `FUN_00021890`) and
+  line pitch are not yet read; the second row starts about 7 pixels right of the game's and the game's glyphs are a
+  little bolder and closer. Check: read `FUN_00021628`'s layout, or compare more descriptions.
+- **The main menu against the game, beyond two captures.** Test 74 compared the idle main menu and the opened
+  シングルモード with captures. Not compared: the intro (frames 0–11), the cursor bar on other items, the closing
+  and leaving animations, and the description of each item. Check: capture the game's main menu on each item and
+  during its transitions.
+- **The main menu's input.** ← adds one and → takes one, read from `FUN_0009424c`'s handlers; whether the pad bits
+  (`DAT_0023f09c`) are a press or auto-repeat, and what the second source `DAT_0023f0a4` is, are not yet known.
+  Check: hold ← in the test PPSSPP and watch the cursor.
+- **The main menu's music.** The sequence calls `FUN_0009744c(0)` as the page opens, probably a BGM; the engine
+  plays none on the title or main menu. Check: break on it and log what starts.
+- **A held frame stays still.** Play mode 2 (hold) is taken to keep the animation on its frame, and mode 3 with
+  −1 to play it from its own start, read from `FUN_00093750`'s callers; the stepping function `FUN_0002b400` is not
+  yet read, so whether a held animation's frame still advances is not known. The engine never advances it. Check:
+  read `FUN_0002b400`, or watch an item held on frame 20 in the game's main menu for a second.
+
 ## Not yet known
 
 Open research questions, one line each; the details are in each document's own section.
 
 - The battle's end after a match's last round (state 0x14, test 66) and what plays between rounds: the engine's
   result screen is its own ([battle-flow.md](battle-flow.md#the-round), [engine.md](engine.md#not-done-yet)).
-- The game's menus, the story's order and saves (`SDGAME.BIN` is encrypted) ([release.md](release.md#scope),
+- What the title starts with `FUN_0007a784(0, 0, 0)`: entry 109 of category 1 (`DAT_00175328`) and entry 108
+  (`DAT_00176540`), from the tables at 0x151FB0 and 0x1521F0; the engine plays no sound on the title
+  ([menus.md](menus.md#the-title-page-1)).
+- The main menu's ○ 決定 ✕ 戻る bar (`DAT_0017934c`, `FUN_00096354`): its file and labels; the "new" marks' tests
+  (`FUN_000a676c`, `FUN_00091b44`); which file each navigator voice id plays (`FUN_000ca10c`); the quit dialog's box
+  (`FUN_000954c0`) ([menus.md](menus.md#the-main-menu-page-2)).
+- What the word at `DAT_00176320` + 8 holds: when it is set, sequence 24 (the first tutorial) goes straight on to
+  the main menu (`FUN_00014c68`) ([menus.md](menus.md#sequences)).
+- The game's menus past the main menu, the story's order and saves (`SDGAME.BIN` is encrypted) ([release.md](release.md#scope),
   [battle-flow.md](battle-flow.md#not-yet-known)).
 - Movies (`.pmf`, `MOVIE_START`): not played by the engine ([scene-opcodes.md](scene-opcodes.md#sound)).
 - Particles (`.ame`, the `PARTICLE_*` opcodes): not decoded ([formats.md](formats.md#file-types)).

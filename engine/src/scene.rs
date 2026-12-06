@@ -206,6 +206,8 @@ pub enum Sound {
     /// SE_PLAY (FUN_00050fc4 -> FUN_0004e670): tone `id` of the common bank (`es_s_btl`, a1 = 0) or of the
     /// command side's character bank (`es_s_<chr>`)
     Se { chr: Option<usize>, id: i32 },
+    /// tone `id` of the menus' bank, `es_s_sys` (`FUN_00006c4c(DAT_00174fb8, 0, id)`)
+    Sys(i32),
 }
 
 /// The talk script's lip-sync line for side 0's `VOICE_START` (player+0x58 clipper id, +0x5C mouth row).

@@ -34,6 +34,7 @@ mod battle;
 mod disc;
 mod formats;
 mod hud;
+mod menu;
 mod names;
 mod pgf;
 mod render;
@@ -702,25 +703,24 @@ impl Data {
         }
     }
 
-    /// Decodes a sound a scene started: an ADX file, or a tone of a sound-effect bank (`es_s_btl` or the
-    /// character's `es_s_<chr>`).
+    /// Decodes a sound a scene started: an ADX file, or a tone of a sound-effect bank (`es_s_btl`, the
+    /// character's `es_s_<chr>`, or the menus' `es_s_sys`).
     fn sound(&self, s: &scene::Sound) -> Option<audio::Pcm> {
-        match *s {
-            scene::Sound::File(id) => audio::adx(&self.file(id)),
-            scene::Sound::Se { chr, id } => {
-                let name = chr.map_or("btl", |c| BATTLE[c]).to_lowercase();
-                let mut banks = self.banks.lock().unwrap();
-                let (phd, pbd) = banks.entry(name).or_insert_with_key(|n| {
-                    let bank = |ext| self.named(&format!("rom/sound/sebank/es_s_{n}.{ext}"));
-                    (bank("phd"), bank("pbd"))
-                });
-                let (off, size, rate, gain) = audio::tone(phd, usize::try_from(id).ok()?)?;
-                Some(audio::Pcm {
-                    gain,
-                    ..audio::vag(pbd.get(off..off + size)?, rate)
-                })
-            }
-        }
+        let (name, id) = match *s {
+            scene::Sound::File(id) => return audio::adx(&self.file(id)),
+            scene::Sound::Se { chr, id } => (chr.map_or("btl", |c| BATTLE[c]).to_lowercase(), id),
+            scene::Sound::Sys(id) => ("sys".to_string(), id),
+        };
+        let mut banks = self.banks.lock().unwrap();
+        let (phd, pbd) = banks.entry(name).or_insert_with_key(|n| {
+            let bank = |ext| self.named(&format!("rom/sound/sebank/es_s_{n}.{ext}"));
+            (bank("phd"), bank("pbd"))
+        });
+        let (off, size, rate, gain) = audio::tone(phd, usize::try_from(id).ok()?)?;
+        Some(audio::Pcm {
+            gain,
+            ..audio::vag(pbd.get(off..off + size)?, rate)
+        })
     }
 
     /// A battle character's motion tables (`motion_no_<chr>.bin`, `.bsk`, motion list); None for others.
@@ -2320,6 +2320,141 @@ mod window {
         }
     }
 
+    /// The game's title page (`menu::Title`) in the window, stepped 30 times a second: the game's frame rate, the
+    /// float at `DAT_001682f0` + 4, is 30.0 (`FUN_00002f1c`). Read from the code, not yet measured for the menus
+    struct TitleScreen {
+        page: menu::Title,
+        hud: Hud,
+        /// set on the first drawn frame, after the page's files have loaded, so no steps are skipped for the loading
+        start: Option<Instant>,
+        steps: u32,
+    }
+
+    impl TitleScreen {
+        fn new() -> TitleScreen {
+            println!("title");
+            TitleScreen {
+                page: menu::Title::new(false),
+                hud: Hud::default(),
+                start: None,
+                steps: 0,
+            }
+        }
+
+        /// Steps the page to now; its shown animations, the cursor bar on its choice's node.
+        fn draws(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
+            let id = menu::TITLE_FILE;
+            self.hud.load(data, r, id);
+            let (ama, sizes) = &self.hud.files[&id];
+            let start = *self.start.get_or_insert_with(Instant::now);
+            let now = (start.elapsed().as_secs_f32() * 30.0) as u32;
+            for _ in self.steps..now {
+                self.page.step(|i| ama.len(i));
+            }
+            self.steps = self.steps.max(now);
+            let mut out = vec![];
+            for (i, a) in self.page.anims.iter().enumerate() {
+                if !a.shown() {
+                    continue;
+                }
+                let at = match i {
+                    3 => ama
+                        .node_pos(4, self.page.anims[4].t, self.page.bar_node())
+                        .unwrap_or_default(),
+                    _ => [0.0; 2],
+                };
+                let set = HUD_SET + id as usize;
+                sprite_draws(ama, sizes, set, i, a.t, HUD_LAYER, at, &mut out);
+            }
+            out
+        }
+    }
+
+    /// The game's main menu page (`menu::MainMenu`) in the window, stepped 30 times a second as the title.
+    struct MainScreen {
+        page: menu::MainMenu,
+        hud: Hud,
+        /// system text group 1 (ID14266): the descriptions
+        texts: Vec<String>,
+        /// as the title's
+        start: Option<Instant>,
+        steps: u32,
+    }
+
+    /// The description's size and centre (`FUN_0009f474`: size 14, on ID14203's segment 1 at (240, 220)). Its rows
+    /// are left-aligned in a block centred there, 21 pixels apart: fitted to a capture of the game's main menu
+    /// (test 74; the code's alignment value 2 is not yet read).
+    const DESC_SIZE: f32 = 14.0;
+    const DESC_AT: [f32; 2] = [240.0, 220.0];
+    const DESC_PITCH: f32 = 21.0;
+
+    impl MainScreen {
+        fn new(data: &Data) -> MainScreen {
+            println!("main menu");
+            let n = sprite::Ama(data.file(menu::MAIN_FILES[3])).anims();
+            MainScreen {
+                page: menu::MainMenu::new(&data.registry.0, n),
+                hud: Hud::default(),
+                texts: strings(&data.file(14266)),
+                start: None,
+                steps: 0,
+            }
+        }
+
+        /// Steps the page to now; the background, header, skyline, ID14199's shown animations (the cursor bars on
+        /// their item and row) and the description.
+        fn draws(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
+            for id in menu::MAIN_FILES {
+                self.hud.load(data, r, id);
+            }
+            let start = *self.start.get_or_insert_with(Instant::now);
+            let now = (start.elapsed().as_secs_f32() * 30.0) as u32;
+            let items = &self.hud.files[&menu::MAIN_FILES[3]].0;
+            for _ in self.steps..now {
+                self.page.step(|i| items.len(i));
+            }
+            self.steps = self.steps.max(now);
+            let mut out = vec![];
+            // the background and header held on frame 0; the skyline plays on its own
+            for (id, t) in [(14197, 0.0), (14201, 0.0), (14203, now as f32)] {
+                let (ama, sizes) = &self.hud.files[&id];
+                sprite_draws(ama, sizes, HUD_SET + id as usize, 0, t, HUD_LAYER, [0.0; 2], &mut out);
+            }
+            let id = menu::MAIN_FILES[3];
+            let (ama, sizes) = &self.hud.files[&id];
+            for (i, a) in self.page.anims.iter().enumerate() {
+                if !a.shown() {
+                    continue;
+                }
+                let at = match self.page.bar(i) {
+                    Some((anim, t, Some(node))) => ama.node_pos(anim, t, node).unwrap_or_default(),
+                    Some((anim, t, None)) => ama.root_pos(anim, t),
+                    None => [0.0; 2],
+                };
+                let set = HUD_SET + id as usize;
+                sprite_draws(ama, sizes, set, i, a.t, HUD_LAYER, at, &mut out);
+            }
+            if let Some(text) = self.page.text().and_then(|i| self.texts.get(i)).cloned() {
+                let rows: Vec<&str> = text.lines().collect();
+                // each row's width, from its texture (made on the first call)
+                let widths: Vec<f32> = rows
+                    .iter()
+                    .map(|row| {
+                        self.hud.text(data, r, row, false, DESC_SIZE, [0.0; 2], &mut vec![]);
+                        self.hud.texts[&(row.to_string(), false)].1 as f32 * DESC_SIZE / 24.0
+                    })
+                    .collect();
+                let left = DESC_AT[0] - widths.iter().fold(0.0f32, |a, &w| a.max(w)) / 2.0;
+                let top = DESC_AT[1] - DESC_PITCH * rows.len() as f32 / 2.0;
+                for (k, row) in rows.iter().enumerate() {
+                    let at = [left + widths[k] / 2.0, top + DESC_PITCH * (k + 1) as f32];
+                    self.hud.text(data, r, row, false, DESC_SIZE, at, &mut out);
+                }
+            }
+            out
+        }
+    }
+
     /// A match in its own thread, played from the window. The scenes start with side 1's, the round's first
     /// attacker, as in render_battle. Without --seed each match draws from a new random state.
     pub fn start(args: &Args, data: &'static Data, arg: &str) -> Live {
@@ -2384,6 +2519,10 @@ mod window {
         data: &'static Data,
         live: Option<Live>,
         menu: Option<Menu>,
+        /// the game's title page, before the start screen
+        title: Option<TitleScreen>,
+        /// the game's main menu, after the title
+        main: Option<MainScreen>,
         /// the sound device; silent with --background
         sound: Option<audio::Output>,
         state: Option<(
@@ -2433,6 +2572,40 @@ mod window {
         }
 
         fn key(&mut self, el: &ActiveEventLoop, k: KeyCode, down: bool) {
+            // the title: Enter is START, ↑/↓ choose, Z is ○
+            if let Some(t) = &mut self.title {
+                if down {
+                    match k {
+                        KeyCode::Enter => t.page.start(),
+                        KeyCode::ArrowUp | KeyCode::ArrowDown => {
+                            t.page.move_cursor(k == KeyCode::ArrowDown)
+                        }
+                        KeyCode::KeyZ => t.page.confirm(),
+                        KeyCode::Escape => el.exit(),
+                        _ => {}
+                    }
+                }
+                return;
+            }
+            // the main menu: ←/→ choose, Z is ○, V is ✕
+            if let Some(m) = &mut self.main {
+                if down {
+                    match k {
+                        KeyCode::ArrowLeft | KeyCode::ArrowRight => {
+                            m.page.move_cursor(k == KeyCode::ArrowLeft)
+                        }
+                        KeyCode::KeyZ => {
+                            if !m.page.confirm() && m.page.state == menu::MainState::Items {
+                                println!("not in the engine yet: main menu item {}", m.page.cursor);
+                            }
+                        }
+                        KeyCode::KeyV => m.page.cancel(),
+                        KeyCode::Escape => el.exit(),
+                        _ => {}
+                    }
+                }
+                return;
+            }
             if let Some(l) = &mut self.live {
                 // Esc leaves the match; once it is over, Z goes back to the start screen
                 // Z counts after a second of the result, so a Z still mashed for the last prompt does not skip it
@@ -2477,6 +2650,28 @@ mod window {
         }
 
         fn redraw(&mut self) {
+            // the title page has closed on a choice. はじめから leads into the tutorial in the game (sequence 24, with
+            // its story scene and dialogs, not there yet): its match. つづきから goes to the main menu (the game loads
+            // the save first; port-only: no saves yet), and so does データインストール (port-only: not in the engine)
+            if let Some(c) = self.title.as_ref().and_then(|t| t.page.chosen) {
+                self.title = None;
+                if c == 0 {
+                    println!("battle 0:0");
+                    self.live = Some(start(&self.args, self.data, "0:0"));
+                    self.reload();
+                } else {
+                    self.main = Some(MainScreen::new(self.data));
+                }
+            }
+            // the main menu has closed: ✕ goes back to the title; シングルモード's ストーリーモード and フリー対戦モード
+            // go to the engine's start screen (port-only: the story list and character select are not there yet)
+            if let Some(res) = self.main.as_ref().and_then(|m| m.page.result) {
+                self.main = None;
+                match res {
+                    menu::MainResult::Back => self.title = Some(TitleScreen::new()),
+                    menu::MainResult::Single(_) => println!("start screen"),
+                }
+            }
             let Some((win, surface, r, scene, t0)) = &mut self.state else {
                 return;
             };
@@ -2497,7 +2692,15 @@ mod window {
             let tones = tones
                 .into_iter()
                 .map(|id| scene::Sound::Se { chr: None, id });
-            for s in scene.player.sounds.drain(..).chain(tones) {
+            let mut sys = self
+                .title
+                .as_mut()
+                .map_or(vec![], |t| std::mem::take(&mut t.page.tones));
+            if let Some(m) = &mut self.main {
+                sys.append(&mut m.page.tones);
+            }
+            let sys = sys.into_iter().map(scene::Sound::Sys);
+            for s in scene.player.sounds.drain(..).chain(tones).chain(sys) {
                 if let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
                     o.play(p);
                 }
@@ -2519,6 +2722,10 @@ mod window {
             let mut sprites = scene.sprites(self.data, r, f);
             if let Some(l) = &mut self.live {
                 sprites.extend(l.hud(self.data, r));
+            } else if let Some(t) = &mut self.title {
+                sprites.extend(t.draws(self.data, r));
+            } else if let Some(m) = &mut self.main {
+                sprites.extend(m.draws(self.data, r));
             } else if let Some(m) = &mut self.menu {
                 sprites.extend(m.draws(self.data, r));
             }
@@ -2625,12 +2832,15 @@ mod window {
     /// After a match the start screen shows.
     pub fn run(args: Args, data: &'static Data, live: Option<Live>) {
         let menu = (args.menu || live.is_some()).then(|| Menu::new(data));
+        let title = (args.menu && live.is_none()).then(TitleScreen::new);
         let el = EventLoop::new().unwrap();
         let mut app = App {
             args,
             data,
             live,
             menu,
+            title,
+            main: None,
             sound: None,
             state: None,
         };

@@ -176,6 +176,24 @@ impl Ama {
         out
     }
 
+    /// The animation's length in frames: its root node's first segment's (+0x1C), 0 without a root. A page's
+    /// played-once animation with no to frame ends there. shortcut: the game asks the animation itself
+    /// (`FUN_0002bdf0` → `FUN_000f2f78` == 0xFF), not yet read; a root with a chain of segments is measured by its
+    /// first one
+    pub fn len(&self, anim: usize) -> f32 {
+        let root = if anim < self.anims() {
+            self.u(self.u(0x14) + 4 * anim)
+        } else {
+            0
+        };
+        let seg = if root == 0 { 0 } else { self.u(root + 0x10) };
+        if seg == 0 {
+            0.0
+        } else {
+            self.u(seg + 0x1C) as f32
+        }
+    }
+
     /// The root node's position at time t (its first segment's A1): where a HUD widget places other animations
     /// (FUN_0006b9a0). shortcut: a root with a chain of segments is sampled in its first one
     pub fn root_pos(&self, anim: usize, t: f32) -> [f32; 2] {
