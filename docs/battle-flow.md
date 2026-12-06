@@ -87,7 +87,7 @@ In addition to the fields in [talk-lines.md](talk-lines.md#the-files):
 | 0x1E | u8 | a combo's button class (see [Combos](#combos)); 3 and 4 also change how the line plays (`FUN_0003829c`) |
 | 0x1F | u8 | a cut-in card: playable as a cut-in only with gauge ≥ cost (`FUN_0004b3b0`; read from the code) |
 | 0x20 | s16 | the patch tool calls it the type (paper / rock / scissors), but the matchup uses +0x12. The cut-in code only checks whether it is 0: a cut-in is possible only when the attacker's line has 0 here |
-| 0x22 | s16 | a cut-in card's strength bonus, in percent (`FUN_0004d150` with its last argument 1; read from the code) |
+| 0x22 | s16 | a cut-in card's strength bonus, in percent (`FUN_0004d150` with its last argument 1; read from the code, seen live in test 57: TUB's line 52, +0x22 = 120) |
 | 0x24, 0x25, 0x26 | u8, u8, s16 | bonus rule, its condition and its argument (see [Bonus rules](#bonus-rules)) |
 | 0x28 … 0x68 | s16 × 3 per opponent | strength in percent against each opponent (see below); +4 the combo percent (see [Combos](#combos)); +2 a gauge percent (read from the code; 100 in every line file, see [the gauge](#the-rules)) |
 

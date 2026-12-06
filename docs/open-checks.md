@@ -1,7 +1,9 @@
 # Checks still to do
 
-Things the engine does that have not been checked yet, or not fully. Each item names the test that left it open
-([testing.md](testing.md)) and how it could be checked. An item leaves this list once a test settles it.
+Things the engine does, or the docs claim, that have not been checked yet, or not fully. This is the full list. Each
+item names the test that left it open ([testing.md](testing.md)), or how it is known so far, and how it could be
+checked. An item leaves this list once a test settles it. The open research questions are listed at the end
+([Not yet known](#not-yet-known)).
 
 ## Sound
 
@@ -23,6 +25,18 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   mono ADX at −3 dB a side, every bank's tones at word 8 / 8192, the character banks included (tests 48–52;
   [audio-format.md](audio-format.md#levels)). Still open: the volume options, all three taken at their default,
   100. Check: set an option lower, record, and fit.
+- **Which voice file a line plays.** The engine plays voice category 0 entry +0x6E of the line; 3,970 of the 3,981
+  voiced lines name a file in the speaker's own folder (read from the line files). No call to `FUN_00010be4` was
+  seen during battle lines, so how the game reaches the file is not yet checked live
+  ([talk-lines.md](talk-lines.md#checked), [audio-format.md](audio-format.md#how-the-game-plays-sound)). Check: fit
+  the line's file to a `DumpAudio` recording, as test 48 fitted 11 voice files; KYM's lines 43–52 and TUB's line
+  43, which name another character's file, are the ones that tell.
+- **The cursor's tone, live.** The window plays tone 0 on each cursor move (`FUN_00078278`, read from the code;
+  found in the window's tap in test 54). Test 53's live match sent no cursor keys. Check: test 53's breakpoint on
+  `FUN_00006c4c` with ← and → sent at side 0's choice.
+- **The PS-ADPCM rounding.** The engine rounds a tone's prediction as (h1 · k1 + h2 · k2 + 32) >> 6; ffmpeg's
+  decode differs from it by up to 60. Which rounding the PSP's SPU uses is not yet known
+  ([audio-format.md](audio-format.md)). Check: not yet planned.
 
 ## Start screen and match end
 
@@ -36,10 +50,165 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   Windows hands it to Windows Terminal, test 47), and whether the program's window then takes focus. Check:
   double-click the unzipped program with the two files beside it.
 
-## Battle
+## The window
+
+- **The window since test 58.** The last `--window` run in the log is test 58 (2026-12-04). Since then the window
+  gained the race's start, result and wrong-key tone (tests 69–71), the counter line and side 0's outcome line
+  (test 71), and the end of a press scene 2 frames after a key decides the press (test 73, commit 69dbfd2). These
+  were checked with `--out` renders and logs and unit tests only; the `--window` build was not run after the last
+  change. Check: test 40's scripted window run (`--battle 0:0 --seed 1 --background`), with a narrow press sent
+  early and a wrong key in a wide window, as test 73 sent them in the game.
+- **Wrong keys in the window.** A wrong sequence button (tone 25) was not reached in test 40's run (unit test
+  `prompts`), and a race's wrong key (0x19) is checked by a unit test only (test 71). Check: test 54's tap
+  (`--sound-tap`) with a wrong key sent during a combo's sequence and during a race.
+- **`--window` on a single scene.** Test 40 played a whole match in the window; `--window` with `--scene` or
+  `--line` is not yet tested ([engine.md](engine.md#not-done-yet)). Check: run one scene with `--window` and watch
+  it to its end.
+
+## Battle rules
 
 - **A CPU's press scene ending early.** Test 73 saw side 0's press scenes end 2 frames after a key decided the
   press. The engine also ends a CPU's press scene 2 frames after a landed narrow press's frame, and plays it whole
   after a CPU's miss (a failed roll leaves the widget undecided, `FUN_00030efc`); the CPU's side is read from the
   code only. Check: in the test PPSSPP, break on `FUN_00030efc`
   for the CPU's press widget during its special and log when the next press's widget starts.
+- **The combo percent.** A combo line pushes int(int(strength × against% / 100) × combo% / 100) × the type factor
+  (read from the code). Test 25's live combo had 100 in both percent columns of all 3 lines, so the combo% step is
+  not yet tested ([battle-flow.md](battle-flow.md#checked)). Check: in the test PPSSPP, play a combo
+  whose line has another combo percent (written into the talk database in RAM if no line file has one) and fit the
+  push.
+- **The cut-in card's gauge threshold.** A card is playable as a cut-in only with line +0x1F set and a gauge at or
+  above its +0x1A (`FUN_0004b3b0`, read from the code). Test 57's live cut-in (TUB's line 52, +0x1A = 750) came at
+  a gauge of 783, which fits, but a CPU holding a cut-in card below its threshold was not watched. Check: in the
+  test PPSSPP, hold TUB's gauge under 750 with line 52 in its hand and log its choices through KYM's cards.
+- **L and R.** Input codes 14 and 15 are taken as L and R, since 16 also counts when both are held; which is which
+  is not checked ([battle-flow.md](battle-flow.md#specials)). Check: in the test PPSSPP, hold L alone during a
+  press and read the code `FUN_00030efc` gets.
+- **Side 0's line after a race.** The line for the race's outcome (slots 31–38) is read from the code
+  (`FUN_00036b3c`, `FUN_00036abc`) and drawn by the engine (test 71); test 72 saw the special go on to press 2
+  after each won race, but which line played was not logged. Check: test 72's set-up with a breakpoint on
+  `FUN_00036b3c` logging the slot.
+
+## Battle screen
+
+- **Side 0's matchup banner.** The engine draws it from the card's scene start (its icon from frame 10); the game
+  starts it 10 frames after the choice ends (`FUN_00077b08`, read from the code). How that falls against the
+  scene's start is not yet compared, and test 36 compared only side 1's banner with a game frame
+  ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Check: screenshots of side 0's card scene in the test
+  PPSSPP, as test 30 took them, compared with `--battle 0:0 --out` at the same scene frames.
+- **The banners' frames.** The banner parts' fades over time are not compared (test 36), and when the banners are
+  hidden is not yet known. Check: screenshots every few frames through a card scene, as test 37 took them.
+- **The bar-tip icon's state anims.** The engine draws anim 1 in every state; the anims for a push, a special, a
+  full gauge and the match's end are read from the code and not yet checked (test 30;
+  [battle-screen.md](battle-screen.md#bar)). Check: screenshots of the icon after a push and with a full gauge.
+- **The gauges' steps.** Each gauge steps 10 a frame towards its value (`hud::Shown`); test 35 read only the
+  gauges' stored values. Check: poll the gauge widget's shown value, as test 35 polled the bar widget's.
+- **The round title's other cards.** Test 34 compared the 壹試合目 card only; the 開始 card (anim 4) that follows
+  and rounds 2 and 3 are not compared. The free battle's × intro cannot be reached: none of the 28 setups is a
+  free battle. Check: screenshots at round 2's start compared with `--out`.
+- **The combo counter's play-in and side 1.** The digits' 20-frame play-in is not compared frame by frame, and side
+  1's counter, drawn 300 pixels to the right, is checked by eye in the engine only (test 37). Check: screenshots
+  during a CPU combo (seen live in test 66) compared with `--out`.
+- **Name plates in other battles.** Test 38 saw the plates stay hidden in the tutorial only (the code path is the
+  same). Check: test 38's polling with another CPU swapped in, as in test 68.
+- **The race's frames.** The race's start, prompts, markers and result are drawn on test 69's frames and from the
+  code, not compared with a game frame (tests 70, 71). Check: screenshots of a race in the test PPSSPP (test 65's
+  set-up) compared with `--battle 0:0 --seed 1 --out` frames 3385–3693.
+- **The hit flash at a press scene's early end.** The engine ends a press scene 2 frames after a key decides it
+  (`hud::Prompt::ends`, test 73). A landed press's hit (anim 19) and its 3-frame flash (`FUN_0007276c`) start on
+  that frame; whether the engine cuts them or carries them into the next scene as the game does is not checked.
+  Test 39 could not see anim 19 (the scene turns white there). Check: test 73's breakpoint on `FUN_00030efc` with
+  screenshots on the 2–4 frames after a landed narrow press, compared with `--out`.
+- **割込's tone frame.** The engine plays 0x1A as the cut-in card's scene starts, about a frame after the game's
+  cut frame (read from the code); test 57 saw the tone in a log sampled every 1.5 s. Check: test 53's breakpoint on
+  `FUN_00006c4c` with the scene player's frame read, as test 55 read it.
+
+## Font
+
+- **The outline's width.** The engine draws the subtitle's and card text's outline one font pixel wide; the game's
+  width is not compared (tests 31, 32). Check: compare the outline's pixels in test 30's shots at the scale fitted
+  in test 31.
+- **Subtitle pages.** Texts of more than two rows show in pages of two rows, each for line +0x0A frames and one
+  more (`FUN_0006d92c`, `FUN_000214b0`; read from the code). Test 33 compared one two-row page; texts of three or
+  more rows and the page timing are not compared. Check: screenshots through a line with a longer text (+0x0A
+  60–270) in the test PPSSPP, timing the page change.
+- **A card text with line breaks.** The engine sets one column per row, right to left, `LINE_PITCH` (31.2 font
+  pixels) apart; how the game sets it is not yet known ([font-format.md](font-format.md#vertical-text)). Check: a
+  screenshot of a hand card whose text has a line break, compared as in test 32.
+- **Other card texts.** Test 32 compared one front card's text. Other cards' texts while the hand turns, texts
+  longer than the card, and the window's card text (seen in test 40's screenshots) are not compared with a game
+  frame. Check: screenshots as in test 30 with the cursor moved, compared with the window's.
+
+## Scenes and sprites
+
+- **KYM's 變態 cut-in, frame by frame.** `--scene KYM:71` holds the sprite for frames 0–44 and plays it from 45, and
+  `ama_dump.py` draws animation 0 like a game frame (test 29); not yet compared frame by frame. Check: capture the
+  scene's frames in the test PPSSPP and compare them with `--scene KYM:71`.
+- **A sprite's first frame.** The engine shows the animation's first time (class A: a3; class B: 0) on the
+  command's frame; whether the game advances the animation before its first draw is not yet known
+  ([sprite-format.md](sprite-format.md#not-yet-known)). Check: the frame-by-frame capture above, at the command's
+  frame.
+- **Sprites at a scene's end.** The engine clears a scene's sprites when the scene ends, also those with no
+  duration (a4 = −1); whether the game keeps them is not yet known ([engine.md](engine.md#not-done-yet)). Check:
+  watch a scene with a no-duration sprite into the next scene in the test PPSSPP.
+- **The random-motion task at a scene's end.** In `--battle --out` the engine ends the `RANDOM_MOTION` task with its
+  scene; whether the game keeps it is not yet known ([engine.md](engine.md)). Check: read the task's state on the
+  next scene's first frames, as test 27 read its picks.
+- **Other menu sprites.** The battle screen's menu sprites were checked against the game (test 30); the other menu
+  screens' sprites are not yet checked ([sprite-format.md](sprite-format.md)). Check: draw a menu `.ama` with
+  `ama_dump.py` and compare it with a screenshot of its screen, as test 30 did.
+- **`CHAR_SET_ROT_EX`'s Euler order.** The engine turns Y·X·Z; only 5 of the 334 commands turn about more than one
+  axis, so the order is assumed ([engine.md](engine.md#not-done-yet)). Check: read the character's world matrix in
+  RAM after one of those 5 commands, as the 2026-12-02 checks read world matrices.
+- **`CHAR_ROTATE_EX`'s space.** The engine turns in the character's own space (assumed). Check: the same world
+  matrix read after a `CHAR_ROTATE_EX`.
+- **Random presets after the first.** A battle's first random preset is preset 0 and later ones are random among
+  the first 40 ([stage-format.md](stage-format.md#scene-presets-stage_stage_scenebin-44-bytes-each)); the engine's
+  later picks are assumed. Check: not yet planned.
+- **The order of a frame's interpolations and commands.** Assumed by the engine. Check: not yet planned.
+- **HAV's 11 presets.** `RANDOM_MOTION` sets its row's preset (71) without a modulo; HAV has only 11 presets and the
+  engine takes the preset modulo the count. What the game does is not yet known
+  ([stage-format.md](stage-format.md#scene-presets-stage_stage_scenebin-44-bytes-each)). Check: not yet planned.
+- **The opcodes not A/B-tested.** 04, 0D, 0F, 1B, 22, 25, 2D, 30, 32, 3D, 3F, 42 and 44 ran with the files'
+  arguments, but their effects were not changed and compared ([scene-opcodes.md](scene-opcodes.md#not-yet-verified)).
+  Check: change an argument in the test ISO and compare, as for the ✓ opcodes.
+- **`FACE_SET`'s parts 3 and 4.** The code sets the left and right hand; not seen in the game
+  ([scene-opcodes.md](scene-opcodes.md#not-yet-verified)). Check: not yet planned.
+- **Lip-sync at frame 70.** The engine's mouth equals the game's at 92 of 93 frames of scene 52; at frame 70 the
+  game showed the previous entry's value, probably read before that frame's lip update (not checked;
+  [model-format.md](model-format.md#lip-sync)). Check: not yet planned.
+
+## Not yet known
+
+Open research questions, one line each; the details are in each document's own section.
+
+- The battle's end after a match's last round (state 0x14, test 66) and what plays between rounds: the engine's
+  result screen is its own ([battle-flow.md](battle-flow.md#the-round), [engine.md](engine.md#not-done-yet)).
+- The game's menus, the story's order and saves (`SDGAME.BIN` is encrypted) ([release.md](release.md#scope),
+  [battle-flow.md](battle-flow.md#not-yet-known)).
+- Movies (`.pmf`, `MOVIE_START`): not played by the engine ([scene-opcodes.md](scene-opcodes.md#sound)).
+- Particles (`.ame`, the `PARTICLE_*` opcodes): not decoded ([formats.md](formats.md#file-types)).
+- The 343 bytes after the EBOOT in PPSSPP's dump ([release.md](release.md#the-decrypted-eboot)).
+- Sound: ambience, other modes' BGM, the tones' other words, the missing tones of test 52, where the −3 dB is
+  applied, the options below 100 ([audio-format.md](audio-format.md#not-yet-known)); and a sound at about
+  108–115 s of test 51's recording that fits no bank ([testing.md](testing.md), test 51).
+- Battle rules: the event recorder, the deck editor, the system lines, the result screen's numbers, setup words
+  4–6 ([battle-flow.md](battle-flow.md#not-yet-known)).
+- Battle screen: the rock-paper-scissors widget, the text size's scale, when the banners hide
+  ([battle-screen.md](battle-screen.md#not-yet-known)).
+- The font: one size rule for the subtitle (size / 24) and the card text (13 / 20)
+  ([font-format.md](font-format.md#drawing)).
+- Cameras: the unnamed files, the second camera object, the random motion's last-shot flag, the exact view matrix
+  ([camera-format.md](camera-format.md#not-yet-known)).
+- Lighting: the shade-map pass's texture function, which record of a stage's pair is used, the wall about 7 %
+  brighter at frames 71–120 ([lighting.md](lighting.md#not-yet-known)).
+- Models: material bits, texture flags, `VOICE_START_TABLE`'s table for side 1's voice
+  ([model-format.md](model-format.md#not-yet-known)).
+- Motions: the node mapping array, header words, the `.bsk` fields ([motion-format.md](motion-format.md#not-yet-known)).
+- Sprites: the event track, blend modes 0 and 3, class B's meter, rows 1–5 of ID08077 and ID08080
+  ([sprite-format.md](sprite-format.md#not-yet-known)).
+- Stages: modes 1 and 2, the last word of `stage_data` ([stage-format.md](stage-format.md#not-yet-known)).
+- Talk lines: the reaction tables and the other line fields ([talk-lines.md](talk-lines.md#not-yet-known)).
+- `RANDOM_MOTION`'s row pick: where player +0x38 / +0x3C come from
+  ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)).
+- What the engine does not do yet: [engine.md](engine.md#not-done-yet).
