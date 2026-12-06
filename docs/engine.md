@@ -271,8 +271,9 @@ as the game's and sits about 1 pixel right of it. Checked with a local patch to 
   - culling (all faces are drawn);
   - camera-attached stage parts (skies);
   - part animations;
-  - side 0's counter to a CPU special; the press's scene before a CPU's counter plays whole, where the game cuts it
-    once the press widget is done (a frame not yet measured);
+  - side 0's counter to a CPU special; the press's scene before a CPU's counter plays whole, where the game starts
+    the counter line once side 0's press is decided (`FUN_000394d4`), which can be before the scene's end (not yet
+    tested; test 72 saw it at press 1's end);
   - interrupts by side 0 and a CPU's answer to side 0's missed special press
     ([battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)); a cut card's bar eases its 60 % over 30 frames
     rather than stopping part way;

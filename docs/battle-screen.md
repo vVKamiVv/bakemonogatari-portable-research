@@ -196,8 +196,11 @@ banners are hidden is not yet known.
   loss) for 45 frames, on test 69's frames and from the code, not compared with a game frame (test 70). It also draws
   the side markers (`FUN_00072b94`): each side's on its next prompt, at the prompt's (anim 0x3E + n) node 0x124 + n,
   from the race's start, moved with each press and hidden at 12 and at the result; 0x3D for the CPU's side (widget
-  +0x28, `FUN_00030a6c`), else 0x3B for side 0 and 0x3C for side 1 (test 71). The race starts when its scene, the
-  counter line, has ended (`FUN_00036064`). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`;
+  +0x28, `FUN_00030a6c`), else 0x3B for side 0 and 0x3C for side 1 (test 71). The game takes a marker's place from
+  the node once per press; the engine reads the node at the prompt anim's current frame. Both give the same place:
+  the nodes hold still on frames 0–60 of each prompt anim and move only on the loss's frames 61–80, when the markers
+  are hidden (read from ID13659, test 72). The race starts when its scene, the counter line, has ended
+  (`FUN_00036064`). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`;
   [battle-flow.md](battle-flow.md), read from the code; the engine plays a CPU's cut-ins (test 56) and 割込's tone
   0x1A, not the anim).
   - *Timed press* (`FUN_0007203c` with the key 0–6, the press's frame and the wide flag; update `FUN_000729bc`). A

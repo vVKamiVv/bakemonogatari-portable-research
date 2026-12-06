@@ -467,7 +467,8 @@ impl Data {
                         // counter line (FUN_00036a44, state 0xC), then the race over its last frame (choice 5,
                         // FUN_00036064, state 0xD), then side 0's line for the race's outcome (FUN_00036b3c /
                         // FUN_00036abc, state 0xE). shortcut: side 0 never counters; the press's scene plays whole
-                        // first, where the game cuts it once the press widget is done (a frame not yet measured)
+                        // first, where FUN_000394d4 starts the counter line once it has ended or side 0's press is
+                        // decided (test 72 saw only press 1, decided at the scene's end; an earlier one is untested)
                         if side == 0 && cpu_specials && b.can_special(1) && roll(&mut rng, ai.counter) {
                             let race = battle::Input::Race {
                                 prompts: battle::race_prompts(&mut rng),

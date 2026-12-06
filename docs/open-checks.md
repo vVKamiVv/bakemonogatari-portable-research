@@ -35,3 +35,10 @@ Things the engine does that have not been checked yet, or not fully. Each item n
   and Esc ended it with exit code 0. Not covered: the console window a real double-click opens (on the test machine
   Windows hands it to Windows Terminal, test 47), and whether the program's window then takes focus. Check:
   double-click the unzipped program with the two files beside it.
+
+## Battle
+
+- **A CPU's counter line after an early press.** `FUN_000394d4` starts the counter line once the press's scene
+  has ended or the attacker's press is decided; the engine always plays the scene whole. Test 72 saw only press 1,
+  decided at its scene's end. Check: in the test PPSSPP, let TUB counter KYM's press 3 and land it early in the
+  wide window, and watch when the counter line starts.
