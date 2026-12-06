@@ -38,7 +38,8 @@ Things the engine does that have not been checked yet, or not fully. Each item n
 
 ## Battle
 
-- **A CPU's counter line after an early press.** `FUN_000394d4` starts the counter line once the press's scene
-  has ended or the attacker's press is decided; the engine always plays the scene whole. Test 72 saw only press 1,
-  decided at its scene's end. Check: in the test PPSSPP, let TUB counter KYM's press 3 and land it early in the
-  wide window, and watch when the counter line starts.
+- **A CPU's press scene ending early.** Test 73 saw side 0's press scenes end 2 frames after a key decided the
+  press. The engine also ends a CPU's press scene 2 frames after a landed narrow press's frame, and plays it whole
+  after a CPU's miss (a failed roll leaves the widget undecided, `FUN_00030efc`); the CPU's side is read from the
+  code only. Check: in the test PPSSPP, break on `FUN_00030efc`
+  for the CPU's press widget during its special and log when the next press's widget starts.

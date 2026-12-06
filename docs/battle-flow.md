@@ -136,13 +136,24 @@ advances the step (`FUN_0003cdc0`); the battle runs states 9–0xB meanwhile (`F
 1. Step 0: the start line plays (`FUN_0004b6a4`: system line 36 for side 0, 37 for a side 1 played by hand, 38 for
    a CPU) and the gauge empties.
 2. Presses 1–3: during each of the next three scenes (system lines 0, 1 and 2) the attacker
-   gets one **timed press** (`FUN_000307c8`, `FUN_00030efc`). When the scene ends, a landed press pushes the bar
+   gets one **timed press** (`FUN_000307c8`, `FUN_00030efc`). When the scene ends, or earlier once a key has decided
+   the press (see below), a landed press pushes the bar
    (`FUN_0003a7e0`): 667 toward the opponent after presses 1 and 2, stopping at ±999, and 2000 after press 3, which
    wins. Each push adds 125 to the defender's gauge (`FUN_0003d490`). A missed press ends the special (state 0xB).
 3. After press 3, system line 3 plays and the special is over. The turn passes either way.
 
 The press scenes fit their presses: KYM's lines 0–2 run 241, 125 and 211 frames, for presses due on frame 240, 124
 and 139 + 70 (the engine's `--out`).
+
+A press decided by a key ends its scene early. `FUN_00030efc` sets the widget's state 3 when a key lands the press
+in a narrow window or misses it; its next update marks the widget done (+0xB0), and `FUN_000394d4` then starts the
+next scene (the next press, the miss's line or a counter line) without waiting for the scene's end. A landed wide
+window goes to state 2 (mash) and stays there, and a press with no key stays in state 1, so both wait for the
+scene's end. Seen live in test 73: KYM's presses 1 and 2, landed on frames 237 and 121, ended their scenes on
+frames 238 and 122 (the next scene 2 frames after the press), and a wrong ✕ in press 3's wide window, decided on
+frame 144, started TUB's counter line about 65 frames before the 211-frame scene's end. A ○ sent at the same point
+landed, the widget stayed in state 2, and TUB's counter line waited for the scene's end. A CPU's press is decided
+on its frame by its odds (read from the code); whether its scene then ends early the same way is not yet tested.
 
 **The timed press** comes from ID14307 (talk db slot 34): u32 count 11, then per character (talk db order: KYM,
 HTG, MYO, KAN, NAD, TUB, BLK, KRN, TUK, MEM, SNB) three `{button, frame, width}` triples of s32, one per press. t
@@ -184,10 +195,9 @@ the code, seen live in test 65):
 - The winner (`FUN_00039854`, `FUN_000361d8`): the attacker if it finished first or on the same frame; else the
   defender if it finished; else whoever made more presses, a tie going to the attacker.
 - The scenes: the defender's counter line (slot 29 / 30) plays first, once the press's scene has ended or the
-  attacker's press is decided (`FUN_000394d4`). In test 72 both counters came on press 1, once with the press missed
-  and once landed, and both times the line started after the press's scene (241 frames) had ended. Press 1 is due on
-  the scene's frame 240, so that test does not tell the two apart; a press decided well before its scene's end
-  (KYM's press 3, a wide window from about frame 100 of 211) is not yet tested. State 0xC waits
+  attacker's press is decided (`FUN_000394d4`, see the timed press above). Test 72 saw it after press 1's scene
+  (241 frames), the press missed with no key or landed on the scene's last frames. Test 73 saw it start while press
+  3's scene was still playing, after a wrong key decided the press. State 0xC waits
   for the line's end, then starts both race widgets (state 0xD) over its last frame. After the race the local side's line for the
   outcome plays (slots 31–38) and state 0xE waits for its end (`FUN_00036a44`, `FUN_00036064`, `FUN_00036abc`,
   `FUN_00036b3c`; read from the code, drawn by the engine in test 71). After a race the attacker won, its special

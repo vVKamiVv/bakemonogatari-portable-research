@@ -257,7 +257,8 @@ impl Prompt {
     /// order; a wrong one misses at once (FUN_00071e50). A wide window (連打, mash) lands on its first right press;
     /// each further one plays the hit again (state 2).
     /// shortcut: a lone L or R is ignored while L+R is asked, as keys are not pressed on the same frame; mashing is
-    /// taken until the window closes, while the game's state 2 ends at a point not yet known
+    /// taken until the window closes, while the game's state 2 has no window check and lasts to the scene's end
+    /// (FUN_00030efc; test 73), a few frames longer
     pub fn key(&mut self, key: i32, t: f32) {
         if let (Input::Press(p), Some(true)) = (&self.input, self.result())
             && p.wide()
@@ -306,6 +307,18 @@ impl Prompt {
         if self.result().is_none() {
             (self.miss, self.late) = (Some(t), true);
         }
+    }
+
+    /// When a timed press's scene ends, from its start: 2 frames after a key decided it, landed in a narrow window or
+    /// missed (FUN_00030efc sets the widget's state 3, its next update marks it done, and FUN_000394d4 starts the
+    /// next scene; test 73). A landed wide window mashes on to the scene's end and a press with no key waits for it:
+    /// None then, and for other prompts.
+    pub fn ends(&self) -> Option<f32> {
+        let Input::Press(p) = &self.input else {
+            return None;
+        };
+        let landed = self.hits.first().copied().filter(|_| !p.wide());
+        landed.or(self.miss.filter(|_| !self.late)).map(|d| d + 2.0)
     }
 
     /// A race's frame of decision: its 12th press, or when it stopped. None for other prompts or a race still on.
@@ -1134,6 +1147,22 @@ mod tests {
         assert_eq!(p.result(), Some(true));
         assert_eq!(anims(&p, 240.0), [(16, 2.0), (19, 2.0)]);
         assert_eq!(anims(&p, 241.0), [(19, 3.0)]);
+        // a decided press ends its scene 2 frames later (test 73); a landed wide window and a late miss do not
+        assert_eq!(p.ends(), Some(240.0));
+        let mut wide = Prompt::new(Input::Press(Press {
+            button: 8,
+            frame: 139,
+            width: 70,
+            n: 3,
+        }));
+        wide.key(1, 141.0);
+        assert_eq!((wide.result(), wide.ends()), (Some(true), None));
+        let mut wide = Prompt::new(wide.input);
+        wide.key(2, 141.0);
+        assert_eq!((wide.result(), wide.ends()), (Some(false), Some(143.0)));
+        let mut late = Prompt::new(wide.input);
+        late.over(209.0);
+        assert_eq!(late.ends(), None);
         // no press by the scene's end misses; the right key after the window misses
         let mut q = Prompt::new(p.input.clone());
         q.over(241.0);

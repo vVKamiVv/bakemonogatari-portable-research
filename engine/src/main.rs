@@ -233,7 +233,7 @@ impl Data {
     /// them all and races one prompt every 3 frames, port-only); the tutorial's lessons are not played. Side 1 starts, as in every story and other battle
     /// (FUN_000353a4). `show` gets the (side, talk line) of every scene shown, in order, with the bar and gauges after
     /// the card it follows, its card's banner, what side 0 is asked to press during it, and its frames when an
-    /// interrupt cuts it.
+    /// interrupt or a CPU's decided press cuts it.
     #[allow(clippy::type_complexity)]
     fn battle(
         &self,
@@ -455,20 +455,23 @@ impl Data {
                     show(side, battle::special_line(side, cpu), start, None, None, None);
                     let mut lost = false;
                     let landed = b.special(side, |press, b| {
-                        let input =
-                            (side == 0).then(|| battle::Input::Press(presses[side][press - 1]));
-                        show(side, press - 1, meters(b), None, input.clone(), None);
+                        let p = presses[side][press - 1];
+                        let input = (side == 0).then_some(battle::Input::Press(p));
+                        // a CPU decides its press on its frame (FUN_00030efc): a landed one in a narrow window ends
+                        // the scene 2 frames later, as side 0's decided presses do (hud::Prompt::ends; test 73)
+                        let cpu = (side == 1).then(|| roll(&mut rng, ai.press[press - 1]));
+                        let cut = cpu.filter(|&h| h && !p.wide()).map(|_| (p.frame + 2) as u32);
+                        show(side, press - 1, meters(b), None, input.clone(), cut);
                         let hit = match &input {
                             Some(i) => me.landed(i),
-                            None => roll(&mut rng, ai.press[press - 1]),
+                            None => cpu.unwrap_or(false),
                         };
                         // FUN_0003039c / FUN_00030628: with each of side 0's presses a CPU with a full gauge and +0x28
                         // clear (FUN_0003d58c) presses a counter of its own (AI +2). A landed one plays the CPU's
                         // counter line (FUN_00036a44, state 0xC), then the race over its last frame (choice 5,
                         // FUN_00036064, state 0xD), then side 0's line for the race's outcome (FUN_00036b3c /
-                        // FUN_00036abc, state 0xE). shortcut: side 0 never counters; the press's scene plays whole
-                        // first, where FUN_000394d4 starts the counter line once it has ended or side 0's press is
-                        // decided (test 72 saw only press 1, decided at the scene's end; an earlier one is untested)
+                        // FUN_00036abc, state 0xE). The press's scene ends first, 2 frames after a key decided the
+                        // press (hud::Prompt::ends, test 73). shortcut: side 0 never counters
                         if side == 0 && cpu_specials && b.can_special(1) && roll(&mut rng, ai.counter) {
                             let race = battle::Input::Race {
                                 prompts: battle::race_prompts(&mut rng),
@@ -1769,7 +1772,7 @@ fn write_audio(a: &Args, data: &Data, heard: Vec<(u32, scene::Sound)>, frames: u
 }
 
 /// A scene `Data::battle` shows: side, talk line, meters, the card's banner, side 0's input and the frames it plays
-/// when an interrupt cuts it.
+/// when an interrupt or a CPU's decided press cuts it.
 type BattleScene = (
     usize,
     usize,
@@ -1817,7 +1820,12 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         let input = input.map(|i| i.starting_at(held));
         // a race's scene lasts until its result has shown, held on its last frame
         let race = input.clone().and_then(|p| hud::Prompt::landed(p).race_over());
-        let frames = race.map_or(held, |e| e as u32).min(left);
+        // a timed press decided by a key ends its scene 2 frames later (test 73)
+        let ends = input.clone().and_then(|p| hud::Prompt::landed(p).ends());
+        let frames = race
+            .map_or(held, |e| e as u32)
+            .min(ends.map_or(u32::MAX, |e| e as u32))
+            .min(left);
         let base = n;
         println!("  frames {base}-{}", base + frames - 1);
         let name = |f| format!("frame_{:05}", base + f as u32);
@@ -2023,6 +2031,13 @@ mod window {
                     let _ = self.landed.send(r);
                     self.sent = true;
                 }
+            }
+            // a timed press decided by a key ends its scene 2 frames later (test 73), as --out cuts it
+            if let Some(e) = self.prompt.as_ref().and_then(|p| p.ends()).map(|e| e as i32)
+                && e < self.len
+                && f >= e
+            {
+                self.len = e;
             }
             // a race's scene lasts until its result has shown
             let race_over = self.prompt.as_ref().and_then(|p| p.race_over());
