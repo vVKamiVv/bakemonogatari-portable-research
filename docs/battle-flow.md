@@ -438,7 +438,7 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 | 8 | the next combo line | a combo |
 | 9 | defender's reply: system line 44 (KYM 53) | after a push of 300 or more (state 6) |
 | 10 | system line 1–3 (the attacker's +0x24 − 1) | `FUN_000368dc` |
-| 14 | event lines (0x17 and others) | `FUN_00037eac`, by event |
+| 14 | event lines (0x17 and others; a free battle's intro and round start, events 0–4) | `FUN_00037eac`, by event |
 | 15, 16 | system line 32 | the attacker played no card |
 | 17, 18 | system line 8 | battle start (the first attacker's) |
 | 23, 24 | system line 36 (TUB: 38) | `FUN_000368dc` |
@@ -457,6 +457,37 @@ turn: ←/→ move the cursor over the hand, Z plays the cursor's card (○), X 
 C △, V ✕, A L, S R, A and S together L + R) and judges them by the rules above. The battle screen, side 0's hand and
 its button prompts are drawn over the scenes ([battle-screen.md](battle-screen.md)); the hand's details are also
 printed. A whole match was played this way in [testing.md](testing.md) test 40.
+
+## Before the first round
+
+The battle sequence builds its phases (`FUN_0004244c`). Its first phase picks what comes before the rounds
+(`FUN_000457b4`); `FUN_00042390` keeps the first phase asked for (all read, not checked live):
+
+- A story or extra battle (setup chapter or extra number not −1) runs phase 2 (`FUN_00045b28`): it sets up both
+  players and their hands, plays the battle's movie ([menus.md](menus.md#story-movies)), which START skips, and goes
+  on to the rounds (phase 3, `FUN_00043398`). Its round's set-up goes from step 4 straight to step 0xC.
+- A free battle (both −1) runs phase 1, the intro, below.
+
+### The intro
+
+A free battle's intro (`FUN_00042ce0`) plays three talk lines in slot 14, each once the one before has ended
+(`FUN_00037eac` events 0–2):
+
+1. Side 0's line 5: common scene 24, the one row with a scene for each side (CMN 117 on side 0, 118 on side 1).
+2. Side 0's line 23–25 (common scene 0, CMN 100), picked with one random number (`FUN_0004bea0`), or 29–31
+   (CMN 102) when side 0 is a CPU (`FUN_0004c030`).
+3. Side 1's line 29–31 (CMN 102) for a CPU, or 26–28 (common scene 1, CMN 101) for a human (`FUN_0004bfd8`).
+
+Step 5 starts line 5 (`FUN_00035940` plays slot 14), loads the next line into slot 14 and starts the stage's
+ambience on stream 0 (category 29, 31 + stage; `FUN_00032be0`); the intro's end (step 0xB) fades stream 0 over 30
+frames (`FUN_00032e38`). The players and their hands are set
+up in step 4, just before line 5 (`FUN_00034b70` → `FUN_0003c048`), and dealt again by round 1's set-up. A free
+battle's round set-up then loads side 0's line 6 (event 3, step 5), starts it with the ambience again while it loads
+side 1's line 7 (event 4, step 6), plays line 7 (step 7), and fades the ambience over 60 frames in step 9
+(`FUN_00043398`). These lines'
+voices are system voices (KYM 3908–3910, TUB 3953–3955). All read from the code; the engine plays none of it, as it
+has no free battles. A trial run of the intro in `--battle` drew its scenes as read: both characters in CMN 117,
+then each speaker alone with a name card, 壹 吸血鬼 and 敵 猫 (test 78).
 
 ## The round
 

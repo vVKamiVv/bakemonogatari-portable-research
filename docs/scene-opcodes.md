@@ -61,7 +61,7 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 | 1F | 334 | `CHAR_SET_ROT_EX` | a0 selector, a1–a3 degrees, a4 mirror | absolute; a2 = Y (facing) | H ✓ |
 | 03 | 0 | `CHAR_ROTATE` | a0–a2 degrees, a3 dur, a4 other side | relative | H |
 | 20 | 3 | `CHAR_ROTATE_EX` | a0 selector, a1–a3 degrees, a4 mirror, a5 dur | relative; a1 = pitch. In-game (MYO 108): a1 −90 over 60 frames tips the actor over backwards out of the shot; a1 = 0 leaves her standing | H ✓ |
-| 1A | 341 | `CHAR_VISIBLE` | a0 side (absolute: 0, 1, ≥2 = both), a1 visible | | H ✓ |
+| 1A | 341 | `CHAR_VISIBLE` | a0 side (absolute: 0, 1, ≥2 = both), a1 visible | every scene's start shows both characters again (`FUN_0004edf0`, read) | H ✓ |
 | 31 | 5 | `CHAR_TINT` | a0 other side, a1–a3 RGB 0–255, a4 dur | In-game (KYM 60, RGB 0,0,0, dur −1): the actor turned into a black silhouette at once | M ✓ |
 | 32 | 225 | `SET_FORMATION` | a0 1 = normal, 2 = swapped | *side0*; actors to preset slots (x = ±5). Scenes usually re-place the actors right after, so the in-game test only showed a small shift | M |
 | 30 | 151 | `LOOK_AT` | a0 mode (0 off, 1 other's bone, 2 direction, 3 camera), a1 bone or numpad direction, a2 weight, a3 other side | | M |

@@ -98,9 +98,10 @@ when a save is found (`FUN_000a7344`, +0x88). Tones are `FUN_00006c4c(DAT_00174f
 Which button the game takes as START here is read from the screen's text and the button handler's slot, not yet
 from the input code.
 
-When the title has started, it also calls `FUN_0007a784(0, 0, 0)`, which starts entry 109 of category 1 through
-`DAT_00175328` and entry 108 through `DAT_00176540` (tables at 0x151FB0 and 0x1521F0); what these play is not yet
-known.
+When the title has started, it also calls `FUN_0007a784(0, 0, 0)`, which plays `exrom.cpk` file 109, a movie,
+and its sound, file 108 ([Story movies](#story-movies); read from the code and the archive's file pairs). The
+call is in `FUN_0001ed94`; `FUN_0001efb4` then waits for the movie's end (`FUN_0007a984`) or START (read). What it
+shows and when it plays are not checked live.
 
 ## The main menu (page 2)
 
@@ -237,6 +238,33 @@ Tables on ID14145 go through `FUN_000a6ccc`: the titles show only for a story th
 others hidden). The cursor's title is held on frame 120, the others on 20, and the cursor bar sits on the cursor's
 title's segment 5 + 3n (table 0x17A390, `FUN_000a6310`). The description is group 1 text 260 + n ("…です。"), size
 20, centred on ID14151 anim 0's segment 1 (`FUN_000a67c0`).
+
+## Story movies
+
+`exrom.cpk`, the second archive the game binds (`AMFS0001`; `AMFS0000` is `rom.cpk`), holds 55 movies: one before
+and one after each of the 21 story and 4 extra battles, three for a chapter's end (chapters 1–3 share one), the
+title's and movie 1 (table below). Each is a `.pmf` (H.264 Main profile, 480 × 272, 29.97 frames a second, in an
+MPEG program stream; read with ffprobe) with its sound as an `.adx` (stereo, 44,100 Hz, ffprobe), the file one ID
+below it, or above it for 102–107. `FUN_0007a784(a, b, c)` starts a pair: the movie from the table at 0x151FB0
+through the movie player `DAT_00175328` (`FUN_0000ffb8` with binder 1), the sound from the table at 0x1521F0 on
+stream 0 of `DAT_00176540` (`FUN_00032d18`); both tables are s32 [12][4][3], −1 for none (read from the EBOOT). A
+battle's phase 2 waits for its end; START skips it (`FUN_0007a8cc`). All read from the code; none checked live.
+
+| Caller | a, b, c | Movie (sound) |
+|---|---|---|
+| The title, once it has started | 0, 0, 0 | 109 (108) |
+| A story battle, before its first round (`FUN_00045b28`) | chapter + 1, battle, 0 | tutorial 21 (20); chapter n, battle b: 25 + 16 (n − 1) + 4b, sound one less |
+| After a story battle (`FUN_00041e80`, in setup mode 2 when the word at its +0x10's pointer is 0; probably a win, not yet known) | chapter + 1, battle, 1 | tutorial 19 (18); chapter n, battle b: 23 + 16 (n − 1) + 4b, sound one less |
+| After a chapter's last battle (`FUN_00041a08`) | chapter + 1, 3, 2 | chapters 1–3: 102 (103); 4: 104 (105); 5: 106 (107) |
+| An extra battle n (0–3), before / after | 7 + n, 0, 0 / 1 | 5 (4) / 3 (2); 9 / 7; 13 / 11; 17 / 15 |
+| `FUN_00047554` (a battle end state, not yet read) | 11, 0, 0 | 1 (0) |
+| `FUN_00098bd4`, a menu page (not yet read; perhaps the movie gallery, sequence 17, not yet known) | its own choice | any |
+
+The battle's phases (`FUN_0004244c` builds them, `FUN_000457b4` picks the first; `FUN_00042390` keeps the first
+phase asked for) decide what comes before the rounds: a story or extra battle (setup chapter or extra number not −1)
+plays its movie (phase 2), a free battle its intro (phase 1, [battle-flow.md](battle-flow.md#the-intro)). Sequence 12
+(SEQ STORY, `FUN_00018924`, 0x18 bytes) holds nothing of this: its update only asks for sequence 26 on ✕
+(`FUN_000189d4`; read).
 
 ## After a story battle
 

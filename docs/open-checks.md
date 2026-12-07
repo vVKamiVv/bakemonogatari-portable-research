@@ -68,6 +68,11 @@ checked. An item leaves this list once a test settles it. The open research ques
 
 ## Battle rules
 
+- **Before the first round.** Which phase runs before the rounds (a story or extra battle's movie, a free battle's
+  intro of three talk lines with the stage's ambience) is read from the code only
+  ([battle-flow.md](battle-flow.md#before-the-first-round)); the engine has no free battles, and a story battle's
+  movie is not played. Check: start a free battle and a story battle in the test PPSSPP and log `FUN_00037eac` and
+  `FUN_0007a784`.
 - **A CPU's press scene ending early.** Test 73 saw side 0's press scenes end 2 frames after a key decided the
   press. The engine also ends a CPU's press scene 2 frames after a landed narrow press's frame, and plays it whole
   after a CPU's miss (a failed roll leaves the widget undecided, `FUN_00030efc`); the CPU's side is read from the
@@ -175,6 +180,14 @@ checked. An item leaves this list once a test settles it. The open research ques
   Check: change an argument in the test ISO and compare, as for the ✓ opcodes.
 - **`FACE_SET`'s parts 3 and 4.** The code sets the left and right hand; not seen in the game
   ([scene-opcodes.md](scene-opcodes.md#not-yet-verified)). Check: not yet planned.
+- **Both characters at a scene's start.** The engine shows both characters at every scene's start and resets
+  their faces, as a scene object that becomes active does (`FUN_0004edf0`: `FUN_000289cc` shows them,
+  `FUN_0005c33c` resets the face parts; read); it leaves them where they stood, where the game also puts them back in
+  their formation slots (`FUN_0005c33c`) and resets a costume part (`FUN_00027dd4`). In
+  `--battle 0:0 --seed 1 --out --frames 2000` showing both changed only KYM's line 151, its first 50 frames (her
+  figure at the bottom of the ceiling shot), and the face reset 290 more frames: TUB's line 49 from its frame 50,
+  and all of KYM's lines 63 and 56 (in line 63 KYM's right hand goes back to pattern 0; test 78). Not compared with
+  the game. Check: capture KYM's lines 151 and 63 of that match in the test PPSSPP.
 - **Lip-sync at frame 70.** The engine's mouth equals the game's at 92 of 93 frames of scene 52; at frame 70 the
   game showed the previous entry's value, probably read before that frame's lip update (not checked;
   [model-format.md](model-format.md#lip-sync)). Check: not yet planned.
@@ -236,10 +249,13 @@ checked. An item leaves this list once a test settles it. The open research ques
 - **The stories without a save.** The engine opens all six stories and marks none new or ranked (no saves). Which
   stories a new game opens (`FUN_000c6e78`) is not yet read. Check: read `FUN_000c6e78` and `FUN_000c6a7c`, or open
   the story list in the test PPSSPP right after the tutorial.
-- **The story's scenes.** The story's scenes before and between battles are not played; the story sequence 12
-  (`FUN_00018924`) is not yet read. はい's tone 4 may be cut short when the match's BGM starts about 18 frames later
-  (the dialog's close table, then the page's leave table; `Output::stop`), as on the title's はじめから. Check: read
-  `FUN_00018924`, and listen to the story's はい with sound on.
+- **The story's movies.** A story battle starts with its movie and ends with another, and a chapter's last battle
+  with a third (55 movies in `exrom.cpk`, [menus.md](menus.md#story-movies)); the engine plays none: it has no H.264
+  decoder. Which movie plays where, the title's movie 109 too, is read from the code and the archive's file pairs, not
+  checked live. はい's tone 4
+  may be cut short when the match's BGM starts about 18 frames later (the dialog's close table, then the page's leave
+  table; `Output::stop`), as on the title's はじめから. Check: log `FUN_0007a784`'s arguments through a story battle
+  in the test PPSSPP, and listen to the story's はい with sound on.
 - **The list after a story battle against the game.** The engine draws it (dialog kind 9) from the decoded anchors
   and the shared tables, over the battle's last frame with the "!" icon and the bar's ○ 決定 only; none of it was
   compared with a capture. Test 77 ran it after two won battles: 次へ, the main menu's confirm answered いいえ, and
@@ -274,9 +290,10 @@ Open research questions, one line each; the details are in each document's own s
 
 - The battle's end after a match's last round (state 0x14, test 66) and what plays between rounds: the engine's
   result screen is its own ([battle-flow.md](battle-flow.md#the-round), [engine.md](engine.md#not-done-yet)).
-- What the title starts with `FUN_0007a784(0, 0, 0)`: entry 109 of category 1 (`DAT_00175328`) and entry 108
-  (`DAT_00176540`), from the tables at 0x151FB0 and 0x1521F0; the engine plays no sound on the title
-  ([menus.md](menus.md#the-title-page-1)).
+- The movie player (`DAT_00175328`: `FUN_000100d0`, `FUN_0001025c`, `FUN_00010144`): how it shows a movie with its
+  separate `.adx` sound; what `FUN_00047554` plays movie 1 for; whether the word that picks the movie after a story
+  battle (`FUN_00041e80`) means a win; and the page `FUN_00098bd4`, which starts any movie
+  ([menus.md](menus.md#story-movies)).
 - The main menu's "new" marks' tests (`FUN_000a676c`, `FUN_00091b44`); which file each navigator voice id plays
   (`FUN_000ca10c`) ([menus.md](menus.md#the-main-menu-page-2)).
 - The dialog box's other 11 kinds (+0x80; kinds 4 and 9 are read, kind 8's anchors too) and the fifth word of its
@@ -289,7 +306,8 @@ Open research questions, one line each; the details are in each document's own s
   the main menu (`FUN_00014c68`) ([menus.md](menus.md#sequences)).
 - The game's menus past the story list, the story's order and saves (`SDGAME.BIN` is encrypted) ([release.md](release.md#scope),
   [battle-flow.md](battle-flow.md#not-yet-known)).
-- Movies (`.pmf`, `MOVIE_START`): not played by the engine ([scene-opcodes.md](scene-opcodes.md#sound)).
+- Movies (`.pmf`): not played by the engine, neither the 55 in `exrom.cpk` ([menus.md](menus.md#story-movies)) nor a
+  talk line's `MOVIE_START` ([scene-opcodes.md](scene-opcodes.md#sound)).
 - Particles (`.ame`, the `PARTICLE_*` opcodes): not decoded ([formats.md](formats.md#file-types)).
 - The 343 bytes after the EBOOT in PPSSPP's dump ([release.md](release.md#the-decrypted-eboot)).
 - Sound: ambience, other modes' BGM, the tones' other words, the missing tones of test 52, where the −3 dB is

@@ -245,7 +245,9 @@ for a single scene).
 
 ## Not yet known
 
-- When stage ambience (category 29, 31 + stage) plays in a battle. It was not heard in the tutorial start.
+- Stage ambience (category 29, 31 + stage) is started only by a free battle's intro and round start (`FUN_00032be0`;
+  read, [battle-flow.md](battle-flow.md#the-intro)); not heard live. Story battles play a movie's sound on the same
+  stream before their rounds ([menus.md](menus.md#story-movies)).
 - The BGM of modes other than 2 (`FUN_00033a28`'s word).
 - How a talk line's voice reaches the stream, live.
 - The tones' words other than 0, 8 and 9 (ADSR, key range).

@@ -331,10 +331,13 @@ impl Player {
 
     /// Starts the next scene's commands where this one ended: whatever plays keeps playing, its frames counted
     /// from the new scene's frame 0. shortcut: the random-motion task ends with its scene (not yet known whether
-    /// the game keeps it)
+    /// the game keeps it). A scene object that becomes active (FUN_0004edf0, once FUN_0004ef5c cleared +0xC)
+    /// shows both characters and resets their faces (FUN_0005c33c). shortcut: FUN_0005c33c also puts them back
+    /// in their formation slots and FUN_00027dd4 resets a costume part; positions and costumes carry over
     pub fn next_scene(&mut self, cmds: Vec<Cmd>, by: i32) {
         self.cmds = cmds;
         for a in &mut self.actors {
+            (a.visible, a.face, a.drive) = (true, [0; 4], [true; 4]);
             let mut p = a.play.as_mut();
             while let Some(play) = p {
                 play.t0 -= by;
