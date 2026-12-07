@@ -242,6 +242,9 @@ pub struct Player {
     /// the talk line's voice file (player+0x54), and the sounds started since they were last taken
     pub voice: Option<u32>,
     pub sounds: Vec<Sound>,
+    /// the talk line's movie file (player+0x60, registry category 28), and the scene frame MOVIE_START started it
+    pub movie: Option<u32>,
+    pub movie_t0: Option<i32>,
     /// per side: the random number a RANDOM_MOTION row is picked with (player+0x38 / +0x3C)
     pub rand: [u32; 2],
     /// RANDOM_MOTION's default category (FUN_0005c564): table ID08180 for side 0, ID08188 for side 1, at the row
@@ -350,7 +353,8 @@ impl Player {
         for t in &mut self.tasks {
             t.t0 -= by;
         }
-        (self.voice_t0, self.random) = (None, None);
+        // a scene object's deactivation stops its movie (FUN_0004eb04 when +0x970 is set)
+        (self.voice_t0, self.random, self.movie_t0) = (None, None, None);
         // shortcut: sprites end with their scene (not yet known whether the game keeps one shown "until the end")
         self.sprites.clear();
     }
@@ -632,6 +636,17 @@ impl Player {
                     self.voice_t0 = Some(f.max(0));
                 }
             }
+            // MOVIE_START (side 0, when the talk line has a movie; FUN_00053600): hides both characters and the
+            // stage, and plays the movie over the whole screen. shortcut: the stage is not hidden (the movie covers
+            // it while it plays)
+            0x3A if side == 0 && self.movie.is_some() => {
+                for actor in &mut self.actors {
+                    actor.visible = false;
+                }
+                self.movie_t0 = Some(f.max(0));
+            }
+            // MOVIE_STOP (FUN_00053ba4)
+            0x43 if side == 0 && self.movie.is_some() => self.movie_t0 = None,
             // SE_PLAY: a0 tone, a1 = 0 the common bank, else the side's character's
             0x0D => {
                 let chr = match a[1] as i32 {

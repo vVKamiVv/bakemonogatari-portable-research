@@ -1,5 +1,6 @@
 """Build the Windows download of the Kamimashita Engine: dist/kamimashita-engine-<version>-windows.zip holding
-kamimashita_engine.exe (built here with cargo, release), README.txt (engine/README.txt) and LICENSE. No game data.
+kamimashita_engine.exe (built here with cargo, release), README.txt (engine/README.txt), LICENSE and
+LICENSE-OpenH264.txt (the notice of the movie decoder built into the program). No game data.
 
 Usage: python tools/scripts/package.py
 """
@@ -21,6 +22,7 @@ def main():
         "kamimashita_engine.exe": ENGINE / "target" / "release" / "kamimashita_engine.exe",
         "README.txt": ENGINE / "README.txt",
         "LICENSE": ROOT / "LICENSE",
+        "LICENSE-OpenH264.txt": ENGINE / "LICENSE-OpenH264.txt",
     }
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name, path in files.items():

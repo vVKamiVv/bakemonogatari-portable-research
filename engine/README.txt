@@ -89,4 +89,6 @@ Source and license
 ------------------
 
 https://github.com/vVKamiVv/bakemonogatari-portable-research (MIT License, see LICENSE).
+The movies are decoded with Cisco's OpenH264, built into the program from source through the openh264 crate
+(BSD-2-Clause; its notice is in LICENSE-OpenH264.txt). H.264 may be covered by patents in some countries.
 Bakemonogatari Portable belongs to its owners; this program is not affiliated with them.

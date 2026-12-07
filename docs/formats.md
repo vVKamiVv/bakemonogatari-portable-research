@@ -8,7 +8,7 @@ of that type; "known" means the meaning is understood too.
 | Ext | Magic | What it is | Status |
 |---|---|---|---|
 | `.adx` | `80 00` | CRI ADX audio (voices, music, stage ambience) | decoded, see [audio-format.md](audio-format.md#adx-streams); standard: vgmstream, ffmpeg |
-| `.pmf` | `PSMF` | PSP movie (H.264 + ATRAC3plus) | standard: ffmpeg |
+| `.pmf` | `PSMF` | PSP movie: a PSMF header (the stream's offset and size, big-endian u32 at +8 and +0xC), then an MPEG-2 program stream whose video stream 0xE0 is H.264 Main, 480 × 272, 30000/1001 frames a second. `exrom.cpk`'s movie 21 has no audio stream (ffprobe); the story's movies take their sound from the `.adx` beside them ([menus.md](menus.md#story-movies)). Whether the 180 scene movies in `rom.cpk` carry sound is not yet known | decoded by the engine (`engine/src/movie.rs`, OpenH264; test 79); standard: ffmpeg |
 | `.phd` | `PPHD` | sound-effect bank: tones and sample table | partly: tone → sample, see [audio-format.md](audio-format.md#sound-effect-banks-phd--pbd) |
 | `.pbd` | (none) | the bank's PS-ADPCM samples | decoded, see [audio-format.md](audio-format.md#sound-effect-banks-phd--pbd) |
 | `.amo` | `#AMO` | 3D model (contains bone names such as `BLK_HEAD`) | partly: see coreynguyen/mxs_bakemonogatari_psp |

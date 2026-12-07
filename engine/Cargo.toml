@@ -8,6 +8,7 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 cpal = "0.18.2"
 glam = "0.34.3"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+openh264 = "0.9.10"
 pollster = "1.0.3"
 wgpu = "30.0.2"
 winit = "0.30.13"

@@ -35,6 +35,7 @@ mod disc;
 mod formats;
 mod hud;
 mod menu;
+mod movie;
 mod names;
 mod pgf;
 mod render;
@@ -78,6 +79,8 @@ struct Data {
     iso: disc::Iso,
     /// `rom/rom.cpk`, where every file but the movies and the font is
     rom: disc::Cpk,
+    /// `rom/exrom.cpk`: the story's movies (`.pmf`) and their sound (`.adx`)
+    exrom: disc::Cpk,
     /// the game's text font (outside the CPK archives, in the disc's file system)
     font: Vec<u8>,
     names: HashMap<String, u32>,
@@ -102,6 +105,8 @@ impl Data {
                 .unwrap_or_else(|| panic!("{path} is not on {iso}"))
         };
         let rom = disc::Cpk::open(&disc, at("PSP_GAME/USRDIR/rom/rom.cpk").0).expect("rom.cpk");
+        let exrom =
+            disc::Cpk::open(&disc, at("PSP_GAME/USRDIR/rom/exrom.cpk").0).expect("exrom.cpk");
         let (font_at, font_size) = at("PSP_GAME/USRDIR/rom/font/ESC_HGPMB.pgf");
         let font = disc.read(font_at, font_size as usize).expect("the font");
         let eboot =
@@ -131,6 +136,7 @@ impl Data {
         Data {
             iso: disc,
             rom,
+            exrom,
             font,
             names,
             registry: Registry::new(eboot),
@@ -149,6 +155,11 @@ impl Data {
             d.unwrap_or_else(|| panic!("file ID{id:05} not found or not readable"))
         });
         f.clone()
+    }
+    /// File `id` of `exrom.cpk` (not kept: a movie is read once each time it plays)
+    fn ex(&self, id: u32) -> Vec<u8> {
+        let d = self.exrom.file(&self.iso, id);
+        d.unwrap_or_else(|| panic!("exrom.cpk file ID{id:05} not found or not readable"))
     }
     fn id(&self, name: &str) -> u32 {
         *self
@@ -170,7 +181,8 @@ impl Data {
     /// --line CHR:N: what talk line N of the character plays (FUN_00031a94 -> FUN_000569d8): the scene from the
     /// character's scene table, or the common one when +0x74 < 0, and the lip-sync line and mouth row. Prints it.
     /// shortcut: FUN_000569d8's random swaps of a few common scenes (51/52, 119/128, 130/131) are not reproduced
-    fn talk_line(&self, arg: &str) -> (String, Option<String>, [i32; 2], Option<u32>) {
+    /// Returns the scene, the lip-sync line, the RANDOM_MOTION rows, the voice and the movie.
+    fn talk_line(&self, arg: &str) -> (String, Option<String>, [i32; 2], Option<u32>, Option<u32>) {
         let (chr, n) = arg.split_once(':').expect("--line CHR:N");
         let chr = chr.to_uppercase();
         let b = BATTLE
@@ -193,6 +205,9 @@ impl Data {
         let voice = usize::try_from(line.voice)
             .ok()
             .map(|v| self.registry.get(0, v)); // registry category 0: the 4,020-entry voice list
+        let movie = usize::try_from(line.movie)
+            .ok()
+            .map(|m| self.registry.get(28, m)); // registry category 28: the 180 scene movies
         let name = |id: u32| {
             self.names
                 .iter()
@@ -202,7 +217,7 @@ impl Data {
         };
         println!(
             "{chr} line {n}: {}
-  scene {table}:{s0} (id {id}), voice {} ({}), lip-sync {} row {}, movie {}",
+  scene {table}:{s0} (id {id}), voice {} ({}), lip-sync {} row {}, movie {} ({})",
             usize::try_from(line.text - 1)
                 .ok()
                 .and_then(|t| text.get(t))
@@ -211,7 +226,8 @@ impl Data {
             voice.map_or("-".into(), name),
             line.lip,
             line.row,
-            line.movie
+            line.movie,
+            movie.map_or("-".into(), name),
         );
         if s1 >= 0 {
             println!("  side 1 also plays scene {s1} (not played here)");
@@ -222,6 +238,7 @@ impl Data {
             lip,
             line.random_rows.map(i32::from),
             voice,
+            movie,
         )
     }
 
@@ -849,13 +866,16 @@ struct Args {
     lip: Option<String>,
     line: Option<String>,
     battle: Option<String>,
+    /// --movie: the movie table's row a, b, c (FUN_0007a784)
+    movie: Option<[usize; 3]>,
     seed: u32,
     /// --battle: side 0's first choices
     picks: std::collections::VecDeque<battle::Choice>,
     /// --line: the line's RANDOM_MOTION category rows (scene player +0x64 / +0x68)
     random_rows: [i32; 2],
-    /// --line: the line's voice file
+    /// --line: the line's voice file and movie file
     voice: Option<u32>,
+    line_movie: Option<u32>,
     frames: Option<u32>,
     start: f32,
     out: String,
@@ -888,10 +908,12 @@ fn args() -> Args {
         lip: None,
         line: None,
         battle: None,
+        movie: None,
         seed: 1,
         picks: Default::default(),
         random_rows: [-1, -1],
         voice: None,
+        line_movie: None,
         frames: None,
         start: 0.0,
         out: "frames".into(),
@@ -941,6 +963,10 @@ fn args() -> Args {
             "--lip" => a.lip = Some(v()),
             "--line" => a.line = Some(v()),
             "--battle" => a.battle = Some(v()),
+            "--movie" => {
+                let n: Vec<usize> = v().split(',').map(|n| n.parse().unwrap()).collect();
+                a.movie = Some(n.try_into().expect("--movie A,B,C"));
+            }
             "--seed" => (a.seed, a.seeded) = (v().parse().unwrap(), true),
             "--menu" => a.menu = true,
             "--picks" => a.picks = battle::parse_picks(&v()),
@@ -1037,6 +1063,8 @@ struct Scene {
     sprite_rows: Vec<Vec<i32>>,
     /// per sprite resource: the animations and each texture's size (for the texel UVs)
     sprite_files: HashMap<usize, SpriteFile>,
+    /// the scene's movie (MOVIE_START), with the frame it started on
+    movie: Option<(i32, movie::Movie)>,
 }
 
 impl Scene {
@@ -1175,6 +1203,8 @@ impl Scene {
             voice_t0: None,
             voice: a.voice,
             sounds: vec![],
+            movie: a.line_movie,
+            movie_t0: None,
             rand: [a.seed, a.seed >> 16],
             random_cats: RANDOM_CATS.map(|id| int_table(&data.file(id), 12)),
             random_rows: a.random_rows,
@@ -1228,6 +1258,7 @@ impl Scene {
             first,
             sprite_rows: int_table(&data.file(SPRITE_FILES), 3),
             sprite_files: HashMap::new(),
+            movie: None,
         }
     }
 
@@ -1247,6 +1278,27 @@ impl Scene {
             });
             let (set, t) = (SPRITE_SET + s.res, s.time(f));
             sprite_draws(ama, sizes, set, s.anim, t, s.layer, [0.0; 2], &mut out);
+        }
+        // the scene's movie at its own rate from MOVIE_START, over the whole screen at the movie player's priority
+        // (11, `FUN_0000fbcc`: over the stage and the characters, under the HUD); nothing once it has ended
+        // (`FUN_0000ff10` draws only while it plays)
+        let (Some(t0), Some(id)) = (self.player.movie_t0, self.player.movie) else {
+            return out;
+        };
+        if self.movie.as_ref().is_none_or(|m| m.0 != t0) {
+            // read without keeping it (`Data::file` keeps every file for the run)
+            let pmf = data.rom.file(&data.iso, id).unwrap_or_default();
+            self.movie = movie::Movie::new(&pmf).map(|m| (t0, m));
+        }
+        if let Some((_, m)) = &mut self.movie {
+            let due = ((f - t0).max(0) as f64 / 30.0 * movie::FPS) as u32;
+            if let Some(rgba) = m.up_to(due) {
+                let texs = HashMap::from([(0, (m.width, m.height, rgba))]);
+                r.add_sprite_textures(MOVIE_SET + 1, &texs);
+            }
+            if !m.ended {
+                out.push(screen_quad(MOVIE_SET + 1, 11));
+            }
         }
         out
     }
@@ -1495,6 +1547,21 @@ type TextTex = (usize, usize, usize, [f32; 2]);
 /// Draw priority of the battle screen (FUN_00006d2c), and its texture sets: this + the `.ama` file ID; texts get
 /// TEXT_SET + n.
 const HUD_LAYER: i32 = 13;
+/// The texture sets of a movie's frame: the window's (`window::Playing`), a scene's
+const MOVIE_SET: usize = 300_000;
+
+/// A sprite of texture `set`'s texture 0 over the whole screen, at `layer`.
+fn screen_quad(set: usize, layer: i32) -> SpriteDraw {
+    let vert = |x: f32, y: f32| Vertex {
+        pos: [x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0],
+        nrm: [0.0; 3],
+        uv: [x, y],
+        col: [1.0; 4],
+    };
+    let q = [vert(0.0, 0.0), vert(0.0, 1.0), vert(1.0, 0.0), vert(1.0, 1.0)];
+    let v = [0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec();
+    (v, Some((set, 0)), false, layer, [0.0; 4])
+}
 const HUD_SET: usize = 100_000;
 const TEXT_SET: usize = 200_000;
 /// The subtitle (FUN_00037264): size 20, centred at x 240, its line box's bottom at y 268. Text is drawn at size / 24
@@ -1672,6 +1739,10 @@ fn main() {
         window::run(a, data, None);
         return;
     }
+    if let Some([x, y, z]) = a.movie {
+        render_movie(&a, data, x, y, z);
+        return;
+    }
     if let Some(b) = a.battle.clone() {
         if a.window {
             let live = window::start(&a, data, &b);
@@ -1690,8 +1761,8 @@ fn main() {
     }
     if let Some(l) = a.line.clone() {
         (a.scene, a.lip) = {
-            let (scene, lip, rows, voice) = data.talk_line(&l);
-            (a.random_rows, a.voice) = (rows, voice);
+            let (scene, lip, rows, voice, movie) = data.talk_line(&l);
+            (a.random_rows, a.voice, a.line_movie) = (rows, voice, movie);
             (Some(scene), lip)
         };
     }
@@ -1755,6 +1826,29 @@ fn write_frames(
         image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
     }
     heard
+}
+
+/// --movie A,B,C: the movie FUN_0007a784(A, B, C) plays, its frames to `a.out`/frame_NNNNN.png (--frames caps them)
+/// and its sound to `a.out`/audio.wav.
+fn render_movie(a: &Args, data: &Data, x: usize, y: usize, z: usize) {
+    let (id, sound) = data.registry.movie(x, y, z).expect("no movie in that row");
+    let mut m = movie::Movie::new(&data.ex(id)).expect("not a PSMF movie");
+    std::fs::create_dir_all(&a.out).unwrap();
+    let mut n = 0;
+    while n < a.frames.unwrap_or(u32::MAX)
+        && let Some(rgba) = m.frame()
+    {
+        let path = format!("{}/frame_{n:05}.png", a.out);
+        image::save_buffer(&path, &rgba, m.width, m.height, image::ColorType::Rgba8).unwrap();
+        n += 1;
+    }
+    println!("movie ID{id:05}: {n} frames -> {}", a.out);
+    if let Some(s) = sound.and_then(|s| audio::adx(&data.ex(s))) {
+        let len = s.samples.len().min((n as f64 / movie::FPS * s.rate as f64) as usize * s.channels);
+        let wav = audio::wav(s.rate, s.channels as u16, &s.samples[..len]);
+        std::fs::write(format!("{}/audio.wav", a.out), wav).unwrap();
+        println!("sound ID{:05} -> {}/audio.wav", sound.unwrap(), a.out);
+    }
 }
 
 /// `a.out`/audio.wav: the sounds mixed at their frames (30 per second), as long as the frames.
@@ -1895,7 +1989,7 @@ fn start_line(
     line: usize,
 ) -> u32 {
     let me = BATTLE[s.chr[side]];
-    let (scene, lip, rows, voice) = data.talk_line(&format!("{me}:{line}"));
+    let (scene, lip, rows, voice, movie) = data.talk_line(&format!("{me}:{line}"));
     let cmds = data.scene(&scene);
     if side != *speaker {
         sc.swap();
@@ -1907,6 +2001,8 @@ fn start_line(
     sc.player.rand = [rng.next(), rng.next()];
     sc.player.random_rows = rows;
     sc.player.voice = voice;
+    // a new scene opens its movie afresh, even one started on the same frame
+    (sc.player.movie, sc.movie) = (movie, None);
     sc.now = -1;
     sc.player.step(-1, &|id| data.file(id));
     (sc.player.length() + 1).max(1) as u32
@@ -2888,6 +2984,51 @@ mod window {
         }
     }
 
+    /// The tag of the movie's sound
+    const MOVIE_SOUND: u32 = 2;
+
+    /// A movie playing over the whole screen (`FUN_0007a784`), its frames shown at their own rate from its start.
+    struct Playing {
+        m: movie::Movie,
+        start: Instant,
+    }
+
+    impl Playing {
+        /// Starts the movie and its sound in row a, b, c of the movie table; None when the row has none. Other sounds
+        /// stop (shortcut: what the game does with the BGM around a movie is not checked).
+        fn new(data: &Data, sound: Option<&audio::Output>, [a, b, c]: [usize; 3]) -> Option<Playing> {
+            let (id, adx) = data.registry.movie(a, b, c)?;
+            let m = movie::Movie::new(&data.ex(id))?;
+            println!("movie {a},{b},{c}: ID{id:05}");
+            if let Some(o) = sound {
+                o.stop();
+                if let Some(p) = adx.and_then(|s| audio::adx(&data.ex(s))) {
+                    o.play_tagged(MOVIE_SOUND, p);
+                }
+            }
+            Some(Playing { m, start: Instant::now() })
+        }
+
+        /// The frame due now, as a sprite over the whole screen (the last one shown once the movie has ended).
+        fn draw(&mut self, r: &mut render::Renderer) -> SpriteDraw {
+            let due = (self.start.elapsed().as_secs_f64() * movie::FPS) as u32;
+            if let Some(rgba) = self.m.up_to(due) {
+                let texs = HashMap::from([(0, (self.m.width, self.m.height, rgba))]);
+                r.add_sprite_textures(MOVIE_SET, &texs);
+            }
+            screen_quad(MOVIE_SET, HUD_LAYER)
+        }
+    }
+
+    /// What comes after the movies queued: the title page, a story battle (chapter, battle), or the list after a
+    /// story battle (its chapter and battle, and whether side 0 won).
+    #[derive(Clone, Copy)]
+    enum Then {
+        Title,
+        Battle(usize, usize),
+        After((usize, usize), bool),
+    }
+
     /// The window: a free scene, a match (`live`), or the start screen (`menu`), which comes back after a match.
     struct App {
         args: Args,
@@ -2903,6 +3044,10 @@ mod window {
         /// the story battle a match was started from, as (chapter, battle), and the list after it
         story_back: Option<(usize, usize)>,
         after: Option<After>,
+        /// the movie playing, the movie table's rows still to play, and what comes after them
+        playing: Option<Playing>,
+        movies: std::collections::VecDeque<[usize; 3]>,
+        then: Option<Then>,
         /// the sound device; silent with --background
         sound: Option<audio::Output>,
         state: Option<(
@@ -2951,7 +3096,59 @@ mod window {
             self.state = Some((win, surface, r, scene, Instant::now()));
         }
 
+        /// Queues the movies before what comes next: the title's (0, 0, 0; `FUN_0001ed94`, SEQ TITLE's state 0), a
+        /// story battle's (chapter + 1, battle, 0; `FUN_00045b28`), and after a won story battle its own (chapter + 1,
+        /// battle, 1; `FUN_00041e80`), then after a chapter's last battle the chapter's end (chapter + 1, 3, 2;
+        /// `FUN_00041a08`). A row without a movie (the tutorial's end) plays nothing.
+        /// shortcut: FUN_00041e80's condition (setup mode 2, the word at +0x10's pointer 0) is taken as a win, and both
+        /// after-movies play before the list; neither is checked live
+        fn queue(&mut self, then: Then) {
+            self.movies = match then {
+                Then::Title => [[0, 0, 0]].into(),
+                Then::Battle(c, b) => [[c + 1, b, 0]].into(),
+                // column 2 has a movie only in battle 3's row
+                Then::After((c, b), true) => [[c + 1, b, 1], [c + 1, b, 2]].into(),
+                Then::After(..) => [].into(),
+            };
+            self.then = Some(then);
+        }
+
+        /// A movie's end (or START): the next movie queued, else what comes after them.
+        fn next_movie(&mut self) {
+            if let Some(o) = &self.sound {
+                o.stop_tagged(MOVIE_SOUND);
+            }
+            self.playing = None;
+            while let Some(row) = self.movies.pop_front() {
+                self.playing = Playing::new(self.data, self.sound.as_ref(), row);
+                if self.playing.is_some() {
+                    return;
+                }
+            }
+            match self.then.take() {
+                Some(Then::Title) => self.title = Some(TitleScreen::new()),
+                Some(Then::Battle(c, b)) => {
+                    let arg = format!("{c}:{b}");
+                    println!("battle {arg}");
+                    self.live = Some(start(&self.args, self.data, &arg));
+                    self.story_back = Some((c, b));
+                    self.reload();
+                }
+                Some(Then::After(at, won)) => self.after = Some(After::new(self.data, at, won)),
+                None => {}
+            }
+        }
+
         fn key(&mut self, el: &ActiveEventLoop, k: KeyCode, down: bool) {
+            // a movie: Enter is START, which skips it (`FUN_0001efb4`, the battle's phase 2)
+            if self.playing.is_some() || self.then.is_some() {
+                match (down, k) {
+                    (true, KeyCode::Enter) => self.next_movie(),
+                    (true, KeyCode::Escape) => el.exit(),
+                    _ => {}
+                }
+                return;
+            }
             // the title: Enter is START, ↑/↓ choose, Z is ○
             if let Some(t) = &mut self.title {
                 if down {
@@ -3044,8 +3241,7 @@ mod window {
                 if let (true, true, KeyCode::KeyZ, Some(at), Some((won, _))) =
                     (down, done, k, self.story_back, l.over)
                 {
-                    self.after = Some(After::new(self.data, at, won[0] > won[1]));
-                    return;
+                    return self.queue(Then::After(at, won[0] > won[1]));
                 }
                 let leave = down && (k == KeyCode::Escape || (done && k == KeyCode::KeyZ));
                 if !leave {
@@ -3097,9 +3293,7 @@ mod window {
             if let Some(c) = self.title.as_ref().and_then(|t| t.page.chosen) {
                 self.title = None;
                 if c == 0 {
-                    println!("battle 0:0");
-                    self.live = Some(start(&self.args, self.data, "0:0"));
-                    self.reload();
+                    self.queue(Then::Battle(0, 0));
                 } else {
                     self.main = Some(MainScreen::new(self.data));
                 }
@@ -3109,7 +3303,7 @@ mod window {
             if let Some(res) = self.main.as_ref().and_then(|m| m.page.result) {
                 self.main = None;
                 match res {
-                    menu::MainResult::Back => self.title = Some(TitleScreen::new()),
+                    menu::MainResult::Back => self.queue(Then::Title),
                     menu::MainResult::Single(0) => self.story = Some(StoryScreen::new(self.data, 0)),
                     menu::MainResult::Single(_) => println!("start screen"),
                 }
@@ -3118,13 +3312,7 @@ mod window {
             if let Some(res) = self.story.as_ref().and_then(|s| s.page.result) {
                 self.story = None;
                 match res {
-                    menu::StoryResult::Story(c) => {
-                        let arg = format!("{c}:0");
-                        println!("battle {arg}");
-                        self.live = Some(start(&self.args, self.data, &arg));
-                        self.story_back = Some((c, 0));
-                        self.reload();
-                    }
+                    menu::StoryResult::Story(c) => self.queue(Then::Battle(c, 0)),
                     menu::StoryResult::Back => self.main = Some(MainScreen::new(self.data)),
                 }
             }
@@ -3136,16 +3324,18 @@ mod window {
                 self.story_back = None;
                 println!("after battle: {next:?}");
                 match next {
-                    Next::Battle(c, b) => {
-                        let arg = format!("{c}:{b}");
-                        println!("battle {arg}");
-                        self.live = Some(start(&self.args, self.data, &arg));
-                        self.story_back = Some((c, b));
-                    }
+                    Next::Battle(c, b) => self.queue(Then::Battle(c, b)),
                     Next::Story(c) => self.story = Some(StoryScreen::new(self.data, c)),
                     Next::Main => self.main = Some(MainScreen::new(self.data)),
                 }
-                self.reload();
+                // reloading stops the sounds: not under a movie
+                if self.then.is_none() {
+                    self.reload();
+                }
+            }
+            // movies queued and none playing, or the one playing has ended
+            if self.then.is_some() && self.playing.as_ref().is_none_or(|p| p.m.ended) {
+                self.next_movie();
             }
             let Some((win, surface, r, scene, t0)) = &mut self.state else {
                 return;
@@ -3181,8 +3371,10 @@ mod window {
                 sys.append(&mut a.tones);
             }
             let sys = sys.into_iter().map(scene::Sound::Sys);
+            // the scene behind a movie still runs: its sounds are dropped, only the movie's own plays
+            let quiet = self.playing.is_some();
             for s in scene.player.sounds.drain(..).chain(tones).chain(sys) {
-                if let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
+                if !quiet && let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
                     o.play(p);
                 }
             }
@@ -3201,7 +3393,9 @@ mod window {
             let px = win.inner_size();
             let posed = scene.posed(f);
             let mut sprites = scene.sprites(self.data, r, f);
-            if let Some(l) = &mut self.live {
+            if let Some(p) = &mut self.playing {
+                sprites = vec![p.draw(r)];
+            } else if let Some(l) = &mut self.live {
                 sprites.extend(l.hud(self.data, r));
                 if let Some(a) = &mut self.after {
                     a.draws(&mut l.hud, self.data, r, &mut sprites);
@@ -3318,21 +3512,27 @@ mod window {
     /// After a match the start screen shows.
     pub fn run(args: Args, data: &'static Data, live: Option<Live>) {
         let menu = (args.menu || live.is_some()).then(|| Menu::new(data));
-        let title = (args.menu && live.is_none()).then(TitleScreen::new);
+        let title_movie = args.menu && live.is_none();
         let el = EventLoop::new().unwrap();
         let mut app = App {
             args,
             data,
             live,
             menu,
-            title,
+            title: None,
             main: None,
             story: None,
             story_back: None,
             after: None,
+            playing: None,
+            movies: Default::default(),
+            then: None,
             sound: None,
             state: None,
         };
+        if title_movie {
+            app.queue(Then::Title);
+        }
         el.run_app(&mut app).unwrap();
         if let (Some(path), Some(o)) = (&app.args.sound_tap, &app.sound) {
             let t = o.take_tap();

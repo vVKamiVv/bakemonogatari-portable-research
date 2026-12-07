@@ -100,8 +100,10 @@ from the input code.
 
 When the title has started, it also calls `FUN_0007a784(0, 0, 0)`, which plays `exrom.cpk` file 109, a movie,
 and its sound, file 108 ([Story movies](#story-movies); read from the code and the archive's file pairs). The
-call is in `FUN_0001ed94`; `FUN_0001efb4` then waits for the movie's end (`FUN_0007a984`) or START (read). What it
-shows and when it plays are not checked live.
+call is in `FUN_0001ed94` (SEQ TITLE's state 0); state 3, `FUN_0001efb4`, then waits for the movie's end
+(`FUN_0007a984`) or START, which fades it out over 0.2 s, and at the end goes to state 6 (read). The engine plays the
+movie before the title page, also when ✕ goes back from the main menu to the title; Enter (START) skips it at once,
+without the fade ([Story movies](#story-movies)). What the game shows and when it plays it are not checked live.
 
 ## The main menu (page 2)
 
@@ -243,8 +245,9 @@ title's segment 5 + 3n (table 0x17A390, `FUN_000a6310`). The description is grou
 
 `exrom.cpk`, the second archive the game binds (`AMFS0001`; `AMFS0000` is `rom.cpk`), holds 55 movies: one before
 and one after each of the 21 story and 4 extra battles, three for a chapter's end (chapters 1–3 share one), the
-title's and movie 1 (table below). Each is a `.pmf` (H.264 Main profile, 480 × 272, 29.97 frames a second, in an
-MPEG program stream; read with ffprobe) with its sound as an `.adx` (stereo, 44,100 Hz, ffprobe), the file one ID
+title's and movie 1 (table below). Each is a `.pmf` (H.264 Main profile, 480 × 272, 30000/1001 frames a second, in
+an MPEG program stream; read with ffprobe, which finds no audio stream in movie 21, [formats.md](formats.md#file-types)) with
+its sound as an `.adx` (stereo, 44,100 Hz, ffprobe), the file one ID
 below it, or above it for 102–107. `FUN_0007a784(a, b, c)` starts a pair: the movie from the table at 0x151FB0
 through the movie player `DAT_00175328` (`FUN_0000ffb8` with binder 1), the sound from the table at 0x1521F0 on
 stream 0 of `DAT_00176540` (`FUN_00032d18`); both tables are s32 [12][4][3], −1 for none (read from the EBOOT). A
@@ -265,6 +268,28 @@ phase asked for) decide what comes before the rounds: a story or extra battle (s
 plays its movie (phase 2), a free battle its intro (phase 1, [battle-flow.md](battle-flow.md#the-intro)). Sequence 12
 (SEQ STORY, `FUN_00018924`, 0x18 bytes) holds nothing of this: its update only asks for sequence 26 on ✕
 (`FUN_000189d4`; read).
+
+The movie player `DAT_00175328` is a CCSofdecManager registered at draw priority 11 (`FUN_0000fbcc`): over the stage
+and the characters, under the HUD (13). Its draw, `FUN_0000ff10`, draws only while a movie plays (status 1 or 2).
+`FUN_0000ffb8` binds `AMFS0000` (`rom.cpk`) for binder 0, `AMFS0001` (`exrom.cpk`) for binder 1; a talk line's movie
+uses binder 0 ([scene-opcodes.md](scene-opcodes.md#sound)). All read from the code.
+
+In the engine (`--menu`), the window plays a movie full screen with its `.adx` (`engine/src/movie.rs`, decoded
+with OpenH264; `Playing` and `App::queue` in `engine/src/main.rs`), where the code above plays it; the placements are
+read from the code, not checked live:
+
+- the title's (0, 0, 0) before the title page, also when ✕ goes back from the main menu to the title;
+- a story battle's (chapter + 1, battle, 0) before its match: from the story list, from the title's はじめから (the
+  tutorial, movie 21) and from the list after a battle (the next battle, or the same again on 再戦する);
+- after a won story match, on Z: the battle's after-movie (chapter + 1, battle, 1), then column 2 of the same row
+  (only battle 3's row has one: the chapter's end), then the list after the battle. The engine takes
+  `FUN_00041e80`'s condition as a win.
+
+Enter (START) skips the movie playing, at once (the game fades the title's out over 0.2 s, not done). Every other
+sound stops when a movie starts (the engine's choice; what the game does with the BGM is not checked). Movie 21's
+1,152 decoded frames match ffmpeg's decode within 3 levels (test 79; ffmpeg needs `-fps_mode passthrough`, or it
+repeats a frame); the engine's picture is not compared with the PSP's. `--movie A,B,C --out DIR` writes the movie of
+row a, b, c to PNG files and its sound to a WAV ([engine.md](engine.md)).
 
 ## After a story battle
 

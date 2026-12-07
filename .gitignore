@@ -20,5 +20,6 @@
 !/engine/Cargo.toml
 !/engine/Cargo.lock
 !/engine/README.txt
+!/engine/LICENSE-OpenH264.txt
 !/engine/src/
 __pycache__/

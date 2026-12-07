@@ -46,6 +46,16 @@ impl Registry {
         let list = u32_at(&self.0, 0x174E14 + 4 * cat + 0xC0) as usize;
         u32_at(&self.0, list + 4 * idx + 0xC0)
     }
+    /// The movie (an `exrom.cpk` ID) and its sound FUN_0007a784(a, b, c) plays: s32 tables [12][4][3] at 0x151FB0
+    /// (movies) and 0x1521F0 (sounds), -1 for none (docs/menus.md#story-movies).
+    pub fn movie(&self, a: usize, b: usize, c: usize) -> Option<(u32, Option<u32>)> {
+        if a >= 12 || b >= 4 || c >= 3 {
+            return None;
+        }
+        let at = |t: usize| u32_at(&self.0, t + 4 * (a * 12 + b * 3 + c) + 0xC0) as i32;
+        let (m, s) = (at(0x151FB0), at(0x1521F0));
+        (m >= 0).then_some((m as u32, (s >= 0).then_some(s as u32)))
+    }
 }
 
 // ---------------------------------------------------------------- models

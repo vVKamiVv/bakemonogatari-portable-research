@@ -187,7 +187,7 @@ impl Cpk {
     /// The archive at byte `at` of the ISO. Its header and tables are packets: a 4-character tag, a word, the
     /// packet's size (u64, little-endian), then the `@UTF` table (not encrypted in this game). The TOC lists the
     /// files (FileOffset from the TOC's own offset, FileSize; names empty); the ITOC gives each ID its TOC row
-    /// (TocIndex).
+    /// (TocIndex). An archive without a TOC lists its files in the ITOC alone.
     pub fn open(iso: &Iso, at: u64) -> Option<Cpk> {
         let packet = |off: u64, tag: &[u8]| -> Option<Table> {
             let h = iso.read(at + off, 16).ok()?;
@@ -199,10 +199,30 @@ impl Cpk {
         };
         let hdr = packet(0, b"CPK ")?;
         let off = |col| hdr.int(0, col).map(|v| v as u64);
-        let toc_at = off("TocOffset")?;
-        let toc = packet(toc_at, b"TOC ")?;
         let itoc = packet(off("ItocOffset")?, b"ITOC")?;
         let mut files = HashMap::new();
+        let Some(toc_at) = off("TocOffset").filter(|&t| t > 0) else {
+            // no TOC (exrom.cpk): the ITOC's DataL (sizes < 64 KiB) and DataH tables give each ID its size, and the
+            // files follow ContentOffset in ID order, each padded to Align
+            let mut sized = vec![];
+            for part in ["DataL", "DataH"] {
+                let t = Table::parse(itoc.data(0, part)?)?;
+                for r in 0..t.rows.len() {
+                    sized.push((t.int(r, "ID")? as u32, t.int(r, "FileSize")? as u64));
+                }
+            }
+            sized.sort();
+            let (mut pos, align) = (off("ContentOffset")?, off("Align")?.max(1));
+            for (id, size) in sized {
+                files.insert(id, (at + pos, size as usize));
+                pos += size.div_ceil(align) * align;
+            }
+            return Some(Cpk {
+                files,
+                groups: HashMap::new(),
+            });
+        };
+        let toc = packet(toc_at, b"TOC ")?;
         for r in 0..itoc.rows.len() {
             let row = itoc.int(r, "TocIndex")? as usize;
             let (pos, size) = (

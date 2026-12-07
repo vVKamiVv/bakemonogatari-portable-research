@@ -65,13 +65,17 @@ checked. An item leaves this list once a test settles it. The open research ques
 - **`--window` on a single scene.** Test 40 played a whole match in the window; `--window` with `--scene` or
   `--line` is not yet tested ([engine.md](engine.md#not-done-yet)). Check: run one scene with `--window` and watch
   it to its end.
+- **The other crates' notices in the download.** The release zip ships the project's LICENSE and OpenH264's notice
+  (`engine/LICENSE-OpenH264.txt`), not the notices of the other Rust crates built into the program (wgpu, winit,
+  image and the rest, mostly MIT or Apache-2.0, which ask for their notice in a binary too). Check: list them with a
+  tool such as `cargo about` and ship the result in the zip.
 
 ## Battle rules
 
 - **Before the first round.** Which phase runs before the rounds (a story or extra battle's movie, a free battle's
   intro of three talk lines with the stage's ambience) is read from the code only
-  ([battle-flow.md](battle-flow.md#before-the-first-round)); the engine has no free battles, and a story battle's
-  movie is not played. Check: start a free battle and a story battle in the test PPSSPP and log `FUN_00037eac` and
+  ([battle-flow.md](battle-flow.md#before-the-first-round)); the engine has no free battles, and plays a story
+  battle's movie before its match in the window ([menus.md](menus.md#story-movies)), not in `--battle --out`. Check: start a free battle and a story battle in the test PPSSPP and log `FUN_00037eac` and
   `FUN_0007a784`.
 - **A CPU's press scene ending early.** Test 73 saw side 0's press scenes end 2 frames after a key decided the
   press. The engine also ends a CPU's press scene 2 frames after a landed narrow press's frame, and plays it whole
@@ -249,10 +253,17 @@ checked. An item leaves this list once a test settles it. The open research ques
 - **The stories without a save.** The engine opens all six stories and marks none new or ranked (no saves). Which
   stories a new game opens (`FUN_000c6e78`) is not yet read. Check: read `FUN_000c6e78` and `FUN_000c6a7c`, or open
   the story list in the test PPSSPP right after the tutorial.
+- **The tutorial from はじめから.** The engine plays it as the story list's chapter 0 (test 79): its movie, then the
+  match, then the list after a story battle, and Esc goes back to the story list. The game goes to sequence 24 with
+  its own scene and dialogs ([menus.md](menus.md#sequences)); what follows the tutorial there is not yet read. Check:
+  play はじめから to the tutorial's end in the test PPSSPP.
 - **The story's movies.** A story battle starts with its movie and ends with another, and a chapter's last battle
-  with a third (55 movies in `exrom.cpk`, [menus.md](menus.md#story-movies)); the engine plays none: it has no H.264
-  decoder. Which movie plays where, the title's movie 109 too, is read from the code and the archive's file pairs, not
-  checked live. はい's tone 4
+  with a third (55 movies in `exrom.cpk`, [menus.md](menus.md#story-movies)). The engine plays them (test 79): the
+  title's before the title page, a story battle's before its match (again on a retry), and after a win the battle's
+  own and then the chapter's end, both before the list. Which movie plays where is read from the code and the
+  archive's file pairs; when they play, whether a retry plays the movie again, the order of the after-win movies and
+  the list, and what happens to the BGM around a movie (the engine stops every sound) are not checked live. Test 79
+  compared the decoded frames with ffmpeg's (within 3 levels), not with the PSP's own picture. はい's tone 4
   may be cut short when the match's BGM starts about 18 frames later (the dialog's close table, then the page's leave
   table; `Output::stop`), as on the title's はじめから. Check: log `FUN_0007a784`'s arguments through a story battle
   in the test PPSSPP, and listen to the story's はい with sound on.
@@ -290,8 +301,9 @@ Open research questions, one line each; the details are in each document's own s
 
 - The battle's end after a match's last round (state 0x14, test 66) and what plays between rounds: the engine's
   result screen is its own ([battle-flow.md](battle-flow.md#the-round), [engine.md](engine.md#not-done-yet)).
-- The movie player (`DAT_00175328`: `FUN_000100d0`, `FUN_0001025c`, `FUN_00010144`): how it shows a movie with its
-  separate `.adx` sound; what `FUN_00047554` plays movie 1 for; whether the word that picks the movie after a story
+- The movie player (`DAT_00175328`, a CCSofdecManager at draw priority 11, `FUN_0000fbcc`; its draw `FUN_0000ff10`
+  draws only while a movie plays, read): what `FUN_000100d0`, `FUN_0001025c` and `FUN_00010144` do, and how it keeps
+  a movie in step with its separate `.adx` sound (the engine starts both together and shows frames by the clock); what `FUN_00047554` plays movie 1 for; whether the word that picks the movie after a story
   battle (`FUN_00041e80`) means a win; and the page `FUN_00098bd4`, which starts any movie
   ([menus.md](menus.md#story-movies)).
 - The main menu's "new" marks' tests (`FUN_000a676c`, `FUN_00091b44`); which file each navigator voice id plays
@@ -306,8 +318,10 @@ Open research questions, one line each; the details are in each document's own s
   the main menu (`FUN_00014c68`) ([menus.md](menus.md#sequences)).
 - The game's menus past the story list, the story's order and saves (`SDGAME.BIN` is encrypted) ([release.md](release.md#scope),
   [battle-flow.md](battle-flow.md#not-yet-known)).
-- Movies (`.pmf`): not played by the engine, neither the 55 in `exrom.cpk` ([menus.md](menus.md#story-movies)) nor a
-  talk line's `MOVIE_START` ([scene-opcodes.md](scene-opcodes.md#sound)).
+- Movies (`.pmf`): the engine plays the 55 in `exrom.cpk` ([menus.md](menus.md#story-movies)) and a talk line's
+  `MOVIE_START` (test 79). Not done: `MOVIE_START` also hides the stage (`FUN_0002c4b0`), and what shows it again is
+  not yet known ([scene-opcodes.md](scene-opcodes.md#sound)); the engine leaves the stage shown, which the movie covers
+  while it plays.
 - Particles (`.ame`, the `PARTICLE_*` opcodes): not decoded ([formats.md](formats.md#file-types)).
 - The 343 bytes after the EBOOT in PPSSPP's dump ([release.md](release.md#the-decrypted-eboot)).
 - Sound: ambience, other modes' BGM, the tones' other words, the missing tones of test 52, where the −3 dB is

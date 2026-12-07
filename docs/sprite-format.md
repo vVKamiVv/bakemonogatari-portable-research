@@ -75,7 +75,7 @@ The draw lists are registered with `FUN_00006d2c` and drawn in order of priority
 | 6 | translucent parts and particles |
 | 9 | shadows |
 | 10, 11, 12, 14 | sprites, layers 0, 1, 2, 3 |
-| 11 | Sofdec movie |
+| 11 | the movie player `DAT_00175328` (CCSofdecManager, `FUN_0000fbcc`; draws only while a movie plays, `FUN_0000ff10`) |
 | 13 | HUD |
 | 15 | dialog |
 | 17 | now-loading |
