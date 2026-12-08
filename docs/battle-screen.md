@@ -70,13 +70,14 @@ it moves along the bar ((60, 15) at frame 0, (240, 15) at 100, (420, 15) at 200)
 
 | State | Anims |
 |---|---|
+| idle | 1 |
 | bar pushed towards the player's side | 2 + 6; 14 for the player's combo, 13 for choice 3 |
 | pushed against it | 3 + 7, and 8 when the push is 300 or more |
-| the player's special running | 12 |
-| match won / lost | 4 + 9 / 5 + 10 |
+| the player's special running | 2 + 12 |
+| round won / lost | 4 + 9 / 5 + 10 |
 | the player's gauge becomes full | 11 |
 
-The engine draws anim 1, looping frames 0–15, in every state.
+Each anim's timing is not yet read. The engine draws anim 1, looping frames 0–15, in every state.
 
 ## Gauges
 
@@ -102,7 +103,8 @@ The engine follows these rules ([audio-format.md](audio-format.md#how-the-game-p
 Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**:
 壹 and 敵 in the tutorial). With a full gauge the player's label is hidden and anim 12, a △ glow, loops frames
 0–9. Crossing 250 or 500 plays anim 6 / 8; reaching 1000 plays anim 7 / 9 and sound effect 0x16. Anims 14 / 15
-mark a side whose special is used up (player +0x28) (read).
+mark a side whose special is used up (player +0x28) (read). The engine does not draw anims 6–9; when each plays is
+not yet read.
 
 ## Hand cards (ID13711)
 
@@ -150,6 +152,9 @@ When the player's card is played, `FUN_00075f50` only stores the lines. The hand
   At exactly 100, anims 50 and 53 are hidden. So the banner starts 10 frames after the choice. In a combo, the next
   play's card scene sends event 5 (`FUN_0003c5dc`) and state 7 (`FUN_0007689c`) does the same.
 - State 0xB (`FUN_00075180`) waits for anim 46 to end.
+
+The type icons are held across scenes (read). Side 0's banner start, 10 frames after the choice ends, falls about
+frame 7 (±1) of the card's scene (read from the code); the engine does not apply it, as the ±1 is not settled.
 
 In the game it shows, for example, 石 and 紙 with "属性: ✕" and "相性: ○" (**checked**: it appears after a card; its
 frames are not yet compared). **Checked** (test 36): side 1's parts sit where the `.ama` file puts them, as in a
@@ -202,7 +207,8 @@ banners are hidden is not yet known.
   are hidden (read from ID13659, test 72). The race starts when its scene, the counter line, has ended
   (`FUN_00036064`). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`;
   [battle-flow.md](battle-flow.md), read from the code; the engine plays a CPU's cut-ins (test 56) and 割込's tone
-  0x1A, not the anim).
+  0x1A, not the anim). Read from the code, the tone falls about frame 47 of the cut card and the cut-in card's scene
+  starts about frame 52; the engine plays the tone as the cut-in card's scene starts, as only the order is sure.
   - *Timed press* (`FUN_0007203c` with the key 0–6, the press's frame and the wide flag; update `FUN_000729bc`). A
     timer counts down from the press's frame. At 39 the button shows (`FUN_00072ea4`: key 0 △ anim 6, 1 ○ 4, 2 ✕ 5,
     3 □ 7, 4 L 8, 5 R 9, 6 L+R 10) with its backing (11 for a face button, 12 for L or R, 13 for L+R). At 22 the
@@ -221,7 +227,9 @@ banners are hidden is not yet known.
     (`FUN_00071e50`), its icon 27 + i gives way to 32 + i (a burst) and 37 + i (a small 成功 mark), with sound effect
     0x18; missed, 42 + i shows, with 0x19. 15 frames after the last button or the miss (`FUN_000727ec`), 成功 (47)
     or 失敗 (48) plays frames 0–34 (sound effect 0x2E / 0x2F), the slots play 40–49 and the icons hide; when 47 or
-    48 ends, all of it hides. `FUN_00071dc8` starts the sequence on the previous scene's last frame (test 55); the
+    48 ends, all of it hides. The prompt widget is the battle screen's, not the scene's, so a landed press's hit
+    (19 / 20) and its flash, and 成功 / 失敗, play on into the next scene (read from the code); the engine draws them
+    so since test 81 (`hud::View::carried`), not compared with a game frame. `FUN_00071dc8` starts the sequence on the previous scene's last frame (test 55); the
     engine starts it with the line's first frame, one update later. Live (test 55), each right button played 0x18,
     a wrong one 0x19, and 成功 / 失敗 0x2E / 0x2F followed.
   - The sound effects are tones of the common bank (bank 1, `es_s_btl`): each of these functions plays them with
@@ -249,6 +257,9 @@ banners are hidden is not yet known.
 
 - The rock-paper-scissors widget's animations. It is loaded only in a free battle (`FUN_000694f8`; setup words 7
   and 8 both −1), and none of the 28 setups in the EBOOT is one.
-- Where the text size becomes a scale (the card text fits 13 / 20, the subtitle 20 / 24), the rows' spacing in
-  the code, and which sound each effect number is.
+- Where the card text's scale comes from (it fits 13 / 20; the menus' texts and the subtitle use size / 24,
+  [font-format.md](font-format.md#drawing)), the subtitle's row spacing in the code, and which sound each effect
+  number is.
+- Which of the bar-tip icon's anims 6, 13 and 14 plays when, and the timing of its anims and the gauges' anims
+  6–9.
 - When the banners are hidden.

@@ -716,12 +716,16 @@ pub fn talk_lines(d: &[u8]) -> Vec<TalkLine> {
         .collect()
 }
 
-/// `scene_table_<chr>.bin`: u32 count, then 72-byte rows by scene id. The game keeps each row's first two s32:
-/// the scene index for side 0 and for side 1 (-1 = none) (FUN_00066080 / FUN_000660a4).
-pub fn scene_table(d: &[u8]) -> Vec<(i32, i32)> {
+/// `scene_table_<chr>.bin`: u32 count, then 72-byte rows by scene id: word 0 the scene index, words 1-16 a
+/// stage's own scene (stage s at word s + 1, used when 1 or more), word 17 the row of the reaction table that gives
+/// side 1's scene (FUN_00066270). The scene for `stage` in each row.
+pub fn scene_table(d: &[u8], stage: usize) -> Vec<i32> {
     (0..u32_at(d, 0) as usize)
         .map(|i| 4 + 72 * i)
-        .map(|r| (i32_at(d, r), i32_at(d, r + 4)))
+        .map(|r| {
+            let own = if stage < 16 { i32_at(d, r + 4 * (stage + 1)) } else { 0 };
+            if own >= 1 { own } else { i32_at(d, r) }
+        })
         .collect()
 }
 

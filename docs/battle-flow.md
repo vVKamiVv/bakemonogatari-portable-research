@@ -172,7 +172,8 @@ calls `FUN_000561e0`, which counts the mashes on the event recorder (`*(0x1771F8
 (`FUN_00056354`, `FUN_0005bf34`) while recorder +0xB518 is set; probably for the replays, not checked. For example, KYM's presses
 are ○ at frames 240 and 124 (width 8), then ○ in the wide window at 139 (width 70). The input codes come from the
 hand-card buttons (`FUN_0003d6c4`: 8 = △, `FUN_0003d6f0`: 9 = ○, `FUN_0003d71c`: 10 = ✕, `FUN_0003d748`: 11 = □).
-Codes 14 and 15 are taken as L and R, since 16 also counts when both are held; which is which is not checked.
+The pages' button-to-slot table gives L code 14 (slot +0x19C) and R code 15 (+0x1A4) (read from the code, not
+pressed live; [menus.md](menus.md#the-main-menu-page-2)).
 
 **Counters:** if the defender's gauge is full (`FUN_0003d58c`), the defender gets a press of its own with each of
 the attacker's (`FUN_0003039c`, `FUN_00030628`: input code 8, △). If it lands (+0x6C = 1), both gauges empty and
@@ -633,5 +634,6 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 - What the event recorder that `FUN_000561e0` writes to is for (probably the replays).
 - Which cards the deck editor offers, and so whether a deck can hold KYM's line 214 (see [the gauge](#the-rules)).
 - The system lines' meanings (only their slots are known).
-- The result screen's numbers: its 思考時間 (thinking time) and the bonus lines such as 割り込みに成功！ (test 66).
+- The result pages' numbers (pages 0xF, 0x10, 24 and 0x12, read; [menus.md](menus.md#after-a-story-battle)): the
+  思考時間 (thinking time) and the bonus lines such as 割り込みに成功！ (test 66).
 - Setup words 4–6 beyond the tutorial and test 68's models 1 and 3, and how `SDGAME.BIN` is encrypted and laid out.

@@ -59,14 +59,23 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
 
 ## Drawing
 
-- **Size** (fitted to a game frame; not yet found in the code): the subtitle (size 20) fits a game frame at a
-  scale of 0.83 of the font's pixels, size / 24 (see [testing.md](testing.md), test 31). The card text (size 13)
-  fits 0.65, 13 / 20 ([vertical text](#vertical-text)), so one rule for both is not yet known.
+- **Size**: a text of size n is drawn at s = n / 24 of the font's pixels (`FUN_00021628`; read from the code). The
+  subtitle (size 20) fits a game frame at that scale, 0.83 (see [testing.md](testing.md), test 31). The card text
+  (size 13) fits 0.65, 13 / 20 ([vertical text](#vertical-text)), so where its scale comes from is not yet known.
+- **Centred texts** (anchors 2 / 2, `FUN_00021628`; read from the code): the menus' descriptions, the story list's
+  and the dialog's texts. Rows are left-aligned in a block n · (size + 2) high for n rows, as wide as its widest
+  row and centred on the anchor; row k's top is k · (size + 2 + 8s) below the block's. A row's width is the sum of
+  its glyphs' advances × s. The button bar's labels take the same width, with no pad; the bar's + 2 is the gap to
+  the icon ([menus.md](menus.md#the-button-bar)). The engine places them so since test 81 (`text_block` in
+  `main.rs`); not compared again with captures.
+- **Outline**: the text drawn in black one screen pixel left, right, up and down of it, blended under the white
+  text (read from the code). The engine draws it so since test 81 (`Hud::text`); not compared with a game frame.
 - **Subtitle** ([battle-screen.md](battle-screen.md)): centred on x 240. The line box's bottom is at y 268, so the
-  baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with a black outline. The engine draws the
-  outline one font pixel wide; its exact width in the game is not yet known. The text is not typed out:
-  it shows in pages of two rows, each page whole, its rows stacked up from the line box's bottom, 26 pixels apart
-  (fitted, test 33; the page timing is in [battle-screen.md](battle-screen.md#other-widgets-read)).
+  baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with the black outline above. The text is not
+  typed out: it shows in pages of two rows, each page whole, its rows stacked up from the line box's bottom, 26
+  pixels apart (fitted, test 33; the page timing is in [battle-screen.md](battle-screen.md#other-widgets-read)).
+  The centred texts' rule would give 28.7 at size 20; whether the subtitle goes through `FUN_00021628` is not yet
+  known.
   The engine skips characters the font lacks.
 - **Vertical text** (the hand's card text; see below).
 
@@ -108,8 +117,8 @@ characters itself.
   address + 0xC0).
 
 - **Size** (fitted): the card text is size 13 (`FUN_00021828`), but a game frame fits 0.65 of the font's pixels
-  (13 / 20), not 13 / 24 as the subtitle's rule would give (see [testing.md](testing.md), test 32). Where the size
-  becomes a scale is not yet known.
+  (13 / 20), not 13 / 24 as `FUN_00021628`'s rule gives (see [testing.md](testing.md), test 32). Where the card
+  text's scale comes from is not yet known.
 
 `Font::column` in `engine/src/pgf.rs` sets a column this way. How the game sets a card text with line breaks is
 not yet known; the engine sets one column per row, right to left, centred on the node, 31.2 font pixels apart (20.3

@@ -147,11 +147,10 @@ pub fn formation(slot: usize) -> Mat4 {
     Mat4::from_translation(Vec3::new(x, 0.0, 0.0)) * rotation(Vec3::new(0.0, yaw, 0.0))
 }
 
-/// Euler degrees -> rotation. shortcut: order Y * X * Z assumed (FUN_000e4c48 is VFPU code, not decoded);
-/// only 5 of 334 CHAR_SET_ROT_EX commands turn about more than one axis.
+/// Euler degrees -> rotation: Rz · Ry · Rx (`FUN_000e4c48`: X turns first).
 fn rotation(deg: Vec3) -> Mat4 {
     let r = deg * (std::f32::consts::PI / 180.0);
-    Mat4::from_rotation_y(r.y) * Mat4::from_rotation_x(r.x) * Mat4::from_rotation_z(r.z)
+    Mat4::from_rotation_z(r.z) * Mat4::from_rotation_y(r.y) * Mat4::from_rotation_x(r.x)
 }
 
 /// Target selector (FUN_0004f778): 0 own side, 1 other side, 2 other if role != 0, 3 other if role != 1.
@@ -252,6 +251,8 @@ pub struct Player {
     pub random_cats: [Vec<Vec<i32>>; 2],
     pub random_rows: [i32; 2],
     pub random: Option<Random>,
+    /// the stage's parts shown (FUN_0002c4b0): hidden by MOVIE_START, set by STAGE_PARTS_VISIBLE
+    pub stage_visible: bool,
     /// sprites on screen, in the order they were started
     pub sprites: Vec<Sprite>,
     /// SPRITE_SHOW_CHAR's and SPRITE_SHOW_STAGE's resources: ID08077 (row x battle character) and ID08080
@@ -278,8 +279,9 @@ pub struct Sprite {
 impl Sprite {
     /// The animation's time at scene frame f.
     pub fn time(&self, f: i32) -> f32 {
+        // class B steps in its draw before its first draw (`FUN_0002bce0`): frame 1 on its start frame
         if self.play {
-            self.start + (f - self.t0) as f32
+            self.start + (f - self.t0 + 1) as f32
         } else {
             self.start
         }
@@ -332,11 +334,14 @@ impl Player {
         }
     }
 
-    /// Starts the next scene's commands where this one ended: whatever plays keeps playing, its frames counted
-    /// from the new scene's frame 0. shortcut: the random-motion task ends with its scene (not yet known whether
-    /// the game keeps it). A scene object that becomes active (FUN_0004edf0, once FUN_0004ef5c cleared +0xC)
-    /// shows both characters and resets their faces (FUN_0005c33c). shortcut: FUN_0005c33c also puts them back
-    /// in their formation slots and FUN_00027dd4 resets a costume part; positions and costumes carry over
+    /// Starts the next scene's commands where this one ended: motions and the camera keep playing, their frames
+    /// counted from the new scene's frame 0. The old scene's tasks end (`FUN_0004ef5c` → `FUN_000587b4` on
+    /// player+0xA8): moves, turns, camera moves, the lip-sync, the random motion and the sprites. A scene object
+    /// that becomes active (FUN_0004edf0) shows both characters and resets their faces (FUN_0005c33c), and applies
+    /// preset 0's layout, which shows the stage again. shortcut: FUN_0005c33c also puts them back in their formation
+    /// slots and FUN_00027dd4 resets a costume part, and FUN_0004ef5c clears the camera anchor (+0x890) and the
+    /// target lock (+0x8E0); positions, costumes and the shot's anchor carry over, and the layout stays the current
+    /// preset's, not preset 0's
     pub fn next_scene(&mut self, cmds: Vec<Cmd>, by: i32) {
         self.cmds = cmds;
         for a in &mut self.actors {
@@ -350,13 +355,11 @@ impl Player {
         if let Cam::Anim { t0, .. } = &mut self.cam {
             *t0 -= by;
         }
-        for t in &mut self.tasks {
-            t.t0 -= by;
-        }
+        self.tasks.clear();
         // a scene object's deactivation stops its movie (FUN_0004eb04 when +0x970 is set)
         (self.voice_t0, self.random, self.movie_t0) = (None, None, None);
-        // shortcut: sprites end with their scene (not yet known whether the game keeps one shown "until the end")
         self.sprites.clear();
+        self.stage_visible = true;
     }
 
     pub fn start_camera(
@@ -383,6 +386,8 @@ impl Player {
     /// (RANDOM_MOTION passes 71, past HAV's 11 presets)
     fn set_preset(&mut self, p: i32, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
         self.preset = p.rem_euclid(self.preset_cams.len() as i32) as usize;
+        // a layout apply (FUN_0002c888) shows the stage's parts again
+        self.stage_visible = true;
         if let Some((file, shot, still)) = self.preset_cams[self.preset] {
             self.start_camera(file, (shot, f, 0.0, still), load);
         }
@@ -454,18 +459,9 @@ impl Player {
                 self.random_next(false, f, load);
             }
         }
-        // the character update (FUN_0002abec, then FUN_000262d8): face keys of the motion's current frame,
-        // then the motion advances
-        if f >= 0 {
-            for s in 0..self.actors.len() {
-                if let Some(p) = &self.actors[s].play {
-                    let now = p.frame(f - 1, p.frames);
-                    self.face_keys(s, p.number, |k| k as f32 == now);
-                }
-            }
-        }
-        // the lip-sync task (FUN_0005f86c): its counter is 1 in the frame the voice starts and indexes the line;
-        // the mouth follows it whatever the face-key flags say (FUN_000283c4)
+        // the lip-sync task (FUN_0005f86c, a scene task at priority 4, before the characters' update at 5): its
+        // counter is 1 in the frame the voice starts and indexes the line. It writes the mouth whatever the
+        // face-key flags say (FUN_000283c4); a motion's mouth key on that frame, where its flag allows, comes after
         if let (Some(t0), Some(lip)) = (self.voice_t0, &self.lip) {
             let k = (f - t0 + 1) as usize;
             // shortcut: the task ends with the voice; taken as the line's length (its entries cover the voice).
@@ -480,9 +476,20 @@ impl Player {
                 self.actors[0].face[3] = m;
             }
         }
+        // the character update (FUN_0002abec, then FUN_000262d8): face keys of the motion's current frame,
+        // then the motion advances
+        if f >= 0 {
+            for s in 0..self.actors.len() {
+                if let Some(p) = &self.actors[s].play {
+                    let now = p.frame(f - 1, p.frames);
+                    self.face_keys(s, p.number, |k| k as f32 == now);
+                }
+            }
+        }
         let mut tasks = std::mem::take(&mut self.tasks);
         tasks.retain(|t| {
-            let k = ((f - t.t0) as f32 / t.dur).clamp(0.0, 1.0);
+            // the counter counts before the lerp (`FUN_0005ca0c`): 1/dur on the start frame
+            let k = ((f - t.t0 + 1) as f32 / t.dur).clamp(0.0, 1.0);
             self.apply(t.change, k);
             k < 1.0
         });
@@ -637,14 +644,16 @@ impl Player {
                 }
             }
             // MOVIE_START (side 0, when the talk line has a movie; FUN_00053600): hides both characters and the
-            // stage, and plays the movie over the whole screen. shortcut: the stage is not hidden (the movie covers
-            // it while it plays)
+            // stage, and plays the movie over the whole screen
             0x3A if side == 0 && self.movie.is_some() => {
                 for actor in &mut self.actors {
                     actor.visible = false;
                 }
+                self.stage_visible = false;
                 self.movie_t0 = Some(f.max(0));
             }
+            // STAGE_PARTS_VISIBLE (FUN_00051524): a0 shows or hides the layout's parts
+            0x1B => self.stage_visible = a[0] != 0.0,
             // MOVIE_STOP (FUN_00053ba4)
             0x43 if side == 0 && self.movie.is_some() => self.movie_t0 = None,
             // SE_PLAY: a0 tone, a1 = 0 the common bank, else the side's character's
@@ -676,8 +685,10 @@ impl Player {
                 };
                 let t0 = f.max(0);
                 let play = c.op & 1 == 1;
-                // class B sets its timer only for a4 > 0 (FUN_00060de0), class A for a4 >= 0 (FUN_0006084c)
-                let until = (if play { b[4] > 0.0 } else { b[4] >= 0.0 }).then(|| t0 + b[4] as i32);
+                // class B sets its timer only for a4 > 0 (FUN_00060de0), class A for a4 >= 0 (FUN_0006084c); class
+                // B ends a frame later (its update flags the end on the tick after its count is full, 0x60B4C)
+                let until = (if play { b[4] > 0.0 } else { b[4] >= 0.0 })
+                    .then(|| t0 + b[4] as i32 + play as i32);
                 let layer = match b[5] as i32 {
                     -2 => 2,
                     -1 => 3,

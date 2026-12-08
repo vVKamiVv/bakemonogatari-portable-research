@@ -69,23 +69,9 @@ fn vertical_form(c: char) -> (bool, f32, f32) {
     }
 }
 
-/// White text over a black outline: each pixel's strongest cover within one pixel, as RGBA.
-fn outlined(cover: &[u8], w: usize, h: usize) -> Vec<u8> {
-    let mut rgba = vec![0u8; w * h * 4];
-    for y in 0..h {
-        for x in 0..w {
-            let mut edge = 0u8;
-            for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (0, 0)] {
-                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
-                    edge = edge.max(cover[ny as usize * w + nx as usize]);
-                }
-            }
-            let c = cover[y * w + x];
-            rgba[(y * w + x) * 4..][..4].copy_from_slice(&[c, c, c, edge]);
-        }
-    }
-    rgba
+/// White text, its cover as alpha, as RGBA (the outline is drawn on screen: `Hud::text`).
+fn white(cover: &[u8]) -> Vec<u8> {
+    cover.iter().flat_map(|&c| [255, 255, 255, c]).collect()
 }
 
 impl Font {
@@ -205,7 +191,15 @@ impl Font {
         })
     }
 
-    /// A line of text in white with a black outline, at the font's own size: RGBA pixels, width, height, and the
+    /// The pen's advance over a line of text, in the font's pixels (characters the font lacks are skipped).
+    pub fn advance(&self, text: &str) -> f32 {
+        text.chars()
+            .filter_map(|c| self.glyph(c))
+            .map(|g| g.advance as f32 / 64.0)
+            .sum()
+    }
+
+    /// A line of text in white, at the font's own size: RGBA pixels, width, height, and the
     /// baseline's row. Characters the font lacks are skipped.
     pub fn line(&self, text: &str) -> (Vec<u8>, usize, usize, usize) {
         let glyphs: Vec<Glyph> = text.chars().filter_map(|c| self.glyph(c)).collect();
@@ -232,13 +226,13 @@ impl Font {
                 }
             }
         }
-        let rgba = outlined(&cover, w, h);
+        let rgba = white(&cover);
         (rgba, w, h, base)
     }
 
     /// Vertical text, top to bottom, as the game sets it (FUN_000e09d0, FUN_00024088): each character in a cell one
     /// em wide and its vertical advance high, its bitmap at the cell's top and `vx` from the centre line, then
-    /// turned and moved by `vertical_form`. White with a black outline: RGBA pixels, width, height, and where the
+    /// turned and moved by `vertical_form`. White: RGBA pixels, width, height, and where the
     /// centre line's top is in it. Characters the font lacks are skipped.
     pub fn column(&self, text: &str) -> (Vec<u8>, usize, usize, [usize; 2]) {
         // 1/64 point at 1/64 dpi: 12 pt at 128 dpi is 21.3 pixels
@@ -278,7 +272,7 @@ impl Font {
             let c = &mut cover[py * w + px];
             *c = (*c).max(v);
         }
-        (outlined(&cover, w, h), w, h, [-x0 as usize, -y0 as usize])
+        (white(&cover), w, h, [-x0 as usize, -y0 as usize])
     }
 }
 

@@ -78,7 +78,8 @@ struct State {
 #[derive(Default)]
 struct Walk {
     quads: Vec<Quad>,
-    nodes: Vec<(u32, [f32; 2])>,
+    /// each node's first segment's id, position and alpha
+    nodes: Vec<(u32, [f32; 2], f32)>,
 }
 
 pub struct Ama(pub Vec<u8>);
@@ -157,6 +158,13 @@ impl Ama {
     pub fn node_pos(&self, anim: usize, t: f32, id: u32) -> Option<[f32; 2]> {
         let nodes = self.walk(anim, t).nodes;
         nodes.into_iter().find(|n| n.0 == id).map(|n| n.1)
+    }
+
+    /// That node's alpha at time t (its colour track's, times its parents'): a dialog's texts fade with their
+    /// anchor (FUN_0008e120). None if the animation has no such node.
+    pub fn node_alpha(&self, anim: usize, t: f32, id: u32) -> Option<f32> {
+        let nodes = self.walk(anim, t).nodes;
+        nodes.into_iter().find(|n| n.0 == id).map(|n| n.2)
     }
 
     fn walk(&self, anim: usize, t: f32) -> Walk {
@@ -250,7 +258,8 @@ impl Ama {
             let r: [f32; 4] = std::array::from_fn(|k| f32_at(&self.0, seg + 0x20 + 4 * k));
             let l = rot(st.rot, a1.f[0], a1.f[1]);
             let pos = [st.pos[0] + st.ps[0] * l[0], st.pos[1] + st.ps[1] * l[1]];
-            out.nodes.push((id, pos));
+            out.nodes
+                .push((id, pos, (b1.f[3] * st.col[3]).clamp(0.0, 1.0)));
             if r.iter().any(|&x| x != 0.0) {
                 let (sx, sy) = (st.rs[0] * a0.f[0], st.rs[1] * a0.f[1]);
                 let angle = a0.f[2] + st.rot;

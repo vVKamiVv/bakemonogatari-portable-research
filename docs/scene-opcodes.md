@@ -23,7 +23,13 @@ Scenes are lists of 0x30-byte commands (layout in [formats.md](formats.md#scene-
   for frame in Hanekawa's scene 52. It also collects the sounds `VOICE_START` and `SE_PLAY` start, for
   `audio.wav` ([audio-format.md](audio-format.md#in-the-engine)).
 - **Durations:** a "dur" argument is a frame count. A value ≤ 0 applies the change at once. A value > 0
-  starts a task (linked into `player+0xA8`) that interpolates linearly over that many frames.
+  starts a task (linked into `player+0xA8`) that interpolates linearly over that many frames. Its counter counts
+  before the lerp, so its progress is 1 / dur on its start frame (`FUN_0005ca0c`; read from the code).
+- **Tasks end with their scene:** at the next scene's start every task on `player+0xA8` ends (`FUN_0004ef5c` →
+  `FUN_000587b4`): moves, turns, camera moves, the lip-sync, the random-motion task and the sprites; motions keep
+  playing (read from the code). The lip-sync task (`FUN_0005f86c`) runs at task priority 4, before the characters'
+  update at 5, so the lip value is written before the motion's face keys of that frame (read). The engine follows
+  these since test 81.
 - **Camera cancel:** every camera command first cancels running camera animations (0x28, 0x42).
 - **side0 ops:** commands marked *side0* only act from side 0's list.
 - **Role and mirroring:** each side has a *role* (0 or 1). Many commands take an alternate argument for
@@ -58,9 +64,9 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 | 02 | 0 | `CHAR_SET_POS` | a0–a2 xyz, a3 dur, a4 relative, a5 other side | | H |
 | 1E | 326 | `CHAR_SET_POS_EX` | a0 target selector, a1–a3 offset, a4 frame, a5 mirror, a6 dur | | H ✓ |
 | 17 | 0 | `CHAR_SET_ROT` | a0–a2 degrees XYZ, a3 other side | absolute | H |
-| 1F | 334 | `CHAR_SET_ROT_EX` | a0 selector, a1–a3 degrees, a4 mirror | absolute; a2 = Y (facing) | H ✓ |
+| 1F | 334 | `CHAR_SET_ROT_EX` | a0 selector, a1–a3 degrees, a4 mirror | absolute; a2 = Y (facing); the matrix is Rz · Ry · Rx, X turning first (`FUN_000e4c48`; read) | H ✓ |
 | 03 | 0 | `CHAR_ROTATE` | a0–a2 degrees, a3 dur, a4 other side | relative | H |
-| 20 | 3 | `CHAR_ROTATE_EX` | a0 selector, a1–a3 degrees, a4 mirror, a5 dur | relative; a1 = pitch. In-game (MYO 108): a1 −90 over 60 frames tips the actor over backwards out of the shot; a1 = 0 leaves her standing | H ✓ |
+| 20 | 3 | `CHAR_ROTATE_EX` | a0 selector, a1–a3 degrees, a4 mirror, a5 dur | relative, in the character's own space (read); a1 = pitch. In-game (MYO 108): a1 −90 over 60 frames tips the actor over backwards out of the shot; a1 = 0 leaves her standing | H ✓ |
 | 1A | 341 | `CHAR_VISIBLE` | a0 side (absolute: 0, 1, ≥2 = both), a1 visible | every scene's start shows both characters again (`FUN_0004edf0`, read) | H ✓ |
 | 31 | 5 | `CHAR_TINT` | a0 other side, a1–a3 RGB 0–255, a4 dur | In-game (KYM 60, RGB 0,0,0, dur −1): the actor turned into a black silhouette at once | M ✓ |
 | 32 | 225 | `SET_FORMATION` | a0 1 = normal, 2 = swapped | *side0*; actors to preset slots (x = ±5). Scenes usually re-place the actors right after, so the in-game test only showed a small shift | M |
@@ -93,12 +99,12 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | Op | Uses | Name | Args | Notes | Conf |
 |---|---:|---|---|---|---|
 | 0F | 278 | `VOICE_START` | a1 = −1 disables lip-sync | *side0*; the voice was queued paused by the preload pass, this un-pauses it and starts lip-sync on the mouth slot. Voice, line and mouth row come from the talk line that started the scene (player+0x54/0x58/0x5C, [talk-lines.md](talk-lines.md)), lip-sync: [model-format.md](model-format.md#lip-sync), the voice files: [audio-format.md](audio-format.md). In-game (TUB 52 @30): `B_TUB_004`, mouth matches the engine | H ✓ |
-| 44 | 12 | `VOICE_START_TABLE` | a0 voice index, a1 lip index (per-character table), a2 mouth variant, a4 = −1 no lip-sync | *side0*; side 1's voice channel | H |
+| 44 | 12 | `VOICE_START_TABLE` | a0 voice index, a1 lip index (per-character table), a2 mouth variant, a4 = −1 no lip-sync | *side0*; side 1's voice channel; the per-character table is ID08079 (14 rows × 12 columns; read) | H |
 | 10 / 45 | 0 | `VOICE_STOP` | a0 fade | side 0 / side 1 | M |
 | 34 | 0 | `LIPSYNC_ENABLE` | a0 | | H |
 | 0D | 206 | `SE_PLAY` | a0 sound id, a1 use character's bank | `FUN_00050fc4`: a0 is a tone of the bank. a1 = 0 plays from bank 1 (`es_s_btl`), else from bank 2 + the command side's battle side (`FUN_0004e670`), that character's `es_s_<chr>` ([audio-format.md](audio-format.md#how-the-game-plays-sound)). Every id in the files is below its bank's tone count | H |
 | 0E | 0 | `SE_STOP` | as 0D | | H |
-| 3A | 16 | `MOVIE_START` | – (args ignored) | *side0*, only when the line has a movie (player+0x60 ≥ 0); `FUN_00053600`: hides both actors (`FUN_000289cc(chr, 0)`) and the stage (`FUN_0002c4b0(stage, 0)`), then un-pauses and shows the movie (`FUN_0004eb3c`; CRI Sofdec, PSMF video). The movie is not named in the scene: it comes from the talk line (player+0x60, [talk-lines.md](talk-lines.md); registry category 28 = 180 `.pmf` files in `rom.cpk`) and is opened paused before the scene starts (`FUN_0004eac0` → `FUN_0000ffb8(DAT_00175328, 0, file)`, binder 0 = `AMFS0000` = `rom.cpk`; sets +0x970). The movie player draws at priority 11 ([sprite-format.md](sprite-format.md#draw-priorities)), only while the movie plays (`FUN_0000ff10`). It plays until `MOVIE_STOP`, its end, or the scene's deactivation (+0x970 set). In-game: TUB scene 52 plays `movie/TUB/w02_tub_mouth.pmf` (a lips close-up) at frame 120. The engine plays it full screen at priority 11 and hides the actors; it leaves the stage shown (the movie covers it), as what shows the stage again is not yet known | H ✓ |
+| 3A | 16 | `MOVIE_START` | – (args ignored) | *side0*, only when the line has a movie (player+0x60 ≥ 0); `FUN_00053600`: hides both actors (`FUN_000289cc(chr, 0)`) and the stage (`FUN_0002c4b0(stage, 0)`), then un-pauses and shows the movie (`FUN_0004eb3c`; CRI Sofdec, PSMF video). The movie is not named in the scene: it comes from the talk line (player+0x60, [talk-lines.md](talk-lines.md); registry category 28 = 180 `.pmf` files in `rom.cpk`) and is opened paused before the scene starts (`FUN_0004eac0` → `FUN_0000ffb8(DAT_00175328, 0, file)`, binder 0 = `AMFS0000` = `rom.cpk`; sets +0x970). The movie player draws at priority 11 ([sprite-format.md](sprite-format.md#draw-priorities)), only while the movie plays (`FUN_0000ff10`). It plays until `MOVIE_STOP`, its end, or the scene's deactivation (+0x970 set). In-game: TUB scene 52 plays `movie/TUB/w02_tub_mouth.pmf` (a lips close-up) at frame 120. The stage stays hidden until the next scene's start, a preset change (a layout apply, `FUN_0002c888`) or `STAGE_PARTS_VISIBLE` (read). The engine plays it full screen at priority 11 and hides the actors and the stage, and shows the stage again at those points (since test 81) | H ✓ |
 | 43 | 0 | `MOVIE_STOP` | – | *side0*, only when the line has a movie; `FUN_00053ba4` → `FUN_0004eb04`: stops the movie and clears +0x970. In the engine too | H |
 
 ### Effects, sprites, stage
@@ -112,8 +118,8 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | 35 | 0 | `SPRITE_PLAY_RANDOM` | a0 resource, a1 chance %, a2/a3 delay range, a4/a5 duration range | | H |
 | 36 / 3E / 40 | 99 / 0 / 28 | `SPRITE_SHOW` | *side0*; 36: a0 background animation + 1 (resource 8, `CMN/bg`; 0 = none), a1 resource (a row of ID08246), a2 anim, a3 frame held (class A only), a4 dur (−1 = no end; class B also 0), a5 layer. 3E: a0 side, rest shifted by one, a1 a row of the character table ID08077. 40: a1 a row of the stage table ID08080 | In-game (40, CMN 117): anims 0–3 at frames 0/15/30/45, dur 15, show full-screen still pictures of the stage (the school building, then desks) | M ✓ (40) |
 | 37 / 3F / 41 | 241 / 5 / 0 | `SPRITE_SHOW_B` | *side0*; as 36, plus a6 meter flag | | M |
-| 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; picks a stage preset: camera shot or reset, layout, clear colour, fog (see [stage-format.md](stage-format.md)). Preset number modulo the stage's preset count; −1 = random among the first 40. In-game: preset 49 instead of 51 switched the background (the presets differ only in layout) | H ✓ |
-| 1B | 39 | `STAGE_PARTS_VISIBLE` | a0 visible | | M |
+| 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; picks a stage preset: camera shot or reset, layout, clear colour, fog (see [stage-format.md](stage-format.md)). Preset number modulo the stage's preset count; −1 = random: (a random number % 40) % the count, the battle's first random pick preset 0 (read). In-game: preset 49 instead of 51 switched the background (the presets differ only in layout) | H ✓ |
+| 1B | 39 | `STAGE_PARTS_VISIBLE` | a0 visible | `FUN_00051524`: shows (a0 ≠ 0) or hides the layout's parts (`FUN_0002c4b0`; read) | M |
 | 3B | 1 | `STAGE_ROT_Y` | a0 degrees per frame, a1 frames (≤ 0: a0 is the angle, set at once) | *side0*; turns the stage, actors included, about the vertical axis (stage+0x5A08, added to the stage's Y rotation); back to 0 when done. In-game (MYO 58, overhead shot): 0.25 (31° over 125 frames) vs 1.57 gave clearly different turns | H ✓ |
 | 33 | 0 | `SET_CLEAR_COLOR` | a0–a3 RGBA | | M |
 
@@ -123,8 +129,9 @@ they only differ in where the resource comes from. Both classes draw the same ki
 (layer arg −2→2, −1→3, 0→10, 1→11, 2→12, 3→14, others 10; `FUN_00060d70`). Layers −2 and −1 draw under the stage
 (priority 4) and the characters (5), layers 0–3 over them. With a0 ≥ 1 the handler also shows a background:
 resource 8 (`CMN/bg`), animation a0 − 1, frame 0. a4 is the duration (`FUN_0005ca78`). The difference: **class A shows the sprite frozen on frame a3;
-class B plays it from frame 0** (the background stays frozen in both), or with a6 = 1 shows a meter driven by a counter at player+0x7E8 (probably button
-presses). In KYM scene 71 (the "變態" combo cut-in), 0x36 holds the sprite for 45 frames and 0x37 then plays
+class B plays it from frame 0** (the background stays frozen in both), or with a6 = 1 shows a meter driven by a counter at player+0x7E8 (side 0's mash count;
+read). Class B shows frame 1 on its start frame and ends a frame after its duration
+([sprite-format.md](sprite-format.md#the-command)). In KYM scene 71 (the "變態" combo cut-in), 0x36 holds the sprite for 45 frames and 0x37 then plays
 it. In-game, changing that 0x36 into 0x37 made the sprite appear and move, where 0x36 showed a blank first
 frame. (Static analysis: high confidence; in-game: consistent, but not a clean A/B.)
 
@@ -170,7 +177,8 @@ nothing plays.
 - With character model 0x1D (char+0x20) the category is swapped: 3 → 0xD, else 0xE.
 
 **Row pick:** index = player+0x38 (side 0) or +0x3C (side 1) modulo the number of rows of that category. The
-preload pass stores it at player+0x980 / +0x984 (float). Where +0x38 / +0x3C come from is not yet known.
+preload pass stores it at player+0x980 / +0x984 (float). +0x38 / +0x3C come from an LFSR that keeps a history (read
+from the code); the engine takes them from `--seed`.
 
 **The task** (0x70 bytes; `FUN_0005fb64`, `FUN_0005fd3c`, each frame `FUN_0005fc68`):
 
@@ -182,7 +190,8 @@ preload pass stores it at player+0x980 / +0x984 (float). Where +0x38 / +0x3C com
   = 0 the target lock (camera +0x980) is set.
 
 The handler then applies the row's stage preset (`FUN_0004fc64`, without the modulo of `SCENE_PRESET`). Preset 71
-keeps the camera (−1) and sets a layout (CLS: layout 9).
+keeps the camera (−1) and sets a layout (CLS: layout 9). HAV has 11 presets, so there the game reads preset 71 from
+past the end of its file (read); the engine takes it modulo the count.
 
 **Target lock:** the target starts at the face point (node slot 0 of char+0x38, `FUN_00028638`) plus the row's
 offset (mirrored for side 1). Each frame it moves 1/16 of the way to that point (`FUN_0005ff10`; `DAT_00177810` =
@@ -208,7 +217,7 @@ All 35 opcodes that the scene files use have run in-game.
 ## Not yet verified
 
 - The effects of the "ran, not A/B-tested" opcodes above (bone cameras, particles, look-at, face tables).
-- Sprite class B's meter mode (a6 = 1) and what drives its counter.
+- How sprite class B's meter mode (a6 = 1) draws (its counter is side 0's mash count, player+0x7E8; read).
 - Face parts 3 and 4 of `FACE_SET` in-game (the code sets the left and right hand).
 
 `tools/scripts/scene_dump.py` prints scenes with these names.

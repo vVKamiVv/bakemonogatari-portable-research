@@ -70,11 +70,12 @@ impl Anim {
         }
     }
 
-    /// `FUN_00093b08`: a played-once animation is done at its to frame (or its length); the others count as done.
+    /// `FUN_00093b08`: a played-once animation is done at its to frame, or past its length (the root segment's
+    /// longest non-looping track: the title's flash shows frames 1–12 of 12); the others count as done.
     fn done(&self, len: f32) -> bool {
         match self.play {
             Play::Once(Some((_, to))) | Play::Unseen(Some((_, to))) => self.t >= to,
-            Play::Once(None) | Play::Unseen(None) => self.t >= len,
+            Play::Once(None) | Play::Unseen(None) => self.t > len,
             _ => true,
         }
     }
@@ -530,6 +531,37 @@ pub enum StoryResult {
     Back,
 }
 
+/// The stories the save has opened and those still marked new (save +0x6078 bit n and 0x1221 + n). A new game
+/// opens stories 0 and 1 (ID08353 entries 0 and 1, condition 0), with 1 new; chapter n's first win of its battle 3
+/// opens story n + 1 (conditions 78, 86, 94, 102), new. shortcut: kept in memory only, until saves are in
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub open: [bool; STORIES],
+    pub new: [bool; STORIES],
+}
+
+impl Default for Progress {
+    fn default() -> Progress {
+        let mut p = Progress {
+            open: [false; STORIES],
+            new: [false; STORIES],
+        };
+        p.open[..2].fill(true);
+        p.new[1] = true;
+        p
+    }
+}
+
+impl Progress {
+    /// A won story battle (chapter, battle).
+    pub fn won(&mut self, (c, b): (usize, usize)) {
+        if b == 3 && c + 1 < STORIES && !self.open[c + 1] {
+            self.open[c + 1] = true;
+            self.new[c + 1] = true;
+        }
+    }
+}
+
 /// The story list page (page 13, `FUN_000a5af8`, vtable 0x1960B8), opened by sequence 11 (`FUN_00018a64`).
 pub struct StoryMenu {
     /// each widget's animations, in `STORY_FILES`' order
@@ -541,13 +573,14 @@ pub struct StoryMenu {
     pub tones: Vec<i32>,
     tables: [Vec<(usize, Play)>; 3],
     leaving: Option<StoryResult>,
+    pub progress: Progress,
 }
 
 impl StoryMenu {
     /// The page once loaded (`FUN_000a67c0`) and started (`FUN_000a5fd8`): the background on its frame, the
     /// header on frame 0, the band playing, then the intro table. `counts` is each file's number of animations.
     /// `cursor` is the story to start on (the game's, after a battle: setup +0x1C, `FUN_00018bcc`).
-    pub fn new(eboot: &[u8], counts: [usize; 4], cursor: usize) -> StoryMenu {
+    pub fn new(eboot: &[u8], counts: [usize; 4], cursor: usize, progress: Progress) -> StoryMenu {
         let tables = [STORY_INTRO, STORY_IDLE, STORY_LEAVE].map(|(addr, n)| table(eboot, addr, n));
         // at least the tables' 19 anims, so a file with fewer draws nothing for the rest instead of panicking
         let mut anims = counts.map(|n| vec![Anim::default(); n.max(STORY_INTRO.1)]);
@@ -557,11 +590,16 @@ impl StoryMenu {
         let mut m = StoryMenu {
             anims,
             state: StoryState::Intro,
-            cursor: cursor.min(STORIES - 1),
+            cursor: if progress.open.get(cursor) == Some(&true) {
+                cursor
+            } else {
+                0
+            },
             result: None,
             tones: vec![],
             tables,
             leaving: None,
+            progress,
         };
         m.apply(0);
         m
@@ -569,12 +607,18 @@ impl StoryMenu {
 
     /// `FUN_000a6ccc`: a table on ID14145, the anims it does not list hidden. The titles (1–6) show for a story
     /// the save has opened, the "new" marks (7–12) for a new one, the rank stamps (13–18) from its rank
-    /// (`FUN_000a6640`). shortcut: the engine has no save, so every story is open and none is new or ranked;
-    /// until saves are in
+    /// (`FUN_000a6640`). shortcut: no story has a rank, until saves are in
     fn apply(&mut self, table: usize) {
         let rows = &self.tables[table];
+        let p = self.progress;
+        let shown = |i: usize| match i {
+            0 => true,
+            1..=6 => p.open[i - 1],
+            7..=12 => p.new[i - 7],
+            _ => false,
+        };
         for (i, a) in self.anims[3].iter_mut().enumerate() {
-            let row = rows.iter().find(|r| r.0 == i).filter(|_| i < 7);
+            let row = rows.iter().find(|r| r.0 == i).filter(|_| shown(i));
             a.set(row.map_or(Play::Hidden, |r| r.1));
         }
     }
@@ -608,6 +652,8 @@ impl StoryMenu {
             .iter()
             .enumerate()
             .all(|(i, a)| a.done(len(3, i)));
+        // the titles' hold starts on the frame after the intro ends
+        let items = self.state == StoryState::Items;
         match self.state {
             StoryState::Intro if done => {
                 self.apply(1);
@@ -618,8 +664,8 @@ impl StoryMenu {
             _ => {}
         }
         // `FUN_000a6310`: the cursor's title held on frame 120, the others on 20
-        if self.state == StoryState::Items {
-            for i in 0..STORIES {
+        if items {
+            for i in (0..STORIES).filter(|&i| self.progress.open[i]) {
                 let f = if i == self.cursor { 120.0 } else { 20.0 };
                 self.anims[3][1 + i].set(Play::Hold(Some(f)));
             }
@@ -629,11 +675,15 @@ impl StoryMenu {
     /// ← / → (`FUN_000a60c8`, `FUN_000a6140`): ← adds one (the titles run right to left), → takes one; both wrap
     /// over the open stories, with tone 0; the old story's scenery goes out and the new one's comes in.
     pub fn move_cursor(&mut self, left: bool) {
-        if self.state != StoryState::Items {
+        if self.state != StoryState::Items || !self.progress.open.contains(&true) {
             return;
         }
         let old = self.cursor;
-        self.cursor = (old + if left { 1 } else { STORIES - 1 }) % STORIES;
+        let step = if left { 1 } else { STORIES - 1 };
+        self.cursor = (old + step) % STORIES;
+        while !self.progress.open[self.cursor] {
+            self.cursor = (self.cursor + step) % STORIES;
+        }
         self.scenery(old, false);
         self.scenery(self.cursor, true);
         self.tones.push(0);
@@ -652,6 +702,8 @@ impl StoryMenu {
 
     /// はい to the dialog: the page leaves for the story.
     pub fn play(&mut self) {
+        // shortcut: when the game clears a story's new mark is not yet known; here, once it is played
+        self.progress.new[self.cursor] = false;
         self.leave(StoryResult::Story(self.cursor));
     }
 
@@ -808,16 +860,13 @@ impl Dialog {
         self.close(yes, if yes { self.yes_tone } else { 2 });
     }
 
-    /// ✕ (`FUN_0008ad68`): cancelled, with tone 2. shortcut: a list ignores ✕; the game closes it too, and what the
-    /// battle end does then is not yet known (`FUN_00047ac4` reads the cursor's row without a check seen)
+    /// ✕ (`FUN_0008ad68`, which refuses only kinds 0 and 2): cancelled, with tone 2; a list too
     pub fn cancel(&mut self) {
-        if !self.list {
-            self.close(false, 2);
-        }
+        self.close(false, 2);
     }
 
-    /// The close table (`FUN_0008a7f4`, `FUN_0008af20`). shortcut: the game closes the box when the sequence asks
-    /// (vt+0x1D4); the engine closes it as soon as it is answered, until that call is read
+    /// The close table (`FUN_0008a7f4`, `FUN_0008af20`), as the dialog manager starts it on the first update with
+    /// an answer (`FUN_00095320` → vt+0x1D4)
     fn close(&mut self, yes: bool, tone: i32) {
         if self.state == DialogState::Choosing {
             let close = std::mem::take(&mut self.close);
@@ -852,6 +901,33 @@ mod tests {
             }
         }
         d
+    }
+
+    #[test]
+    fn story_unlocks() {
+        let mut p = Progress::default();
+        assert_eq!(
+            (p.open, p.new),
+            (
+                [true, true, false, false, false, false],
+                [false, true, false, false, false, false]
+            )
+        );
+        p.won((1, 2));
+        assert!(!p.open[2]);
+        p.won((1, 3));
+        assert!(p.open[2] && p.new[2]);
+        p.won((5, 3));
+        // the cursor skips the closed stories both ways
+        let mut m = StoryMenu::new(&eboot(&[]), [19; 4], 4, p);
+        assert_eq!(m.cursor, 0);
+        m.state = StoryState::Items;
+        m.move_cursor(false);
+        assert_eq!(m.cursor, 2);
+        m.move_cursor(true);
+        assert_eq!(m.cursor, 0);
+        m.play();
+        assert!(m.progress.new[0..2] == [false, true]);
     }
 
     #[test]
@@ -963,13 +1039,23 @@ mod tests {
             (STORY_LEAVE, &leave),
         ]);
         let len = |_, _| 300.0;
-        let mut m = StoryMenu::new(&d, [6, 1, 7, 19], 0);
-        // the "new" marks and rank stamps stay hidden (no save); the intro takes 11 frames
+        let mut m = StoryMenu::new(
+            &d,
+            [6, 1, 7, 19],
+            0,
+            Progress {
+                open: [true; STORIES],
+                new: [false; STORIES],
+            },
+        );
+        // the "new" marks and rank stamps stay hidden (none new, no ranks); the intro takes 11 frames, and the
+        // titles' hold starts on the next
         assert!(m.anims[3][1].shown() && !m.anims[3][7].shown() && !m.anims[3][13].shown());
         for _ in 0..11 {
             m.step(len);
         }
         assert_eq!(m.state, StoryState::Items);
+        m.step(len);
         assert_eq!((m.anims[3][1].t, m.anims[3][2].t), (120.0, 20.0));
         assert_eq!(
             (m.anims[2][1].play, m.text()),
@@ -1060,14 +1146,13 @@ mod tests {
             b.step(len);
         }
         assert_eq!((b.answer, b.tones.as_slice()), (Some(false), &[3, 2][..]));
-        // the list: from row 0, ↑ wraps to row 3, ✕ is ignored, ○ answers the row with tone 1
+        // the list: from row 0, ↑ wraps to row 3, ○ answers the row with tone 1
         let mut b = Dialog::list(&d);
         assert_eq!((b.cursor, b.bar(), b.anims[1].shown()), (0, (19, 24), true));
         for _ in 0..10 {
             b.step(len);
         }
         b.move_cursor(false);
-        b.cancel();
         assert_eq!((b.cursor, b.state), (3, DialogState::Choosing));
         b.confirm();
         for _ in 0..9 {
@@ -1077,6 +1162,16 @@ mod tests {
             (b.answer, b.bar(), b.tones.as_slice()),
             (Some(true), (22, 27), &[3, 0, 1][..])
         );
+        // and ✕ cancels it, with tone 2 (the list after a battle then decides by the row)
+        let mut b = Dialog::list(&d);
+        for _ in 0..10 {
+            b.step(len);
+        }
+        b.cancel();
+        for _ in 0..9 {
+            b.step(len);
+        }
+        assert_eq!((b.answer, b.tones.as_slice()), (Some(false), &[3, 2][..]));
     }
 
     #[test]
@@ -1098,8 +1193,8 @@ mod tests {
         assert_eq!(t.anims[1].t, 35.0);
         t.start();
         assert_eq!((t.state, t.tones.as_slice()), (TitleState::Flash, &[7][..]));
-        // the flash plays its 20 frames, then the choices take 15
-        for _ in 0..20 {
+        // the flash plays its 20 frames and is done on the next, then the choices take 15
+        for _ in 0..21 {
             t.step(len);
         }
         assert_eq!(t.state, TitleState::MenuIn);

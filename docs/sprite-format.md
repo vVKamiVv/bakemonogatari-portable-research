@@ -40,7 +40,8 @@ The character and stage variants of `SPRITE_SHOW` take the resource from a secon
 - **`SPRITE_SHOW_CHAR` / `SPRITE_SHOW_B_CHAR` (0x3E / 0x3F):** ID08077, u32 count (6) and rows of 12 s32, one
   column per battle character (the battle index, as in [camera-format.md](camera-format.md#which-shot-plays)).
   `FUN_00064c98` reads the table at `*(0x23D480) + 0x50`, entry row × 0x30 + character × 4. Row 0 is each
-  character's `CMN/player_<chr>` (all 11 checked by name). Rows 1–5: not yet known.
+  character's `CMN/player_<chr>` (all 11 checked by name). Rows 1 and 2 are KAN's cut-ins; the other entries of rows
+  1–5 are −1 (read).
 - **`SPRITE_SHOW_STAGE` / `SPRITE_SHOW_B_STAGE` (0x40 / 0x41):** ID08080, u32 count (6) and rows of 16 s32, one
   column per stage. `FUN_0006507c` reads the table at `*(0x23D528) + 8`, entry row × 0x40 + stage × 4. Row 0 is
   `CMN/stage_<stage>` (stage 0 → resource 102 = `stage_nsp`). Rows 1–5: not yet known.
@@ -58,9 +59,9 @@ The character and stage variants of `SPRITE_SHOW` take the resource from a secon
 | a3 | class A: the frame it holds (truncated to an integer); class B ignores it |
 | a4 | duration in frames (`FUN_0005ca78`). Class A ends when a4 ≥ 0 (`FUN_0006084c`), class B only when a4 > 0 (`FUN_00060de0`); otherwise no end |
 | a5 | layer → draw priority (`FUN_00060d70`): −2 → 2, −1 → 3, 0 → 10, 1 → 11, 2 → 12, 3 → 14, others 10 |
-| a6 | class B only: meter flag (a meter driven by player+0x7E8); with it set the main animation is not started |
+| a6 | class B only: meter flag (a meter driven by player+0x7E8, side 0's mash count; read from the code); with it set the main animation is not started. The engine does not draw the meter |
 
-Class A holds frame a3. Class B plays the animation from frame 0: `FUN_00060de0` sets frame a3, then `FUN_0002b568` (the only call that sets an entry playing, +0x14) restarts it at frame 0. a2 = −1 in class B plays every animation of the file. The background entry never gets `FUN_0002b568`, so it stays on frame 0 in both classes ([scene-opcodes.md](scene-opcodes.md#effects-sprites-stage)).
+Class A holds frame a3. Class B plays the animation from frame 0: `FUN_00060de0` sets frame a3, then `FUN_0002b568` (the only call that sets an entry playing, +0x14) restarts it at frame 0. Class B steps in its draw before its first draw (`FUN_0002bce0`), so it shows frame 1 on its start frame, and its update flags the end on the tick after its count is full (module address 0x60B4C), so it ends at start + a4 + 1 (read from the code; the engine does so since test 81). Every sprite ends at the next scene's start, with the scene's other tasks (`FUN_0004ef5c` → `FUN_000587b4` on player+0xA8; read). a2 = −1 in class B plays every animation of the file. The background entry never gets `FUN_0002b568`, so it stays on frame 0 in both classes ([scene-opcodes.md](scene-opcodes.md#effects-sprites-stage)).
 
 ### Draw priorities
 
@@ -107,7 +108,7 @@ segment
 0x04  u32  track A (scale, position)
 0x08  u32  track B (texture, colour)
 0x0C  u32  track C (the children's transform)
-0x10  u32  events
+0x10  u32  events (unused: read from the code)
 0x14  u32  index
 0x18  u32  next segment (in every file: the segment itself)
 0x1C  u32  length (frames)
@@ -171,8 +172,9 @@ The flags are the first word of the C track.
   edges; without one, a flat colour.
 - **Flash:** the flash goes into the GE fog colour, and its alpha is the fog factor: the drawn colour becomes
   lerp(colour, flash RGB, flash alpha).
-- **Blend:** 1 = alpha blending (GE 0x32), 2 = additive (GE 0xA2: source × alpha + destination). 0 and 3 do not
-  occur in the files.
+- **Blend:** 1 = alpha blending (GE 0x32), 2 = additive (GE 0xA2: source × alpha + destination), 0 = an alpha test
+  with no blending, 3 = subtractive (read from the code). 0 and 3 do not occur in the files; the engine blends both
+  as 1.
 
 ## In the engine
 
@@ -194,10 +196,6 @@ sprite.
 
 ## Not yet known
 
-- The first frame's timing: whether the animation advances before its first draw.
-- Whether a sprite with no duration (a4 = −1) stays after its scene ends.
 - B0's words at +8 and +0xC, B1's at +0x18 and +0x1C, the segment flag 0x10000.
-- The event track (segment +0x10) and its callbacks (`DAT_00240380`).
-- Blend modes 0 and 3.
-- Class B's meter (a6) and what drives its counter.
-- Rows 1–5 of ID08077 and ID08080.
+- How class B's meter (a6) is drawn.
+- Rows 1–5 of ID08080.

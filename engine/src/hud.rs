@@ -387,6 +387,9 @@ pub struct View {
     pub banner: Option<(Banner, f32)>,
     /// side 0's button prompt and frames since its scene started
     pub prompt: Option<(Prompt, f32)>,
+    /// the last scene's prompt, and frames since that scene started: its hit (16–20) and 成功 / 失敗 (47 / 48)
+    /// play on over the next scene, as the prompt widget is the battle screen's, not the scene's
+    pub carried: Option<(Prompt, f32)>,
     pub t: f32,
 }
 
@@ -573,6 +576,10 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         // the widget draws its anims in order
         items.sort_by_key(|i| i.anim);
         out.extend(items);
+    }
+    if let Some((p, t)) = &v.carried {
+        let carried = prompt_items(p, *t).into_iter();
+        out.extend(carried.filter(|i| matches!(i.anim, 16..=20 | 47 | 48)));
     }
     // FUN_000710c0 (story battles): the round's title for 30 frames, then 開始 for 30, over the letterbox; shown,
     // not played, so each stays on frame 0 (FUN_00070e94). A free battle opens with "×" first (not reachable here)
@@ -1014,6 +1021,7 @@ mod tests {
             round: None,
             banner: None,
             prompt: None,
+            carried: None,
             t: 0.0,
         };
         let it = items(&view(0, [104, 500]), |_, _, _, _| [240.0, 15.0]);
@@ -1040,6 +1048,7 @@ mod tests {
             round: None,
             banner: None,
             prompt: None,
+            carried: None,
             t: 0.0,
         };
         let it = items(&v, |id, _, _, node| match (id, node) {
@@ -1071,6 +1080,7 @@ mod tests {
                 round: None,
                 banner: Some((b, t)),
                 prompt: None,
+                carried: None,
                 t: 0.0,
             };
             let it = items(&v, |_, _, _, _| [0.0; 2]);

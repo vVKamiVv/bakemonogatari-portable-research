@@ -127,6 +127,12 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
 
   Chapters 1–5 come from `FUN_00034498`. The other battles (`FUN_00033be0`): 0 and 1 → 0x13, 2 → 0xE,
   3 → 0x17. Other modes use `FUN_00033a28`, by a word not yet decoded.
+- **The menus' BGM and a match's end:** `FUN_0009744c(n)` → `FUN_00033c28` maps n to a BGM entry: 0 → 1, 1 → 2,
+  2 → 3, 3 → 4, 4 → 5, 5 → 0x1C, 7 → 0x1A, 8 → 0x1B. The menus call it with 0 as each opens, so they play entry 1,
+  `bgm01_efx`. A match's end plays 0x1A after side 0's win and 0x1B after a loss (`FUN_00041534`, n = 7 / 8). A
+  movie's sound replaces the BGM: it plays on stream 0 of `DAT_00176540`, the BGM's stream, which stops at once
+  (`FUN_0007a784`: `FUN_00032e38(.., 0, 0)`, `FUN_00032d18`; [menus.md](menus.md#story-movies)). All read from the
+  code; not compared with the game (test 80's tap has sound after a match's end, not identified as 0x1B).
 - **Streams:** `FUN_00010be4(obj, category, ?, index)` starts a stream (third argument not yet known). Seen
   live with category 29 (BGM), 31 (`S_HTG_O_000`–`002` at the title), 35 and 30 (system voices) and 0 (voice
   list index 4013).
@@ -203,7 +209,11 @@ With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) besid
 - with `--battle`, the battle's BGM from frame 0, looped.
 
 `--window` plays the same sounds on the default sound device (`audio::Output`), each as the window draws its
-frame. `--sound-tap FILE` writes what the device was handed to a WAV (test 46: a whole match without gaps, but
+frame. In `--menu` the window also plays BGM entry 1 on the main menu and the story list, entry 0x1A or 0x1B when a
+match is over, and a movie's sound, each on the one BGM stream (`BGM` in `main.rs`): a new track stops the one before
+it, at once (the game fades it over 30 frames first, `FUN_00033fbc`; not done), and a track already playing is not
+restarted (whether the game restarts it is not yet read). Skipping a movie stops only the BGM stream; the other
+sounds play on. `--sound-tap FILE` writes what the device was handed to a WAV (test 46: a whole match without gaps, but
 clipping in 204 of 402 seconds, with every sound still at full volume; [testing.md](testing.md)). How it sounds to a listener is not yet tested.
 
 Sounds are placed at 30 frames per second and resampled linearly. Each bank's `.phd` and `.pbd` are read once

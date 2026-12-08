@@ -51,7 +51,7 @@ Each entry is `u32 count` + count placements of 68 bytes (17 words). 23 of the 6
 |---|---|---|
 | 0 | s32 | part (index in the part list) |
 | 1 | s32 | shown (0 = hidden; another function shows or hides all parts that have this set) |
-| 2 | s32 | mode: 0 normal; 1 and 2 orient camera-attached parts differently (2 keeps word 9's height). Details unclear |
+| 2 | s32 | mode: 0 normal; 1 and 2 orient camera-attached parts differently (2 keeps word 9's height); they apply only to parts attached to the camera (word 3 ≠ 0; read from the code). Details unclear |
 | 3 | s32 | 0 = placed in the world; ≠ 0 = attached to the camera, words 8–10 are offsets along the camera's axes (skies, far backdrops) |
 | 4 | s32 | always 0 |
 | 5–7 | f32 | scale x, y, z |
@@ -69,7 +69,7 @@ the layout is applied. The current layout number is at stage+0x5998, the stage n
 ```
 s32 preset count   (81; HAV 11)
 s32 lo0, hi0, lo1, hi1, lo2, hi2, lo3, hi3
-s32 40             (HAV 11; use unknown)
+s32 40             (HAV 11; unused: read from the code)
 ```
 
 A preset's camera number c with lo_k < c < hi_k means camera file k (from `stage_cam`, registry category 0x18)
@@ -88,12 +88,13 @@ file 2, 40–45 → file 3.
 | 7–9 | fog colour R, G, B |
 | 10 | 255 (ignored: the colour is masked to 24 bits) |
 
-`SCENE_PRESET` takes its preset number modulo the preset count. −1 = random among the first 40, except the
-first random pick of a battle, which is preset 0.
+`SCENE_PRESET` takes its preset number modulo the preset count. −1 = random: (a random number % 40) % the preset
+count, except the first random pick of a battle, which is preset 0 (read from the code).
 
 `RANDOM_MOTION` calls `FUN_0004fc64` with its row's preset (71 in every `random_motion_<chr>.bin`) without the
 modulo ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)). Preset 71 keeps the camera (−1) and sets a
-layout (CLS: layout 9). HAV has only 11 presets; what the game does there is not yet known.
+layout (CLS: layout 9). HAV has only 11 presets, so the game reads preset 71 from past the end of HAV's file (read
+from the code); what shows then is not yet known. The engine takes the preset modulo the count.
 
 ## Checked in the running game
 
@@ -109,5 +110,6 @@ In the tutorial (stage 1, CLS, PPSSPP, 2026-12-02):
 
 ## Not yet known
 
-- Modes 1 and 2 (word 2) in detail, and the last word of `stage_data`.
+- How modes 1 and 2 (word 2) orient a camera-attached part, in detail; the engine draws every part in world space.
+- What HAV shows for `RANDOM_MOTION`'s preset 71.
 - Models and textures: [model-format.md](model-format.md); camera files: [camera-format.md](camera-format.md).

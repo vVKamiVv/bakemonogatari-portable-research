@@ -33,7 +33,8 @@ RGB, +0x20 direction or position, then the spot direction, attenuation, spot exp
 ## The data
 
 - **Light setups: file ID08140** (no name in the file list). u32 count 32, then 0x118-byte records, two per
-  stage (stage s = records 2s and 2s+1, equal in all stages). +0 lighting on, +4 ambient RGB(A), then the
+  stage (stage s = records 2s and 2s+1, equal in all stages). A character on side n uses record 2s + n (read from
+  the code). +0 lighting on, +4 ambient RGB(A), then the
   lights: one directional light with black colours (its direction is replaced by the camera's every frame).
   Ambient colours: CLS (235, 205, 185), NSP (235, 235, 235), …
 - **Shade maps: `rom/chara/<CHR>_SDM_<STAGE>.amt`**, one 128×128 8-bit texture (four mip levels in RAM).
@@ -58,7 +59,6 @@ within a few levels per channel.
 
 - The texture function (`0xC9`) of the shade-map pass: it is not set in that part of the display list. The
   engine uses the texture as it is (modulate with white gives the same).
-- Which record of a stage's pair is used (they are equal everywhere).
 - At scene frames 71–120 the classroom wall is still about 7 % brighter in the game than in the engine (exact at
   frames 15 and 35).
 

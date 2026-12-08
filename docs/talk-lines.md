@@ -53,25 +53,27 @@ offset (`FUN_0004d0cc`: 45, 47 for KAN, 54 for KYM) when the caller passes a rel
 patch tool's `game.py`.
 
 **Scene tables** `rom/database/scene_table_<chr>.bin` (and `_cmn`): u32 count, then 72-byte rows, one per
-scene id. The game keeps each row's first two s32 (`FUN_00066080`/`FUN_000660a4`, or `FUN_00066248`/
-`FUN_0006625c` for the common table at db+0x124): the scene index for side 0 and the one for side 1 (−1 = none).
-Its table for a role is at `*(0x177B38) + role · 0x3C + 0xC4`.
+scene id, 18 s32 each (`FUN_00066080`/`FUN_000660a4`, or `FUN_00066248`/`FUN_0006625c` for the common table at
+db+0x124; read from the code): word 0 is the scene index, words 1–16 a stage's own scene (stage s at word s + 1,
+used in place of word 0 when it is 1 or more), and word 17 the row of `scene_reaction_table_<chr>.bin` that gives
+side 1's scene (`FUN_00066270`). Its table for a role is at `*(0x177B38) + role · 0x3C + 0xC4`. The engine takes
+the stage's word (`formats::scene_table`) and does not play side 1's scene.
 
 ## From a line to a scene
 
 1. `FUN_00031a94` reads the line's fields: own scene id (+0x74), or the common one (+0x76) as type 1; voice,
    lip-sync line, mouth row and movie.
-2. `FUN_00055b10` → `FUN_000569d8` turns the scene id into the two scene indexes through the scene table. For
-   common scenes it swaps a few at random: 131 becomes 130 three times in ten; TUK's 51/52 and 119/128 depend
-   on other state.
+2. `FUN_00055b10` → `FUN_000569d8` turns the scene id into side 0's scene index through the scene table (by the
+   stage) and side 1's through the reaction table (word 17, `FUN_00066270`; read). For common scenes it swaps a few
+   at random: 131 becomes 130 three times in ten; TUK's 51/52 and 119/128 depend on other state.
 3. `FUN_00056648` → `FUN_0004df48` start the scene. The scene request's fields go to player+0x50…0x6C: voice
    +0x54, lip-sync line +0x58, mouth row +0x5C, movie +0x60, and the line's +0x6A / +0x6C at +0x64 / +0x68
    (scene descriptor words 0xD / 0xE). `VOICE_START` (0x0F), `MOVIE_START` (0x3A) and `RANDOM_MOTION` (0x39)
    use them ([scene-opcodes.md](scene-opcodes.md)).
 
 Most lines use common scenes: 4,107 of 4,255 lines. Common id 30 (scene CMN 131) alone is used by 3,094 lines.
-143 lines use the speaker's own scenes, and none of them gives side 1 a scene. One common row does: id 24 plays
-CMN 117 on side 0 and 118 on side 1.
+143 lines use the speaker's own scenes. Common id 24 has 117 in word 0 and 118 in word 1, read earlier as side 1's
+scene; by the layout above 118 is stage 0's (NSP) own scene.
 
 ## Checked
 
@@ -81,7 +83,7 @@ CMN 117 on side 0 and 118 on side 1.
   「何でもは知らないわよ　知ってることだけ」, is the subtitle on the game's screen.
 - **Talk database in RAM:** all 11 slots equal their line files byte for byte.
 - **Scene table in RAM:** Hanekawa's table (role 1) holds `{51, −1}, {52, −1}, {53, −1}, …`, the first two
-  words of each row of `scene_table_tub.bin`.
+  words of each row of `scene_table_tub.bin` (the scene and stage 0's word).
 - Voices, from the files: 3,981 of the 4,255 lines have one, and 3,970 of those are in the speaker's own
   `rom/sound/voice/<chr>/` folder. The others are KYM lines 43–52 and TUB line 43 (`<CHR>_R_SPRO_001.adx` of
   HTG, MYO, KAN, NAD and BLK). SNB's 55 lines have no voice. Which file plays was not yet checked live
@@ -90,4 +92,4 @@ CMN 117 on side 0 and 118 on side 1.
 ## Not yet known
 
 - How a battle picks the lines (decks, hands, the reply line): see [battle-flow.md](battle-flow.md).
-- `scene_reaction_table_<chr>.bin`, the rest of the 72-byte scene table rows, and the other line fields.
+- `scene_reaction_table_<chr>.bin`'s layout (side 1's scene, `FUN_00066270`), and the other line fields.

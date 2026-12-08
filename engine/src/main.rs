@@ -181,8 +181,9 @@ impl Data {
     /// --line CHR:N: what talk line N of the character plays (FUN_00031a94 -> FUN_000569d8): the scene from the
     /// character's scene table, or the common one when +0x74 < 0, and the lip-sync line and mouth row. Prints it.
     /// shortcut: FUN_000569d8's random swaps of a few common scenes (51/52, 119/128, 130/131) are not reproduced
-    /// Returns the scene, the lip-sync line, the RANDOM_MOTION rows, the voice and the movie.
-    fn talk_line(&self, arg: &str) -> (String, Option<String>, [i32; 2], Option<u32>, Option<u32>) {
+    /// Returns the scene (on `stage`), the lip-sync line, the RANDOM_MOTION rows, the voice and the movie.
+    /// shortcut: side 1's scene (the reaction tables, FUN_00066270) is not played
+    fn talk_line(&self, arg: &str, stage: usize) -> (String, Option<String>, [i32; 2], Option<u32>, Option<u32>) {
         let (chr, n) = arg.split_once(':').expect("--line CHR:N");
         let chr = chr.to_uppercase();
         let b = BATTLE
@@ -196,11 +197,11 @@ impl Data {
         } else {
             ("CMN", line.common)
         };
-        let rows = scene_table(&self.named(&format!(
-            "rom/database/scene_table_{}.bin",
-            table.to_lowercase()
-        )));
-        let (s0, s1) = rows[usize::try_from(id).expect("line has no scene")];
+        let rows = scene_table(
+            &self.named(&format!("rom/database/scene_table_{}.bin", table.to_lowercase())),
+            stage,
+        );
+        let s0 = rows[usize::try_from(id).expect("line has no scene")];
         let text = strings(&self.file(TALK_TEXT[b]));
         let voice = usize::try_from(line.voice)
             .ok()
@@ -229,9 +230,6 @@ impl Data {
             line.movie,
             movie.map_or("-".into(), name),
         );
-        if s1 >= 0 {
-            println!("  side 1 also plays scene {s1} (not played here)");
-        }
         let lip = (line.lip >= 0).then(|| format!("{}:{}", line.lip, line.row));
         (
             format!("{table}:{s0}"),
@@ -1209,6 +1207,7 @@ impl Scene {
             random_cats: RANDOM_CATS.map(|id| int_table(&data.file(id), 12)),
             random_rows: a.random_rows,
             random: None,
+            stage_visible: true,
             sprites: vec![],
             sprite_tables: [
                 int_table(&data.file(SPRITE_CHAR_TABLE), 12),
@@ -1395,7 +1394,9 @@ impl Scene {
         sprites: &'a [SpriteDraw],
     ) -> render::Frame<'a> {
         let p = &self.stage.presets[self.player.preset];
-        let mut items: Vec<render::Item> = self.layouts[&self.current_layout()]
+        // MOVIE_START and STAGE_PARTS_VISIBLE hide the layout's parts (FUN_0002c4b0)
+        let parts = if self.player.stage_visible { &self.layouts[&self.current_layout()][..] } else { &[] };
+        let mut items: Vec<render::Item> = parts
             .iter()
             .map(|(v, t, fl, bl)| render::Item {
                 verts: v,
@@ -1585,8 +1586,9 @@ impl Hud {
         });
     }
 
-    /// A text's quad, white with a black outline, `size` high: a line centred on x with its line box's bottom at y,
-    /// or (`vertical`) a column centred on x with its top at y.
+    /// A text's quads, white with a black outline, `size` high: a line centred on x with its line box's bottom at y,
+    /// or (`vertical`) a column centred on x with its top at y. The outline is the text in black one screen pixel
+    /// left, right, up and down, blended under it.
     #[allow(clippy::too_many_arguments)]
     fn text(
         &mut self,
@@ -1609,8 +1611,9 @@ impl Hud {
                 let (rgba, w, h, [x, y]) = font.column(text);
                 (rgba, w, h, [x as f32, y as f32])
             } else {
+                // centred on its advances, which start at the line's 2-pixel pad
                 let (rgba, w, h, base) = font.line(text);
-                (rgba, w, h, [w as f32 / 2.0, base as f32])
+                (rgba, w, h, [2.0 + font.advance(text) / 2.0, base as f32])
             };
             let texs = HashMap::from([(0, (w as u32, h as u32, rgba))]);
             r.add_sprite_textures(TEXT_SET + n, &texs);
@@ -1623,21 +1626,18 @@ impl Hud {
             at[1] - size + font.ascender as f32 / 64.0 * s
         };
         let (x0, y0) = (at[0] - ax * s, y - ay * s);
-        let (x1, y1) = (x0 + w as f32 * s, y0 + h as f32 * s);
-        let vert = |x: f32, y: f32, u: f32, v: f32| Vertex {
-            pos: [x / 240.0 - 1.0, 1.0 - y / 136.0, 0.0],
-            nrm: [0.0; 3],
-            uv: [u, v],
-            col: [1.0; 4],
-        };
-        let q = [
-            vert(x0, y0, 0.0, 0.0),
-            vert(x0, y1, 0.0, 1.0),
-            vert(x1, y0, 1.0, 0.0),
-            vert(x1, y1, 1.0, 1.0),
-        ];
-        let v = [0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec();
-        out.push((v, Some((set, 0)), false, HUD_LAYER, [0.0; 4]));
+        let (w, h) = (w as f32 * s, h as f32 * s);
+        for (dx, dy, c) in [(-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)] {
+            let vert = |x: f32, y: f32, u: f32, v: f32| Vertex {
+                pos: [(x0 + dx + x) / 240.0 - 1.0, 1.0 - (y0 + dy + y) / 136.0, 0.0],
+                nrm: [0.0; 3],
+                uv: [u, v],
+                col: [c, c, c, 1.0],
+            };
+            let q = [vert(0.0, 0.0, 0.0, 0.0), vert(0.0, h, 0.0, 1.0), vert(w, 0.0, 1.0, 0.0), vert(w, h, 1.0, 1.0)];
+            let v = [0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec();
+            out.push((v, Some((set, 0)), false, HUD_LAYER, [0.0; 4]));
+        }
     }
 
     /// The battle screen's sprites, with `subtitle` as the playing line's text and `card` as the front card's.
@@ -1761,7 +1761,7 @@ fn main() {
     }
     if let Some(l) = a.line.clone() {
         (a.scene, a.lip) = {
-            let (scene, lip, rows, voice, movie) = data.talk_line(&l);
+            let (scene, lip, rows, voice, movie) = data.talk_line(&l, a.stage);
             (a.random_rows, a.voice, a.line_movie) = (rows, voice, movie);
             (Some(scene), lip)
         };
@@ -1899,6 +1899,8 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
     let mut hud = Hud::default();
     let mut screen = hud::Shown::default();
     let mut round = 0;
+    // the last scene's prompt and its frame count (hud::View::carried)
+    let mut carried: Option<(hud::Prompt, f32)> = None;
     for (side, line, meters, banner, input, cut) in shown.iter().cloned() {
         let left = a.frames.map_or(u32::MAX, |f| f.saturating_sub(n));
         if left == 0 {
@@ -1938,12 +1940,14 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
                 round: starts.then_some((round - 1, i as f32)),
                 banner: banner.map(|b| (b, i as f32)),
                 prompt: input.clone().map(|p| (hud::Prompt::landed(p), i as f32)),
+                carried: carried.clone().map(|(p, f)| (p, f + i as f32)),
                 t,
             };
             let shown = hud::subtitle_page(&subtitle, i as f32, page);
             hud.draws(data, r, &v, shown, "")
         };
         let h = write_frames(a, data, &mut r, &mut sc, frames, held, name, &mut overlay);
+        carried = input.clone().map(|p| (hud::Prompt::landed(p), frames as f32));
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
         let se = |id| scene::Sound::Se { chr: None, id };
         heard.extend(screen_tones.into_iter().map(|(i, id)| (i, se(id))));
@@ -1989,7 +1993,7 @@ fn start_line(
     line: usize,
 ) -> u32 {
     let me = BATTLE[s.chr[side]];
-    let (scene, lip, rows, voice, movie) = data.talk_line(&format!("{me}:{line}"));
+    let (scene, lip, rows, voice, movie) = data.talk_line(&format!("{me}:{line}"), s.stage);
     let cmds = data.scene(&scene);
     if side != *speaker {
         sc.swap();
@@ -2102,12 +2106,15 @@ mod window {
         /// side 0's button prompt in the playing scene, whether its result went to the battle thread, how many of
         /// its tones have played, and A and S held (L and R)
         prompt: Option<hud::Prompt>,
+        /// the last scene's prompt and the frame its scene ended on (hud::View::carried)
+        carried: Option<(hud::Prompt, f32)>,
         landed: mpsc::Sender<bool>,
         sent: bool,
         played: usize,
         held: [bool; 2],
-        /// the match's result once it is over, and when it came
+        /// the match's result once it is over, and when it came; whether its jingle has started
         over: Option<([usize; 2], Instant)>,
+        jingle: bool,
     }
 
     impl Live {
@@ -2154,6 +2161,7 @@ mod window {
                         self.len = start_line(sc, data, s, rng, speaker, side, line)
                             .min(cut.unwrap_or(u32::MAX)) as i32;
                         // a race's widget starts at its scene's end (FUN_00036064)
+                        self.carried = self.prompt.take().map(|p| (p, f as f32));
                         self.prompt = input.map(|i| hud::Prompt::new(i.starting_at(self.len as u32)));
                         (self.start, f, self.stepped) = (Instant::now(), 0, 0);
                         const KEYS: [&str; 7] = [
@@ -2176,8 +2184,10 @@ mod window {
                                 let keys: Vec<_> = b.iter().map(|&k| KEYS[k as usize]).collect();
                                 println!("buttons {}", keys.join(" "))
                             }
-                            Some(battle::Input::Race { prompts, .. }) => {
-                                println!("race: press {} 12 times", KEYS[prompts[0] as usize])
+                            Some(i @ battle::Input::Race { prompts, .. }) => {
+                                let keys: Vec<_> = prompts.iter().map(|&k| KEYS[k as usize]).collect();
+                                let at = i.race_intro().unwrap_or(0);
+                                println!("race: press {} from frame {at}", keys.join(" "))
                             }
                             None => {}
                         }
@@ -2229,6 +2239,7 @@ mod window {
                     .then_some((self.rounds.saturating_sub(1), line_t)),
                 banner: self.banner.map(|b| (b, line_t)),
                 prompt: self.prompt.clone().map(|p| (p, line_t)),
+                carried: self.carried.clone().map(|(p, f)| (p, f + line_t)),
                 t: self.shown.elapsed().as_secs_f32() * 30.0,
             };
             let shown = hud::subtitle_page(&self.subtitle.0, line_t, self.subtitle.1);
@@ -2576,18 +2587,15 @@ mod window {
         }
     }
 
-    /// A text's width on screen at `size`: its texture's, less the 2-pixel pad on each side (`pgf::Font::line`),
-    /// fitted to test 75's captures.
-    fn text_width(hud: &mut Hud, data: &Data, r: &mut render::Renderer, text: &str, size: f32) -> f32 {
-        hud.text(data, r, text, false, size, [0.0; 2], &mut vec![]);
-        (hud.texts[&(text.to_string(), false)].1 as f32 - 4.0) * size / 24.0
+    /// A line's width on screen at `size`: its advances, scaled by size / 24.
+    fn text_width(hud: &mut Hud, data: &Data, text: &str, size: f32) -> f32 {
+        let font = hud.font.get_or_insert_with(|| pgf::Font::parse(data.font.clone()));
+        font.advance(text) * size / 24.0
     }
 
-    /// A text drawn as the menus' centred texts (alignment 2): its rows left-aligned in a block centred on
-    /// `centre`, 1.5 × `size` apart, the block `size` + 1.5 × `size` per further row high. shortcut: fitted to
-    /// captures, the story list's one-row description within 1 pixel, two-row texts (the dialog's message, test 76;
-    /// the main menu's descriptions, test 74) about 3–4 pixels high; until the code's layout (`FUN_00021628`) is read
-    #[allow(clippy::too_many_arguments)]
+    /// A text drawn as the menus' centred texts (anchors 2 / 2, `FUN_00021628`): its rows left-aligned in a block
+    /// centred on `centre`, the block n × (`size` + 2) high and as wide as its widest row; row k's top is
+    /// k × (`size` + 2 + 8s) below the block's (s = size / 24).
     fn text_block(
         hud: &mut Hud,
         data: &Data,
@@ -2598,10 +2606,10 @@ mod window {
         out: &mut Vec<SpriteDraw>,
     ) {
         let rows: Vec<&str> = text.lines().collect();
-        let widths: Vec<f32> = rows.iter().map(|row| text_width(hud, data, r, row, size)).collect();
+        let widths: Vec<f32> = rows.iter().map(|row| text_width(hud, data, row, size)).collect();
         let left = centre[0] - widths.iter().fold(0.0f32, |a, &w| a.max(w)) / 2.0;
-        let pitch = 1.5 * size;
-        let top = centre[1] - (size + pitch * (rows.len().max(1) - 1) as f32) / 2.0;
+        let pitch = size + 2.0 + 8.0 * size / 24.0;
+        let top = centre[1] - rows.len().max(1) as f32 * (size + 2.0) / 2.0;
         for (k, row) in rows.iter().enumerate() {
             let at = [left + widths[k] / 2.0, top + size + pitch * k as f32];
             hud.text(data, r, row, false, size, at, out);
@@ -2648,15 +2656,23 @@ mod window {
             };
             sprite_draws(ama, sizes, set, i, a.t, HUD_LAYER, at, out);
         }
-        // the texts show once the box is open (`FUN_0008e120` draws from state 2; shortcut: from the start of
-        // its open table, until the text's fade is read)
-        let anchors: Vec<[f32; 2]> = d
+        // the texts fade with their anchors' alpha (`FUN_0008e120`; the open table takes it 0 to 1 over frames
+        // 0–5, the close table back over 110–119)
+        let anchors: Vec<([f32; 2], f32)> = d
             .texts
             .iter()
-            .map(|&(anim, seg)| ama.node_pos(anim, d.anims[anim].t, seg).unwrap_or([240.0, 136.0]))
+            .map(|&(anim, seg)| {
+                let t = d.anims[anim].t;
+                let at = ama.node_pos(anim, t, seg).unwrap_or([240.0, 136.0]);
+                (at, ama.node_alpha(anim, t, seg).unwrap_or(1.0))
+            })
             .collect();
-        for (text, at) in texts.iter().zip(anchors) {
+        for (text, (at, alpha)) in texts.iter().zip(anchors) {
+            let n = out.len();
             text_block(hud, data, r, text, menu::DIALOG_SIZE, at, out);
+            for v in out[n..].iter_mut().flat_map(|d| d.0.iter_mut()) {
+                v.col[3] *= alpha;
+            }
         }
     }
 
@@ -2680,7 +2696,7 @@ mod window {
             .map(|&(_, l)| labels.get(ids[l] as usize).map_or("", |s| s.as_str()))
             .collect();
         let size = menu::BAR_SIZE;
-        let label_w: Vec<f32> = texts.iter().map(|t| text_width(hud, data, r, t, size)).collect();
+        let label_w: Vec<f32> = texts.iter().map(|t| text_width(hud, data, t, size)).collect();
         let (ama, sizes) = &hud.files[&id];
         // an icon's width: its quad's (`FUN_0002b928` reads the node's rect)
         let icon_w: Vec<f32> = buttons
@@ -2723,11 +2739,11 @@ mod window {
     const STORY_DESC_SIZE: f32 = 20.0;
 
     impl StoryScreen {
-        fn new(data: &Data, cursor: usize) -> StoryScreen {
+        fn new(data: &Data, cursor: usize, progress: menu::Progress) -> StoryScreen {
             println!("story list");
             let counts = menu::STORY_FILES.map(|id| sprite::Ama(data.file(id)).anims());
             StoryScreen {
-                page: menu::StoryMenu::new(&data.registry.0, counts, cursor),
+                page: menu::StoryMenu::new(&data.registry.0, counts, cursor, progress),
                 hud: Hud::default(),
                 texts: strings(&data.file(14266)),
                 labels: strings(&data.file(14267)),
@@ -2845,7 +2861,7 @@ mod window {
     }
 
     /// After a story match: the list of what next (a 4-row dialog, `FUN_00046dd0`), and the yes/no before leaving
-    /// the story (`FUN_00047ac4`), over the battle's last frame; stepped 30 times a second as the title.
+    /// the story (`FUN_00047ac4`), over the battle's last frame; stepped 30 times a second as the title. ✕ is V.
     /// shortcut: the game shows its own result screens first; the engine's 勝利 / 敗北 stands in for them
     struct After {
         /// the battle played, as (chapter, battle), and whether side 0 won
@@ -2905,6 +2921,9 @@ mod window {
             self.steps = self.steps.max(now);
             let cursor = self.dialog.as_ref().map_or(0, |d| d.0.cursor);
             match (take_answer(&mut self.dialog), self.row) {
+                // ✕ on rows 0 and 1 opens the list again, cursor on row 0 (state 0x11, `FUN_000471c0`, then 0xF);
+                // on rows 2 and 3 it asks as ○ does (`FUN_00047ac4` reads only the row)
+                (Some(false), None) if cursor < 2 => self.list(data),
                 (Some(_), None) if cursor >= 2 => {
                     let message = self.texts.get(0xB5 + cursor).cloned().unwrap_or_default();
                     let texts = yes_no(message, &self.labels);
@@ -2976,16 +2995,19 @@ mod window {
             starts: false,
             banner: None,
             prompt: None,
+            carried: None,
             landed,
             sent: false,
             played: 0,
             held: [false; 2],
             over: None,
+            jingle: false,
         }
     }
 
-    /// The tag of the movie's sound
-    const MOVIE_SOUND: u32 = 2;
+    /// The tag of the BGM stream (stream 0 of `DAT_00176540`): the battle's BGM, the menus', the match's jingle
+    /// and a movie's sound, one at a time
+    const BGM: u32 = 2;
 
     /// A movie playing over the whole screen (`FUN_0007a784`), its frames shown at their own rate from its start.
     struct Playing {
@@ -2994,16 +3016,16 @@ mod window {
     }
 
     impl Playing {
-        /// Starts the movie and its sound in row a, b, c of the movie table; None when the row has none. Other sounds
-        /// stop (shortcut: what the game does with the BGM around a movie is not checked).
+        /// Starts the movie and its sound in row a, b, c of the movie table; None when the row has none. The sound
+        /// takes the BGM stream, which stops at once (`FUN_0007a784`: `FUN_00032e38(.., 0, 0)`, `FUN_00032d18`).
         fn new(data: &Data, sound: Option<&audio::Output>, [a, b, c]: [usize; 3]) -> Option<Playing> {
             let (id, adx) = data.registry.movie(a, b, c)?;
             let m = movie::Movie::new(&data.ex(id))?;
             println!("movie {a},{b},{c}: ID{id:05}");
             if let Some(o) = sound {
-                o.stop();
+                o.stop_tagged(BGM);
                 if let Some(p) = adx.and_then(|s| audio::adx(&data.ex(s))) {
-                    o.play_tagged(MOVIE_SOUND, p);
+                    o.play_tagged(BGM, p);
                 }
             }
             Some(Playing { m, start: Instant::now() })
@@ -3044,6 +3066,14 @@ mod window {
         /// the story battle a match was started from, as (chapter, battle), and the list after it
         story_back: Option<(usize, usize)>,
         after: Option<After>,
+        /// the BGM list entry on the BGM stream, if any
+        music: Option<usize>,
+        /// the stories opened so far
+        progress: menu::Progress,
+        /// the arrow held, when, and how many times it has repeated
+        arrow: Option<(KeyCode, Instant, u32)>,
+        /// Esc was pressed: the window closes
+        exit: bool,
         /// the movie playing, the movie table's rows still to play, and what comes after them
         playing: Option<Playing>,
         movies: std::collections::VecDeque<[usize; 3]>,
@@ -3074,15 +3104,29 @@ mod window {
         }
 
         /// Stops the sounds, and starts a match's BGM from its first frame, looped, as --out mixes it.
-        fn bgm(&self) {
-            let Some(o) = &self.sound else {
-                return;
-            };
-            o.stop();
+        /// shortcut: the game fades what is left on the stream over 30 frames first (`FUN_00033fbc`)
+        fn bgm(&mut self) {
+            if let Some(o) = &self.sound {
+                o.stop();
+            }
+            self.music = None;
             let bgm = self.live.as_ref().and_then(|l| battle::bgm(&l.setup));
-            let reg = |i| self.data.registry.get(29, i);
-            if let Some(p) = bgm.and_then(|i| self.data.sound(&scene::Sound::File(reg(i)))) {
-                o.play(p);
+            self.play_music(bgm);
+        }
+
+        /// Plays entry `i` of the BGM list (registry category 29) on the BGM stream, unless it plays already.
+        /// shortcut: whether the game restarts a track already playing is not read
+        fn play_music(&mut self, i: Option<usize>) {
+            if self.music == i {
+                return;
+            }
+            self.music = i;
+            if let Some(o) = &self.sound {
+                o.stop_tagged(BGM);
+                let reg = |i| self.data.registry.get(29, i);
+                if let Some(p) = i.and_then(|i| self.data.sound(&scene::Sound::File(reg(i)))) {
+                    o.play_tagged(BGM, p);
+                }
             }
         }
 
@@ -3113,15 +3157,17 @@ mod window {
             self.then = Some(then);
         }
 
-        /// A movie's end (or START): the next movie queued, else what comes after them.
-        fn next_movie(&mut self) {
-            if let Some(o) = &self.sound {
-                o.stop_tagged(MOVIE_SOUND);
+        /// A movie's end, or START (`skip`), which stops its sound too (`FUN_0007a8cc`; at its end the sound runs
+        /// out, `FUN_0007a984`): the next movie queued, else what comes after them.
+        fn next_movie(&mut self, skip: bool) {
+            if let (true, Some(o)) = (skip, &self.sound) {
+                o.stop_tagged(BGM);
             }
             self.playing = None;
             while let Some(row) = self.movies.pop_front() {
                 self.playing = Playing::new(self.data, self.sound.as_ref(), row);
                 if self.playing.is_some() {
+                    self.music = None;
                     return;
                 }
             }
@@ -3139,12 +3185,12 @@ mod window {
             }
         }
 
-        fn key(&mut self, el: &ActiveEventLoop, k: KeyCode, down: bool) {
+        fn key(&mut self, k: KeyCode, down: bool) {
             // a movie: Enter is START, which skips it (`FUN_0001efb4`, the battle's phase 2)
             if self.playing.is_some() || self.then.is_some() {
                 match (down, k) {
-                    (true, KeyCode::Enter) => self.next_movie(),
-                    (true, KeyCode::Escape) => el.exit(),
+                    (true, KeyCode::Enter) => self.next_movie(true),
+                    (true, KeyCode::Escape) => self.exit = true,
                     _ => {}
                 }
                 return;
@@ -3158,7 +3204,7 @@ mod window {
                             t.page.move_cursor(k == KeyCode::ArrowDown)
                         }
                         KeyCode::KeyZ => t.page.confirm(),
-                        KeyCode::Escape => el.exit(),
+                        KeyCode::Escape => self.exit = true,
                         _ => {}
                     }
                 }
@@ -3176,7 +3222,7 @@ mod window {
                         KeyCode::ArrowUp | KeyCode::ArrowDown => d.move_cursor(k == KeyCode::ArrowDown),
                         KeyCode::KeyZ => d.confirm(),
                         KeyCode::KeyV => d.cancel(),
-                        KeyCode::Escape => el.exit(),
+                        KeyCode::Escape => self.exit = true,
                         _ => {}
                     }
                 }
@@ -3195,7 +3241,7 @@ mod window {
                             }
                         }
                         KeyCode::KeyV => m.cancel(self.data),
-                        KeyCode::Escape => el.exit(),
+                        KeyCode::Escape => self.exit = true,
                         _ => {}
                     }
                 }
@@ -3211,14 +3257,14 @@ mod window {
                         KeyCode::KeyZ => s.confirm(self.data),
                         KeyCode::KeyV => s.page.cancel(),
                         KeyCode::KeyX => println!("not in the engine yet: 暦語録選択"),
-                        KeyCode::Escape => el.exit(),
+                        KeyCode::Escape => self.exit = true,
                         _ => {}
                     }
                 }
                 return;
             }
             if let Some(l) = &mut self.live {
-                // the list after a story match: ↑/↓ choose, Z is ○ (V is ignored, `Dialog::cancel`); no key reaches the match
+                // the list after a story match: ↑/↓ choose, Z is ○, V is ✕; no key reaches the match
                 // until its choice has been taken, so a press between the answer and the next frame is not lost
                 if let Some(a) = &mut self.after {
                     if let (true, Some((d, _))) = (down, &mut a.dialog) {
@@ -3226,7 +3272,7 @@ mod window {
                             KeyCode::ArrowUp | KeyCode::ArrowDown => d.move_cursor(k == KeyCode::ArrowDown),
                             KeyCode::KeyZ => d.confirm(),
                             KeyCode::KeyV => d.cancel(),
-                            KeyCode::Escape => el.exit(),
+                            KeyCode::Escape => self.exit = true,
                             _ => {}
                         }
                     }
@@ -3241,6 +3287,9 @@ mod window {
                 if let (true, true, KeyCode::KeyZ, Some(at), Some((won, _))) =
                     (down, done, k, self.story_back, l.over)
                 {
+                    if won[0] > won[1] {
+                        self.progress.won(at);
+                    }
                     return self.queue(Then::After(at, won[0] > won[1]));
                 }
                 let leave = down && (k == KeyCode::Escape || (done && k == KeyCode::KeyZ));
@@ -3250,12 +3299,18 @@ mod window {
                     }
                     return;
                 }
+                // a won story match opens the next story also when left with Esc (port-only path)
+                if let (Some(at), Some((won, _))) = (self.story_back, l.over)
+                    && won[0] > won[1]
+                {
+                    self.progress.won(at);
+                }
                 // the battle thread ends at its next wait (left)
                 self.live = None;
                 // Esc from a story's match goes back to the story list, on that story (sequence 11 opened after a
                 // battle, `FUN_00018bcc`; port-only: the game has no leaving a match)
                 if let Some((c, _)) = self.story_back.take() {
-                    self.story = Some(StoryScreen::new(self.data, c));
+                    self.story = Some(StoryScreen::new(self.data, c, self.progress));
                     return self.reload();
                 }
                 let data = self.data;
@@ -3280,13 +3335,25 @@ mod window {
                     println!("battle {arg}");
                     self.live = Some(start(&self.args, self.data, &arg));
                 }
-                KeyCode::Escape => return el.exit(),
+                KeyCode::Escape => { self.exit = true; return; }
                 _ => return,
             }
             self.reload();
         }
 
         fn redraw(&mut self) {
+            // an arrow held repeats in the menus on the game's 30 Hz frames 6, 9, 12… after the press (`DAT_0023f0a4`,
+            // press plus repeat; ○, ✕ and the rest do not repeat). shortcut: the match's card choice and the
+            // engine's start screen do not repeat; whether the game's card choice does is not yet known
+            if let Some((k, t0, n)) = self.arrow
+                && (self.title.is_some() || self.main.is_some() || self.story.is_some() || self.after.is_some())
+            {
+                let f = (t0.elapsed().as_secs_f32() * 30.0) as u32;
+                if f >= 6 && (f - 6) / 3 + 1 > n {
+                    self.arrow = Some((k, t0, n + 1));
+                    self.key(k, true);
+                }
+            }
             // the title page has closed on a choice. はじめから leads into the tutorial in the game (sequence 24, with
             // its story scene and dialogs, not there yet): its match. つづきから goes to the main menu (the game loads
             // the save first; port-only: no saves yet), and so does データインストール (port-only: not in the engine)
@@ -3304,13 +3371,13 @@ mod window {
                 self.main = None;
                 match res {
                     menu::MainResult::Back => self.queue(Then::Title),
-                    menu::MainResult::Single(0) => self.story = Some(StoryScreen::new(self.data, 0)),
+                    menu::MainResult::Single(0) => self.story = Some(StoryScreen::new(self.data, 0, self.progress)),
                     menu::MainResult::Single(_) => println!("start screen"),
                 }
             }
             // the story list has closed: a story plays its first battle; ✕ goes back to the main menu
             if let Some(res) = self.story.as_ref().and_then(|s| s.page.result) {
-                self.story = None;
+                self.progress = self.story.take().unwrap().page.progress;
                 match res {
                     menu::StoryResult::Story(c) => self.queue(Then::Battle(c, 0)),
                     menu::StoryResult::Back => self.main = Some(MainScreen::new(self.data)),
@@ -3325,7 +3392,7 @@ mod window {
                 println!("after battle: {next:?}");
                 match next {
                     Next::Battle(c, b) => self.queue(Then::Battle(c, b)),
-                    Next::Story(c) => self.story = Some(StoryScreen::new(self.data, c)),
+                    Next::Story(c) => self.story = Some(StoryScreen::new(self.data, c, self.progress)),
                     Next::Main => self.main = Some(MainScreen::new(self.data)),
                 }
                 // reloading stops the sounds: not under a movie
@@ -3335,7 +3402,18 @@ mod window {
             }
             // movies queued and none playing, or the one playing has ended
             if self.then.is_some() && self.playing.as_ref().is_none_or(|p| p.m.ended) {
-                self.next_movie();
+                self.next_movie(false);
+            }
+            // the main menu's and the story list's BGM, entry 1 (`FUN_0009744c(0)` as each opens, `FUN_00033c28`)
+            if self.playing.is_none() && (self.main.is_some() || self.story.is_some()) {
+                self.play_music(Some(1));
+            }
+            // the match's end: entry 0x1A for side 0's win, else 0x1B (`FUN_00041534`, BGM 7 / 8)
+            if let Some(l) = &mut self.live
+                && let (Some((won, _)), false) = (l.over, l.jingle)
+            {
+                l.jingle = true;
+                self.play_music(Some(if won[0] > won[1] { 0x1A } else { 0x1B }));
             }
             let Some((win, surface, r, scene, t0)) = &mut self.state else {
                 return;
@@ -3493,13 +3571,27 @@ mod window {
                 WindowEvent::CloseRequested => el.exit(),
                 // keys released while the window is in the background are not seen
                 WindowEvent::Focused(false) => {
+                    self.arrow = None;
                     if let Some(l) = &mut self.live {
                         l.held = [false; 2];
                     }
                 }
                 WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
                     if let PhysicalKey::Code(k) = event.physical_key {
-                        self.key(el, k, event.state.is_pressed());
+                        let down = event.state.is_pressed();
+                        let arrow = matches!(
+                            k,
+                            KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
+                        );
+                        if arrow && down {
+                            self.arrow = Some((k, Instant::now(), 0));
+                        } else if self.arrow.is_some_and(|a| a.0 == k) {
+                            self.arrow = None;
+                        }
+                        self.key(k, down);
+                        if self.exit {
+                            el.exit();
+                        }
                     }
                 }
                 WindowEvent::RedrawRequested => self.redraw(),
@@ -3524,6 +3616,10 @@ mod window {
             story: None,
             story_back: None,
             after: None,
+            music: None,
+            progress: menu::Progress::default(),
+            arrow: None,
+            exit: false,
             playing: None,
             movies: Default::default(),
             then: None,
