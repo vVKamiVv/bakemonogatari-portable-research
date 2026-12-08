@@ -299,8 +299,8 @@ as the game's and sits about 1 pixel right of it. Checked with a local patch to 
   [lighting.md](lighting.md#not-yet-known)).
 - **Not handled yet:**
   - culling (all faces are drawn);
-  - camera-attached stage parts (skies; stage modes 1 and 2 apply only to them, [stage-format.md](stage-format.md)):
-    every part is drawn in world space;
+  - camera-attached stage parts (skies and far backdrops; stage modes 1 and 2 apply only to them,
+    [stage-format.md](stage-format.md)): they are skipped (`layout_parts`), in 15 of the 16 stages, all but HAV (test 82);
   - part animations;
   - side 0's counter to a CPU special;
   - interrupts by side 0 and a CPU's answer to side 0's missed special press
@@ -333,8 +333,9 @@ as the game's and sits about 1 pixel right of it. Checked with a local patch to 
     ambience (only free battles play it, [battle-flow.md](battle-flow.md#the-intro)), and side 1's voices
     (`VOICE_START_TABLE`);
   - the skipped scene commands above;
-  - sprites: class B's meter (a6, side 0's mash count) is not drawn; blend modes 0 (an alpha test, no blending)
-    and 3 (subtractive) are drawn as 1 ([sprite-format.md](sprite-format.md#drawing)); only the unsorted draw order
+  - sprites: class B's meter (a6, side 0's mash count; 2 commands in the scene files) is not drawn; blend modes 0
+    (an alpha test, no blending) and 3 (subtractive) would be drawn as 1, but no drawn quad uses them (test 82,
+    [sprite-format.md](sprite-format.md#drawing)); only the unsorted draw order
     of `FUN_000f2e3c` (no z-sorted mode). The event track is not run; the game does not use it either.
 - **Interpreter details still assumed:**
   - `CAMERA_ANIM`'s mode and duration arguments (ignored);

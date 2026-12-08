@@ -839,7 +839,9 @@ fn layout_parts(stage: &Stage, models: &[Model], layout: usize) -> Vec<Part> {
     let mut parts = Vec::new();
     for p in &stage.layouts[layout] {
         if !p.shown || p.cam_attached {
-            continue; // shortcut: camera-attached parts (skies) are skipped; add them when an outdoor stage needs it
+            // shortcut: camera-attached parts (skies, far backdrops; in 15 of the 16 stages, test 82) are skipped,
+            // until modes 1 and 2 are read
+            continue;
         }
         parts.extend(vertices(
             &models[stage.part_models[p.part]],

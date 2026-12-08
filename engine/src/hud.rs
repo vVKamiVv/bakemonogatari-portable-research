@@ -578,8 +578,10 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         out.extend(items);
     }
     if let Some((p, t)) = &v.carried {
-        let carried = prompt_items(p, *t).into_iter();
-        out.extend(carried.filter(|i| matches!(i.anim, 16..=20 | 47 | 48)));
+        let mut carried = prompt_items(p, *t);
+        carried.retain(|i| matches!(i.anim, 16..=20 | 47 | 48));
+        carried.sort_by_key(|i| i.anim);
+        out.extend(carried);
     }
     // FUN_000710c0 (story battles): the round's title for 30 frames, then 開始 for 30, over the letterbox; shown,
     // not played, so each stays on frame 0 (FUN_00070e94). A free battle opens with "×" first (not reachable here)
@@ -1008,6 +1010,47 @@ mod tests {
         // past three pages the text is dropped
         assert_eq!(subtitle_page("1\n2\n3\n4\n5\n6\n7", 500.0, 1), "5\n6");
         assert_eq!(subtitle_page("", 0.0, 1), "");
+    }
+
+    #[test]
+    fn carried_prompt() {
+        use crate::battle::Press;
+        let view = |carried| View {
+            meters: Meters::default(),
+            under: [0; 2],
+            chr: 0,
+            hand: None,
+            subtitle: false,
+            round: None,
+            banner: None,
+            prompt: None,
+            carried,
+            t: 0.0,
+        };
+        let prompt_anims = |v: &View| -> Vec<(usize, f32)> {
+            let it = items(v, |_, _, _, _| [0.0; 2]);
+            it.iter()
+                .filter(|i| i.file == PROMPT)
+                .map(|i| (i.anim, i.frame))
+                .collect()
+        };
+        // ○ due on 240, landed on 238: its scene ends on 240; the hit and the flash's last frame go on
+        let mut p = Prompt::new(Input::Press(Press {
+            button: 1,
+            frame: 240,
+            width: 8,
+            n: 1,
+        }));
+        p.key(1, 238.0);
+        assert_eq!(
+            prompt_anims(&view(Some((p.clone(), 240.0)))),
+            [(16, 2.0), (19, 2.0)]
+        );
+        assert_eq!(prompt_anims(&view(Some((p, 241.0)))), [(19, 3.0)]);
+        // a missed sequence: 失敗 (48) goes on, its slots playing out (22, 23) do not
+        let mut s = Prompt::new(Input::Sequence(vec![1, 2, 0]));
+        s.key(3, 9.0);
+        assert_eq!(prompt_anims(&view(Some((s, 30.0)))), [(48, 6.0)]);
     }
 
     #[test]

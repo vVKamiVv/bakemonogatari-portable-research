@@ -110,6 +110,9 @@ In the tutorial (stage 1, CLS, PPSSPP, 2026-12-02):
 
 ## Not yet known
 
-- How modes 1 and 2 (word 2) orient a camera-attached part, in detail; the engine draws every part in world space.
+- How modes 1 and 2 (word 2) orient a camera-attached part, in detail. Camera-attached placements are in 15 of the 16
+  stages' layouts, all but HAV: mode 1 in all 15 (NSN 42, NSM 38, NSP 35, HOS 34, CTY 24, BRD 14, and 1–3 in the
+  rest), mode 2 in NSP, NSM and NSN (16 each), mode 0 in CTY, NSM, NSN, NSP and SGT (1–6 each; test 82). The engine
+  skips them (`layout_parts` in `engine/src/main.rs`), so skies and far backdrops are missing.
 - What HAV shows for `RANDOM_MOTION`'s preset 71.
 - Models and textures: [model-format.md](model-format.md); camera files: [camera-format.md](camera-format.md).

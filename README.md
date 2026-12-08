@@ -81,6 +81,7 @@ scripts here only read files extracted from your copy.
 | `tools/scripts/scene_state.py` | Prints the running scene player's frame/END state and the characters' motion state |
 | `tools/scripts/package.py` | Builds the engine's Windows download, `dist/kamimashita-engine-<version>-windows.zip` ([release.md](docs/release.md)) |
 | `tools/scripts/notices.py` | Writes `THIRD-PARTY.txt`: the licence and notice texts of the Rust crates built into the engine, for the download ([release.md](docs/release.md)) |
+| `tools/scripts/frame_diff.py` | Compares two folders of rendered frames: the pixels off by more than 8 and the mean difference per frame, and the runs of frames that differ |
 | `tools/scripts/start_test.py` | Starts the unzipped engine as a double-click does, on a desktop of its own, and checks that its window draws its first frame and Esc ends it ([testing.md](docs/testing.md)) |
 | `tools/ghidra/scripts/DumpAll.java` | Ghidra headless script: decompiles every function to one C file |
 | `tools/ghidra/scripts/DecompHandlers.java` | Ghidra headless script: decompiles every entry of a function-pointer table (used for the scene opcodes) |

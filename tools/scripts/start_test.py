@@ -174,7 +174,7 @@ while "first frame" not in status and "error" not in status and time.time() - T0
     time.sleep(0.05)
     status = open(STATUS, encoding="utf-8").read() if os.path.exists(STATUS) else ""
 log("status:", status.strip() or "(none)")
-for _ in range(60):  # the start screen's texts settle
+for _ in range(60):  # the first screen settles (the title movie since test 82)
     guard(); time.sleep(0.05)
 
 
@@ -196,7 +196,7 @@ if proc.poll() is None and "first frame" in status and "error" not in status:
     Image.frombuffer("RGBA", (w, h), buf, "raw", "BGRA", 0, 1).convert("RGB").save(f"{OUT}/start_screen.png")
     g32.DeleteObject(bmp); g32.DeleteDC(mdc); u32.ReleaseDC(h_, hdc)
     log("shot", w, h, "printwindow", ok)
-    vk = 0x1B  # Esc on the start screen ends the program
+    vk = 0x1B  # Esc on the first screen ends the program
     lp = 1 | (u32.MapVirtualKeyW(vk, 0) << 16)
     u32.PostMessageW(h_, 0x100, vk, lp); time.sleep(0.06); u32.PostMessageW(h_, 0x101, vk, lp | (3 << 30))
     for _ in range(200):

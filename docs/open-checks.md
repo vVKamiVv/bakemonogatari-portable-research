@@ -40,12 +40,12 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 
 ## Start screen and match end
 
-- **A double-click start.** Test 47 started the unzipped program as a double-click does (no options, its own
-  folder, Explorer's environment) on a desktop of its own and without a console window: it showed the start screen
-  and Esc ended it with exit code 0. Since test 74 the program opens on the game's title instead; a double-click
-  start was not run again. Not covered: the console window a real double-click opens (on the test machine
-  Windows hands it to Windows Terminal, test 47), and whether the program's window then takes focus. This needs a
-  person at the desktop. Check: double-click the unzipped program with the two files beside it.
+- **A double-click start, at the desktop.** `start_test.py` starts the unzipped program as a double-click does (no
+  options, its own folder, Explorer's environment) on a desktop of its own and without a console window; test 82 ran
+  it again on the build that opens on the title: the title movie's first frame after 2.1 s, Esc, exit code 0. Not
+  covered: the console window a real double-click opens (on the test machine Windows hands it to Windows Terminal,
+  test 47), and whether the program's window then takes focus. This needs a person at the desktop. Check:
+  double-click the unzipped program with the two files beside it.
 
 ## The window
 
@@ -186,12 +186,14 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 - **The listener's scene.** Side 1's scene comes from the scene table's reaction row (word 17, `FUN_00066270`; read);
   the engine plays only the speaker's scene ([talk-lines.md](talk-lines.md)). Check: once played, compare a reply's
   scene with a capture.
-- **Sprite blend modes 0 and 3, class B's meter.** Blend 0 is an alpha test without blending and blend 3 subtracts
-  (read from the code); the engine blends both as mode 1. Class B's meter shows side 0's mash count (player +0x7E8;
-  read) and is not drawn. Check: once drawn, compare KYM's scene 71 with a capture.
-- **Camera-attached stage parts.** Stage modes 1 and 2 apply only to parts attached to the camera (read from the code;
-  [stage-format.md](stage-format.md)); the engine draws every part in world space. Check: once drawn, compare a stage
-  with such a part with a capture.
+- **Class B's meter.** A class B sprite with its a6 flag shows a meter of side 0's mash count (player +0x7E8; read
+  from the code); the engine does not draw it. Only 2 of the 246 class B commands set the flag: KRN's scene 102 and
+  KYM's scene 113 (test 82). Check: read how the meter is drawn, then capture one of the two scenes.
+- **Camera-attached stage parts.** Parts attached to the camera (skies, far backdrops) are in 15 of the 16 stages'
+  layouts (all but HAV), mostly mode 1, and mode 2 in NSP, NSM and NSN (test 82); stage modes 1 and 2 apply only to them (read from
+  the code; [stage-format.md](stage-format.md)). The engine skips them, so those stages lack their skies. How modes 1
+  and 2 orient them is not yet read in detail. Check: read the placement code for modes 1 and 2, draw them, and
+  compare NSP with a capture.
 
 ## Menus
 
