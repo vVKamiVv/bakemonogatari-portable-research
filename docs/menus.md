@@ -246,8 +246,8 @@ and 0x3D on the quit dialog's はい (`FUN_0009a08c`). プレイレコード's r
 once: `FUN_0009744c` → `FUN_00032b80` stops stream 0 without a fade before starting the new entry. A fade over N
 updates of the stream (`FUN_00032ce8`, counted in `FUN_000112cc`: the volume falls linearly to 0, the stream stops,
 then `FUN_00033fbc` starts the next track) is used by the battle: N = 30 at a battle's start (`FUN_00043398`), 15 in
-`FUN_0003ceec` and `FUN_0003d088` (read from the code, 2026-12-10); whether the stream's update runs once a game
-update (30 a second, so 30 = 1.0 s) is not yet known.
+`FUN_0003ceec` and `FUN_0003d088` (read from the code, 2026-12-10). The stream's update runs once a game update,
+30 a second, so 30 = 1.0 s (test 87, [audio-format.md](audio-format.md#levels)).
 
 ### The "new" marks
 
@@ -302,9 +302,18 @@ and `S_KYM_O_003.adx` (from the registry and the names).
 | 0x40, 0x41, 0x42, 0x43, 0x44 | page 0xF's verdict: rank 5, 4, 3, 2, a loss (`FUN_000a47f0`) |
 | 0x45, 0x46 | notices before input (`FUN_00096c84`) |
 | 0x66 + n | the story list's ○ on story n |
+| 0x47 | the character select's ○ on a character, by that character's navigator (test 87) |
 
-Ids 0x47, 0x50, 0x51, 0x54, 0x57, 0x62 and 0x6C–0x6F are played by other pages, not yet matched to screens. The
+Ids 0x50, 0x51, 0x54, 0x57, 0x62 and 0x6C–0x6F are played by other pages, not yet matched to screens. The
 engine does not play the navigator voices yet.
+
+Logged live in test 87 (`FUN_000ca10c` and the voice it plays, `FUN_000342fc(x, category, stream, entry)`; save
+navigator 0, KYM): the title's opening played id 2 by the title navigator 2 (category 32, entry 2); the main menu's
+intro id 3 (category 30, entries 5 and 4 on two visits, within 3–6); ○ on シングルモード 0xC (entries 13 and 12),
+ストーリーモード 0xF (16), フリー対戦モード 0x12 (18), カスタマイズ 0x1B (27), オプション 0x2E (46) and
+しのびューアー 0x31 (49); the story list's ○ on story 0 0x66 (102). The character select's ○ played 0x47 by the
+chosen character: KYM (navigator 0, category 30, entry 71) and HTG (navigator 1, category 31, entry 73). Every
+voice played on stream 2. The story's start dialog and カスタマイズ's first-visit notice played no voice.
 
 ## The button bar
 

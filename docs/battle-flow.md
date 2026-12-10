@@ -230,7 +230,8 @@ counts frames from the start of the press (+0x54), one ahead of the scene's fram
 
 The right button outside the window, or a wrong button inside it, misses (+0x5C = 2); a wrong button outside it does
 nothing. A press not made stays undecided (+0x5C = 0) and does not land. In the wide window (shown as 連打, "mash")
-the first right press lands; each further right press only plays the hit again (`FUN_00030efc` state 2). It also
+the first right press lands; each further right press only plays the hit again (`FUN_00030efc` state 2; test 87
+logged 0x17 for the landing press and for each of six presses after it, from `FUN_00072088`). It also
 calls `FUN_000561e0`, which counts the mashes on the event recorder (`*(0x1771F8)`) and records every third one
 (`FUN_00056354`, `FUN_0005bf34`) while recorder +0xB518 is set; the recorder is the replay's ([Replays](#replays)). For example, KYM's presses
 are ○ at frames 240 and 124 (width 8), then ○ in the wide window at 139 (width 70). The input codes come from the
@@ -596,7 +597,9 @@ printed. A whole match was played this way in [testing.md](testing.md) test 40.
 ## Before the first round
 
 The battle sequence builds its phases (`FUN_0004244c`). Its first phase picks what comes before the rounds
-(`FUN_000457b4`); `FUN_00042390` keeps the first phase asked for (all read, not checked live):
+(`FUN_000457b4`); `FUN_00042390` keeps the first phase asked for (all read; test 87
+saw a free battle from フリー対戦モード run its intro, `FUN_00042ce0`; a story battle's movie phase is not yet
+logged live):
 
 - A story or extra battle (setup chapter or extra number not −1) runs phase 2 (`FUN_00045b28`): it sets up both
   players and their hands, plays the battle's movie ([menus.md](menus.md#story-movies)), which START skips, and goes
@@ -622,7 +625,10 @@ side 1's line 7 (event 4, step 6), plays line 7 (step 7), and fades the ambience
 (`FUN_00043398`). These lines'
 voices are system voices (KYM 3908–3910, TUB 3953–3955). All read from the code; the engine plays none of it, as it
 has no free battles. A trial run of the intro in `--battle` drew its scenes as read: both characters in CMN 117,
-then each speaker alone with a name card, 壹 吸血鬼 and 敵 猫 (test 78).
+then each speaker alone with a name card, 壹 吸血鬼 and 敵 猫 (test 78). Test 87 played a free battle in the
+test PPSSPP from フリー対戦モード (KYM against HTG in the classroom): `FUN_00032be0` ran from the intro and again
+from the round set-up with stage 1, and the intro played voice entries 3910 (stream 2) and 3917 (stream 3); the
+steps and lines themselves were not logged.
 
 ## The round
 

@@ -119,7 +119,7 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   | 0x1A | `FUN_00071fdc` | 割込, a cut-in ([battle-flow.md](battle-flow.md)) | 1 | played, on frame 46 of the cut card (6 frames before the cut on frame 52; live in tests 57 and 85) |
   | 3 | `FUN_0007484c` | the player's card choice starts; stopped when it ends (a 5.2 s sample, not a loop: its 4,063 frames' flag bytes are 0, then 1, end with the repeat bit clear, then one padding frame 7; no frame has 3, loop end; read from `es_s_btl.pbd`) | 14 | in the window (test 54) |
   | 0, 1, 2, 0x13, 0xF, 0x17 | `FUN_0003f5e8` | the player's card choice: ✕ or an empty slot 0; a card of strength 300 or more 0xF (int(strength × against% / 100), before the type factor; test 61), else by matchup win 2, lose 0x13, even 1; □ starting a combo 0x17 | 14 | in the window, except ✕'s (the engine has no ✕) (test 54) |
-  | bank 1 id 0; bank 0 id 0x11 | `FUN_00078278` | the hand's cursor moving; L opening the spread view | 0 (no cursor keys sent) | the cursor's in the window (test 54); no spread view |
+  | bank 1 id 0; bank 0 id 0x11 | `FUN_00078278` | the hand's cursor moving; L opening the spread view | 0 (no cursor keys sent); test 87 sent ← → → at side 0's choice and each played bank 1 id 0 | the cursor's in the window (test 54); no spread view |
   | 4; 0x17 / 0x19; 0x1F, 0x20; 10 / 0xB | `FUN_000722d0`, `FUN_00031438`, `FUN_0007319c`, `FUN_000724b8` | a counter's △ landing; the 12-press race's right / wrong presses, its countdown, won / lost (0x17, 0x19, 0x1F and 10 seen live in test 72) | 0 | side 0's right race presses but the 12th (0x17) and wrong face buttons (0x19), the countdown (0x1F as the race starts and at its frames 30 and 60, 0x20 at 90) and won / lost; not △'s 4 |
 
   Other callers of `FUN_00006c4c` in battle (read from the code, 2026-12-10): `FUN_000262d8` plays stage part
@@ -131,8 +131,12 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
 - **The Shinobu viewer** (sequence 23, SEQ SHINO VIEWER, `FUN_00017ab4`): its setup names character 8 (SNB) for both
   sides, so the recorder's loader (`FUN_00056ba8` → `FUN_00006a80`) puts `es_s_snb` in banks 2 and 3.
   `FUN_0006306c` plays bank 2 tones there, while bank 2 is loaded: 4 when the clock's minute reaches 0
-  (`FUN_00062dd0`), 9 or 10 as △ toggles a setting, 8, 6 or 7 on ○ (7 when the count at +0x114 is 0;
-  `FUN_000634d4`), 5 from `FUN_00062c08`. Read from the code, 2026-12-10.
+  (`FUN_00062dd0`), 9 or 10 as △ toggles the automatic camera (カメラ自動切替), 8, 6 or 7 on ○ (7 when the
+  count at +0x114 is 0; `FUN_000634d4`), and 5 when □ changes the camera (カメラ切替: `FUN_00062870` returns 0,
+  `FUN_00062b08(obj, 1)`, `FUN_00062c08` with its sound flag). The automatic camera change every 300 updates calls
+  `FUN_00062b08(obj, 0)` and plays none. At the clock's minutes 10, 30 and 50 `FUN_00062870` returns 5 once, which
+  only looks for an event scene (`FUN_00067634`, `FUN_000676a4`) and plays no tone. Read from the code, 2026-12-10;
+  test 87 pressed □ twice and △ once in the viewer: bank 2 tone 5 each time, then tone 9.
 - **BGM:** `FUN_00033198(x, index)` starts category 29 entry `index` on stream 0, at volume save data +0x11D4 /
   100 ([Levels](#levels)). A battle asks for its music with `FUN_00032ce8(x, kind, character, fade out, fade in)`;
   `FUN_00033fbc` fades stream 0 out over the given frames, waits until it has stopped, then starts the track
@@ -191,21 +195,32 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   never reaches it ([battle-flow.md](battle-flow.md#the-intro)). It stops with the intro's step 0xB (fade 30
   frames), the set-up's step 9 (fade 60) or step 10 (fade 30), the round's battle theme (fade 30), or any other
   stop of stream 0. The 15 files are mono, 44,100 Hz, 6.9–8.0 s, looping from the start (counted in the files).
-  Read from the code, 2026-12-10; not heard live. The engine does not play it yet.
+  Read from the code, 2026-12-10, and logged live in test 87: a free battle started from フリー対戦モード
+  (KYM against HTG in the classroom) called it from the intro (return address 0x42F10, `FUN_00042ce0`) and from
+  the round set-up (0x43840, `FUN_00043398`), both times with stage 1, which is entry 0x20, `SE_CLS.adx`. The
+  engine does not play it yet.
 - **The menus' BGM and a match's end:** `FUN_0009744c(n)` → `FUN_00033c28` maps n to a BGM entry: 0 → 1, 1 → 2,
-  2 → 3, 3 → 4, 4 → 5, 5 → 0x1C, 7 → 0x1A, 8 → 0x1B. The menus call it with 0 as each opens, so they play entry 1,
-  `bgm01_efx`. A match's end plays 0x1A after side 0's win and 0x1B after a loss (`FUN_00041534`, n = 7 / 8). A
+  2 → 3, 3 → 4, 4 → 5, 5 → 0x1C, 7 → 0x1A, 8 → 0x1B. The main menu and most other pages call it with 0 as they open,
+  so they play entry 1, `bgm01_efx`; some sequences call it with 2 (`FUN_0001a848`, `FUN_000c0b1c`), 3
+  (`FUN_00013678`, `FUN_00013fd0`, `FUN_00014a9c`, `FUN_0001b318`) or 4 (`FUN_000630bc`, the Shinobu viewer; read
+  from the code, 2026-12-10). Test 87 logged entry 1 live at the main menu, also on coming back from a battle, and entry 4 on
+  カスタマイズ's first page (sequence 8), with no BGM request at the title (the title movie's sound plays there).
+  A match's end plays 0x1A after side 0's win and 0x1B after a loss (`FUN_00041534`, n = 7 / 8). A
   movie's sound replaces the BGM: it plays on stream 0 of `DAT_00176540`, the BGM's stream, which stops at once
   (`FUN_0007a784`: `FUN_00032e38(.., 0, 0)`, `FUN_00032d18`; [menus.md](menus.md#story-movies)). All read from the
-  code; test 86 logged a lost match's end playing 0x1B live (test 80's engine tap has sound after a match's end, not
-  fitted to 0x1B).
+  code; test 86 logged a lost match's end playing 0x1B live, and the engine's window plays it: test 87's tap of a
+  lost match holds `bgm16_efx` at gain 1.0000 (100 % explained), and its main menu `bgm01_efx` (99.9 %).
 - **A movie and its sound:** `FUN_0007a784` starts the movie (Sofdec, through the player `DAT_00175328`) paused and
   hidden, and its `.adx` paused (`FUN_00032f80`). The caller waits until Sofdec's status is 2 (`FUN_0007a924`); on
   the next update `FUN_0007a65c` shows the movie and un-pauses both. A system pause (`FUN_0007aa14`) pauses both
   (`FUN_0007a730`). Nothing links them after the start: no `.pmf` holds an audio packet (counted in the 55 files),
   so Sofdec times the picture by its vsync count (`FUN_00116acc`, sync mode 1): it hands out picture n once
   500 · count ≥ 1000 · n − 500, the count rising in `FUN_00118268`, CRI's vsync callback. If that runs once per
-  display vsync (59.94 Hz), picture n shows at vsync 2n − 1, 29.97 pictures a second. The `.adx` plays on its own
+  display vsync (59.94 Hz), picture n shows at vsync 2n − 1, 29.97 pictures a second. It does: CRI's "ADX Audio"
+  thread (`0xF8C4C`) loops on `sceDisplayWaitVblankStart` and then runs server group 2 (`FUN_0010a488`, the
+  table at 0x238864), where Sofdec registers its vsync server (`FUN_00109fc4(2, 0x117070, …)`,
+  `mwply_cbfuncSvmVsync`; the decompile has no direct call from 0x117070 to `FUN_00118268`); test 87 counted 59.8
+  calls of `FUN_00118268` a second through the title movie, all on that thread, while PPSSPP ran at full speed. The `.adx` plays on its own
   clock. The player's calls: `FUN_000100d0` stops (Sofdec stopped if running, state 3, pause flags cleared),
   `FUN_0001025c` is Sofdec's status 2, `FUN_00010144` is true when no movie runs (no player, or status 0 or 3).
   Read from the code, 2026-12-10. The engine starts both together and shows picture n at n · 1001 / 30000 s
@@ -247,6 +262,15 @@ and 1 take the BGM option (BGM, ambience, movies' sound and `B_KYM_370`), 2 and 
 voices): the code around `FUN_00032d6c` reads +0x11D4 for a stream below 2 and +0x11D8 otherwise, and the start-up
 calls `FUN_00033068` with save word 0x475 for stream 0 and 0x476 for streams 2 and 3. A fade moves the fade level
 linearly from its start to its end over its frames (`FUN_000112cc`), before the conversion to 0.1 dB.
+`FUN_000112cc` runs once per game update, 30 a second, so a 30-frame fade lasts 1.0 s and a 15-frame fade 0.5 s
+(test 87: with a breakpoint on it for 8 s each stream's update ran once per scene frame, and leaving a battle from
+its pause menu faded two streams, one over 30 steps and one over 15, one step per scene frame).
+
+**Options lowered, live** (test 87). In the test PPSSPP's サウンド options the effect option at 80 and 60 set
+the effect channel to 26,214 and 19,660 (`FUN_000e8b08(2, l, r)`, from `FUN_00006cd4`), and the BGM option at 80
+and 60 handed −19 and −44 (0.1 dB) to the ADX library's level lookup (`FUN_00101220`, through `FUN_000f8e80`), as
+the table below reads. ✕ on a slider put the old level back (the effect channel returned to 32,768). The levels in
+the output were not recorded.
 
 **The ADX library's output** (the CRI ADX PSP renderer; read from the code, 2026-12-10). `FUN_00101220` clamps the
 0.1 dB value n to −999…0 and looks up a linear level, lin = trunc(256 · 10^(n / 200)), in the 1000-entry table at
@@ -369,14 +393,9 @@ for a single scene).
 
 ## Not yet known
 
-- Stage ambience is read from the code, not heard live (test 86 saw the special theme, kind 10, and the battle theme's
-  restart each round live). Check: log `FUN_00032be0` and `FUN_00033198` in a free battle.
 - KYM's lines 43–52 and TUB's line 43 streaming `<CHR>_R_SPRO_001.adx` is read from the code, not fitted to a
   recording. Check: fit those files to a `DumpAudio` recording, as test 48 fitted 11 voice files.
 - Why some character tones queued by hand do not show in the recording (test 52: 45 of 117).
-- The options below 100 are read from the code ([Levels](#levels)), not measured. Check: record a match at BGM,
-  voice and effect options 60 and fit the gains.
-- What drives CRI's vsync callback (`FUN_00118268`, registered as `mwply_cbfuncSvmVsync`), so the movies' picture
-  rate is 29.97 a second only if it runs once per display vsync. Check: count its calls against vsyncs with a
-  breakpoint while a movie plays.
-- Which path plays the Shinobu viewer's tone 5 (`FUN_00062c08`; probably the clock's minutes 10, 30 and 50).
+- The options below 100 are read from the code ([Levels](#levels)) and the values the game hands on were logged
+  (test 87), but the output was not measured. Check: record a match at BGM, voice and effect options 60 and fit the
+  gains.

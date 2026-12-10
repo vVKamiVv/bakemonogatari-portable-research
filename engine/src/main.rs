@@ -3743,7 +3743,10 @@ mod window {
         el.run_app(&mut app).unwrap();
         if let (Some(path), Some(o)) = (&app.args.sound_tap, &app.sound) {
             let t = o.take_tap();
-            std::fs::write(path, audio::wav(t.rate, 2, &t.samples)).unwrap();
+            // a path that cannot be written loses the tap, not the program's normal exit
+            if let Err(e) = std::fs::write(path, audio::wav(t.rate, 2, &t.samples)) {
+                eprintln!("sound tap: cannot write {path}: {e}");
+            }
             let peak = t
                 .samples
                 .iter()

@@ -283,7 +283,8 @@ yet.
     ring of 連打, "mash"). The result (`FUN_00072088`): a landed press plays 19 (the wide window's 20, 打) and
     flashes 16 (17 for L or R, 18 for L+R) for 3 frames (`FUN_0007276c`), with sound effect 4 + the press's number
     (5 / 6 / 7 for presses 1–3: the attacker's step, which `FUN_000307c8` keeps at +0x60), 0x17 for the wide window
-    on each landing press; a press missed by a key plays sound effect 8. A press not made at all plays none (the
+    on its landing press and on each right press after it (test 87: 0x17 seven times, from `FUN_00072088` through
+    `FUN_00069f44`); a press missed by a key plays sound effect 8. A press not made at all plays none (the
     calls come only from a key). Either result hides the button and backing,
     except in the wide window. In the wide window each further right press after the landing one plays 20 again
     (`FUN_00030efc` state 2). `FUN_000721f0` hides all but 19 and 20 on the frame the press is decided, or for the
@@ -352,7 +353,7 @@ yet.
 - **Match end** (`FUN_00035a84`): 壹 / 貳 or 敵 by the winner, with 勝者.
 - **Rock-paper-scissors** (ID13705, HUD widget +0x20, made by `FUN_00069558` once the file is loaded; read from the
   code and the file, 2026-12-10). It decides who attacks first in a free battle (setup words 7 and 8 both −1); none
-  of the 28 setups in the EBOOT is one. Its anims:
+  of the 28 setups in the EBOOT is one, but フリー対戦モード starts one (test 87; the widget not captured). Its anims:
 
   | Anim | What it is |
   |---|---|
@@ -399,4 +400,5 @@ yet.
 - What sets the battle's +0xC to 1 before `FUN_0003829c` starts a combo line and its sequence. Check: a breakpoint
   on the store, logging the scene counter.
 - Whether a combo can reach 10 plays.
-- The rock-paper-scissors widget against the game: no free battle has been played live.
+- The rock-paper-scissors widget against the game: test 87 played a free battle from フリー対戦モード, but the
+  widget was not captured.

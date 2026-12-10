@@ -12,18 +12,19 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   during the specials; test 80's tap still has a clipped sample in 223 of 611 seconds. Not yet checked: how it
   sounds to a listener at full volume (level, the clipping heard, a short stall when a sound effect starts). This
   needs a person listening. Check: play a match at full volume and listen.
-- **The wide window's mashes, live.** Test 55 saw the sequence tones (24 / 25, 成功 46 / 失敗 47) live; the tone of
-  each mash after the wide window's landing press is read from the code (0x17, `FUN_00069f44` in `FUN_00030efc`),
-  but test 55's tone breakpoint gave nothing in that run. Check: test 53's logging with the tone breakpoint alone and
-  ○ sent during the wide window after its landing press.
+- **Gaps in the window's sound under load.** Test 87's whole-match tap had 6 gaps (the longest 0.48 s, the slowest
+  callback 494 ms) while a `cargo check` ran beside it; tests 46 and 87's menu run had none. Whether load alone
+  causes them is not yet known. Check: tap a whole match with and without a build running beside it.
 - **Volume.** The pan is settled: every sound plays centred, in the game and the engine (test 49). Test 48 measured the game's levels and the engine now plays them: stereo ADX at full level,
   mono ADX at −3 dB a side, every bank's tones at word 8 / 8192, the character banks included (tests 48–52;
   [audio-format.md](audio-format.md#levels)). The volume options are read from the code (2026-12-09): each
   0–100 in steps of 20, applied as option / 100 (the streams through `adxt_SetOutVol` in 0.1 dB, the tones on their
   channel 2); BGM covers the BGM, the ambience, the movies' sound and `B_KYM_370`, voice the talk and system voices,
   effects the `es_s_*` tones ([audio-format.md](audio-format.md#levels)). The exact formula from an option to a level
-  is read too (2026-12-10, [audio-format.md](audio-format.md#levels)). The engine has no options and plays at
-  100. Still open: a level measured with an option lowered. Check: set an option lower, record, and fit.
+  is read too (2026-12-10, [audio-format.md](audio-format.md#levels)). Test 87 lowered the options in the test
+  PPSSPP: the effect channel went to 26,214 and 19,660 at 80 and 60, and the BGM option handed −19 and −44 (0.1 dB)
+  to the ADX library, as read. The engine has no options and plays at 100. Still open: the level in the output with
+  an option lowered. Check: set an option lower, record with `DumpAudio`, and fit.
 - **Which voice file a line plays.** The engine plays voice category 0 entry +0x6E of the line; 3,970 of the 3,981
   voiced lines name a file in the speaker's own folder (read from the line files). Read from the code
   (2026-12-09): the battle's voices are loaded before the match (`FUN_00033d28`) and play from memory, which is why no
@@ -32,31 +33,20 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   lines 43–52 and TUB's line 43 play `<CHR>_R_SPRO_001.adx`, 44.1 kHz stereo soundtracks of CMN scene 136
   ([talk-lines.md](talk-lines.md#checked), [audio-format.md](audio-format.md#how-the-game-plays-sound)). Not fitted
   to a recording. Check: fit those lines' files to a `DumpAudio` recording, as test 48 fitted 11 voice files.
-- **The cursor's tone, live.** The window plays tone 0 on each cursor move (`FUN_00078278`, read from the code;
-  found in the window's tap in test 54). Test 53's live match sent no cursor keys. Check: test 53's breakpoint on
-  `FUN_00006c4c` with ← and → sent at side 0's choice.
 - **The PS-ADPCM rounding.** The engine rounds a tone's prediction as (h1 · k1 + h2 · k2 + 32) >> 6; ffmpeg's
   decode differs from it by up to 60. Which rounding the PSP's SPU uses is not yet known
   ([audio-format.md](audio-format.md)). Check: not yet planned.
-- **The BGM around movies and menus.** The menus play BGM 1 (`bgm01_efx`, category 29 entry 1; `FUN_0009744c(0)` →
+- **The BGM around movies and menus.** The main menu and most pages play BGM 1 (`bgm01_efx`, category 29 entry 1; `FUN_0009744c(0)` →
   `FUN_00033c28`), a match's end plays 0x1A after a win or 0x1B after a loss (`FUN_00041534`), and a movie's sound
   replaces the BGM stream (stream 0 of `DAT_00176540`); all read from the code, and the engine plays them so since
-  test 80. Test 86's log saw a lost match's end play 0x1B in the game; the engine's tap was not fitted to it. Check:
-  fit the BGM files to a tap of the title, the main menu and a match's end.
-- **Stage ambience, live.** Only a free battle's intro and round set-up start it (`FUN_00032be0`, category 29 entry
-  0x1F + stage; read from the code, 2026-12-10), and no setup in the EBOOT is a free battle. Check: log
-  `FUN_00032be0` and `FUN_00033198` in a free battle's intro in the test PPSSPP.
-- **The BGM fade's rate.** A BGM change fades the old stream over 30 (15 at a special's end) calls of the stream's
-  update (`FUN_000112cc`; read from the code, 2026-12-10); whether that update runs once per game update or per
-  vblank is not yet known. Check: count `FUN_000112cc`'s calls over a second.
-- **CRI's vsync callback.** A movie's frame n shows once the decoder's vsync count reaches about 2n (`FUN_00116acc`),
-  which gives 29.97 pictures a second if `FUN_00118268` runs once per display vsync (read from the code, 2026-12-10;
-  [audio-format.md](audio-format.md)). Check: count its calls against vsyncs while a movie plays.
-- **The navigator voices, live.** Which id plays when and which file each id picks are read from the code
-  (`FUN_000ca10c`, 2026-12-10; [menus.md](menus.md)); the engine plays none. Check: log `FUN_000ca10c` and
-  `FUN_000342fc` at the title, the main menu and the story list, and hear one against its file.
-- **The Shinobu viewer's tone 5.** Sequence 23 plays `es_s_snb` tones; tone 5's path (`FUN_00062c08`) is not fully
-  traced (2026-12-10). Check: a breakpoint on `FUN_0006306c` in sequence 23 at the clock's minutes 10, 30 and 50.
+  test 80. Test 86's log saw a lost match's end play 0x1B in the game, and test 87's the menus' BGM 1 (also on
+  coming back from a battle) with no BGM request at the title. Test 87 fitted the engine's taps: the main menu plays
+  `bgm01_efx` and a lost match's end `bgm16_efx` (0x1B), each at gain 1.0000 and explaining 99.9–100 %. Not fitted:
+  the title movie's sound, a story movie's, and a won match's end (0x1A). Check: fit those files to a tap of a
+  story battle won in the window.
+- **The navigator voices in the engine.** Test 87 logged them live at the title, the main menu, its items, the story
+  list and the character select, as read ([menus.md](menus.md#navigator-voices)); the engine plays none, and no
+  voice was heard against its file. Check: once the engine plays them, compare one with the game's.
 
 ## Start screen and match end
 
@@ -79,10 +69,12 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 ## Battle rules
 
 - **Before the first round.** Which phase runs before the rounds (a story or extra battle's movie, a free battle's
-  intro of three talk lines with the stage's ambience) is read from the code only
-  ([battle-flow.md](battle-flow.md#before-the-first-round)); the engine has no free battles, and plays a story
-  battle's movie before its match in the window ([menus.md](menus.md#story-movies)), not in `--battle --out`. Check: start a free battle and a story battle in the test PPSSPP and log `FUN_00037eac` and
-  `FUN_0007a784`.
+  intro of three talk lines with the stage's ambience) is read from the code
+  ([battle-flow.md](battle-flow.md#before-the-first-round)); フリー対戦モード starts a free battle in the test
+  PPSSPP, and test 87 saw its intro (`FUN_00042ce0`) start the stage's ambience, but did not log its phases or
+  events. The engine has no free battles, and plays a story battle's movie before its match in the window
+  ([menus.md](menus.md#story-movies)), not in `--battle --out`. Check: start a free battle and a story battle in the
+  test PPSSPP and log `FUN_00037eac` and `FUN_0007a784`.
 - **A CPU's press scene ending early.** Test 73 saw side 0's press scenes end 2 frames after a key decided the
   press. The engine also ends a CPU's press scene 2 frames after a landed narrow press's frame, and plays it whole
   after a CPU's miss (a failed roll leaves the widget undecided, `FUN_00030efc`); the CPU's side is read from the
@@ -132,8 +124,9 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 - **The round title's other cards.** Tests 34 and 85 compared the 壹試合目 and 貳試合目 cards (mean difference
   0.39 levels for 貳); the 開始 card (anim 4) that follows and round 3's are not compared. 開始 stays shown until
   `FUN_00043398` case 4 finds the title done (`FUN_000694c0`; read from the code, 2026-12-10); the engine ends it at
-  frame 60. The free battle's × intro cannot be reached: none of the 28 setups is a
-  free battle. Check: screenshots of 開始 (anim 4) and at round 3's start compared with `--out`.
+  frame 60. The free battle's × intro is reached through フリー対戦モード (test 87; none of the 28 EBOOT setups
+  is a free battle), not captured. Check: screenshots of 開始 (anim 4), round 3's start and a free battle's round
+  title compared with `--out`.
 - **The combo counter's play-in and side 1.** The digits' 20-frame play-in is not compared frame by frame, and side
   1's counter, drawn 300 pixels to the right, is checked by eye in the engine only (test 37). Check: screenshots
   during a CPU combo (seen live in test 66) compared with `--out`.
@@ -158,8 +151,8 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   anims 2–5 draws is not yet known. Check: capture the pages in the test PPSSPP after a won story battle, and draw
   ID14139's anims 2–5.
 - **Rock-paper-scissors, live.** The widget (ID13705) is read from the code (2026-12-10,
-  [battle-screen.md](battle-screen.md)); only a free battle loads it, and no setup in the EBOOT is one. Check: start
-  a free battle in the test PPSSPP and capture the widget.
+  [battle-screen.md](battle-screen.md)); only a free battle loads it, and フリー対戦モード starts one (test 87).
+  Check: start a free battle in the test PPSSPP and capture the widget.
 
 ## Font
 
