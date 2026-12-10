@@ -37,7 +37,7 @@ other AMGs: in Hitagi, `XHTG_C00_EYE` has 8 eye variants (AMG 1–7), `XHTG_L00_
 0x08  u32  1
 0x10  u32  records
 0x14  u32  record table (rel AMG), records × 0x50 bytes
-0x1C  u32  size
+0x1C  u32  name table (rel AMG), records × 32-byte names (AMG 0: XHTG_BODY, HTG_WAIST, …)
 ```
 
 AMG 0 holds one record per node (the whole tree with the default meshes); the variant AMGs hold one record each.
@@ -80,11 +80,37 @@ material list:  u32 count, u32 table (rel list); table = count × u32 material o
 | 0x30 | texture wrap mode (0xC7) |
 | 0x34 | alpha blend function (GE `0xDF`): only `0x32` (alpha blending) and `0xA2` (additive, FIX B = white) occur ([lighting.md](lighting.md#stage-sunlight-additive-parts)) |
 
-Flags: bit 0 lighting (0x50), bit 1 back-face culling (0x1D), bit 2 use the material colours above, bit 3
-texturing (0x1E), bit 4 fog (bit 8: the second fog setting), bit 5 alpha blending (0x21), bit 6 alpha test
-(0x22), bit 7 specular, bits 12–13 colour source when bit 2 is clear, bits 16–17 billboarding, bits 22–25 and
-26–29 effect callbacks (the eyes use 6), bit 31 draw in the depth-sorted transparent pass. Faces and bodies are
-`0x109F` / `0x109D`: no alpha test, so the alpha channel of their textures is ignored.
+Flags: bit 0 reverse normals (GE 0x50; lighting itself is 0x17, set per pass), bit 1 culling (0x1D), bit 2 use
+the material colours above, bit 3 texturing (0x1E), bit 4 fog (bit 8: the second fog setting), bit 5 alpha
+blending (0x21), bit 6 alpha test (0x22), bit 7 specular, bits 12–13 colour source when bit 2 is clear, bits 16–17
+billboarding, bits 22–25 and 26–29 effect callbacks (the eyes use 6), bit 31 draw in the depth-sorted transparent
+pass. Faces and bodies are `0x109F` / `0x109D`: no alpha test, so the alpha channel of their textures is ignored.
+The engine applies the stage ambient to materials with bit 0 set ([lighting.md](lighting.md#in-the-engine)).
+
+Read from `FUN_000d8c70` (2026-12-10); counts from all models (counted in the files):
+
+- **Bits 12–13**, used only when bit 2 is clear: the ambient colour (0x55, alpha 0x58) is white for 0, the
+  material's +0x1C colour for 1, and a global colour (`FUN_000d6b48`) for 2 and 3; emissive, diffuse and specular
+  are 0. Every material with bit 2 clear has 0 here.
+- **Bits 16–17:** a billboard. The world matrix is replaced by a turn about the vertical axis towards a direction
+  projected on the ground plane: (0, 0, 1) through the inverse view rotation, or with bit 17 an axis of the node's
+  own matrix. No material sets these bits.
+- **Effect callbacks** (bits 22–25 and 26–29, table at 0x17EBA8; each gets its own number n):
+
+  | n | Function | What it adds to the material |
+  |---|---|---|
+  | 4 | `FUN_000d8228` | texture level (0xC8) from a table at 0x23F460 |
+  | 5 | `FUN_000d8268` | culling off |
+  | 6–9 | `FUN_000d8288` | UV offset (0x4A / 0x4B) from the tables at 0x23F240 / 0x23F280; 9 also culling off |
+  | 10–13 | `FUN_000d8300` | the same UV offset, and an ambient colour from 0x23F420 multiplied with the colour bits 12–13 pick; 13 also culling off |
+
+  Only 6 (518 character materials, the eyes; 18 stage materials) and 7 (4 NSM materials) occur; bits 26–29 are 0
+  everywhere. Slot 6 is written in two places: `FUN_00027f6c` puts the character's char+0x1E0/+0x1E4 there while
+  it draws the character, which `LOOK_AT` computes (`FUN_00028a64`: the look direction in the eye node's space,
+  clamped to ±0.07 in u and ±0.06 in v), so the pupils move by texture offset; and `FUN_0002cb64` puts a stage
+  part's texture scroll there ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries)). Slot 7 is
+  only set by the depth-sorted pass (`FUN_000d8098`), from per-draw values. The engine does not do these offsets
+  yet.
 
 **Draw chunk** (16 bytes, the first one at material + 0x40):
 
@@ -121,18 +147,30 @@ Entry:
 | Offset | Meaning |
 |---|---|
 | 0x00 | id (what materials refer to) |
-| 0x04 | flags (0x80005110 …; not needed to decode) |
+| 0x04 | flags (0x80005110 …), below |
 | 0x08 | pixel format: 3 = 32-bit ABGR8888, 4 = 4-bit indexed, 5 = 8-bit indexed |
 | 0x0C, 0x0E | log2 width, log2 height (u16) |
 | 0x10, 0x12 | width, height (u16) |
 | 0x14 | pixel data offset (file) |
 | 0x18 | pixel data size (all mip levels: 256² + 128² + … ) |
-| 0x1C | 1 = swizzled (16-byte × 8-row blocks, the PSP's fast layout) |
+| 0x1C | 1 in the indexed textures, 0 in the direct-colour ones; ≥ 2 with 4-bit pixels would set TEXMODE bit 8 (one palette per mip level) |
 | 0x20 | palette format (3 = ABGR8888) |
 | 0x24 | palette offset (file) |
 | 0x28 | palette size |
 
 All 1,239 indexed textures are swizzled; the 3 direct-colour ones are not. 4-bit pixels are low nibble first.
+
+`FUN_000e9544` turns an entry into GE commands (read from the code, 2026-12-10):
+
+| Flags bits | GE command |
+|---|---|
+| 2–4 | mip levels after the first (TEXMODE 0xC2 bits 16–18; one TBP/TBW/TSIZE per level) |
+| 8–11 | magnification filter (TEXFILTER 0xC6 bits 8–10; 1 = linear) |
+| 12–15 | minification filter (TEXFILTER bits 0–2; 5 and 7 = linear with mipmaps) |
+| 31 | TEXMODE bit 0, swizzled pixels |
+
+Bits 0–1 are not read. +0x2C goes to the texture level (0xC8). All 1,242 entries have bit 31 set (counted in the
+files), also the three direct-colour ones: `SNB.amt` entry 2, `KYM/w25_pants.amt` entry 2 and `KRM.amt` entry 5.
 
 ## Checked
 
@@ -208,8 +246,30 @@ the game and in the engine. Lip-sync, live (2026-12-03): the voice task in RAM h
 28 to 140 equals the engine at 92 of the 93 frames where she is drawn (frame 70 showed the previous entry's
 value, probably read before that frame's lip update). Both include the mouth closing at frame 122, when the line ends.
 
+### Side 1's voice: `VOICE_START_TABLE`
+
+`VOICE_START_TABLE` (0x44, `FUN_0005109c`; read from the code, 2026-12-10) plays side 1's voice from tables, not
+from the talk line. The database at static 0x23D480 holds seven tables (an object of 0x18 bytes each, the data
+pointer at +8), each a u32 count and rows of 12 s32, one column per battle character:
+
+| Database + | File | Use |
+|---|---|---|
+| 0x08 | ID08075 | not traced |
+| 0x20 | ID08078 | not traced |
+| 0x38 | ID08076 | `MOTION_PLAY_TABLE` ([motion-format.md](motion-format.md#which-motion-a-scene-plays)) |
+| 0x50 | ID08077 | `SPRITE_SHOW_CHAR` ([sprite-format.md](sprite-format.md#which-file-a-scene-shows)) |
+| 0x68 | ID08073 | `CAMERA_ANIM_CHAR`: rows 0–3, a `CAMERA_ANIM` id per character |
+| 0x80 | ID08079 | `VOICE_START_TABLE`'s voice (index in the voice list) |
+| 0x98 | ID08074 | its lip-sync line (all −1 except row 0, KYM = 0) |
+
+The voice is ID08079 row a0, column of side 1's character: the listener's reply to the speaker,
+`CH_<listener>_<speaker>.adx` (rows 0–11; rows 12 and 13 are `S_<chr>_O_…`). With a4 = −1 no lip-sync runs, and
+all 12 uses in the scene files have a4 = −1 (counted in the files). If one ran, it would drive side 0's `_THIN`
+with side 1's line, and the handler reads the line id from ID08079 where the preload pass (`FUN_00054bdc`) reads
+ID08074. The engine does not play this voice yet.
+
 ## Not yet known
 
-- Material bits 12–13 and 16–17 and the effect callbacks in detail; the flags of texture entries.
-- `VOICE_START_TABLE`'s table (static 0x23D480) for side 1's voice.
-- Effects. Motions: [motion-format.md](motion-format.md); cameras: [camera-format.md](camera-format.md).
+- Whether the three direct-colour textures are drawn as swizzled (their flags say so, the data was read as
+  linear). A live test: a game frame that shows one of them, against both decodings.
+- Particles: [particles.md](particles.md); motions: [motion-format.md](motion-format.md); cameras: [camera-format.md](camera-format.md).

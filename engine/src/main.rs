@@ -1537,12 +1537,12 @@ impl Scene {
             (Some(k), Some(prev)) => {
                 let mut out = self.pose(model, prev, p.t0 - 1);
                 for i in 1..=k {
-                    let next = m.sample(p.frame(p.t0 + i - 1, m.frames));
+                    let next = m.sample(&model.names, p.frame(p.t0 + i - 1, m.frames));
                     out = blend_pose(&model.nodes, &out, &next, i as f32 / (p.blend - 1.0));
                 }
                 out
             }
-            _ => m.sample(p.frame(f, m.frames)),
+            _ => m.sample(&model.names, p.frame(f, m.frames)),
         }
     }
 
@@ -1602,7 +1602,7 @@ fn sprite_draws(
         };
         out.push((
             [0, 1, 2, 2, 1, 3].map(vert).to_vec(),
-            size.map(|_| (set, q.tex)),
+            size.map(|_| (set, if q.clamp { q.tex } else { q.tex | render::REPEAT })),
             q.additive,
             layer,
             q.flash,
@@ -1649,9 +1649,9 @@ const SUBTITLE_AT: [f32; 2] = [240.0, 268.0];
 /// From one row of a text to the next, in font pixels: 26 screen pixels at the subtitle's size, fitted to a game
 /// frame of a two-row subtitle
 const LINE_PITCH: f32 = 31.2;
-/// The front card's text (FUN_00075444), written vertically. The game sets size 13; a game frame fits 0.65 of the
-/// font's pixels (13 / 20, not 13 / 24 as the subtitle), so 15.6 on the subtitle's size / 24 scale.
-const CARD_TEXT_SIZE: f32 = 15.6;
+/// The front card's text (FUN_00075444), written vertically at size 13: scaled 13 / 20 by the font's column width
+/// (`pgf::Font::scale_box`), as a game frame fits.
+const CARD_TEXT_SIZE: f32 = 13.0;
 
 impl Hud {
     fn load(&mut self, data: &Data, r: &mut render::Renderer, id: u32) {
@@ -1680,6 +1680,7 @@ impl Hud {
         let font = self
             .font
             .get_or_insert_with(|| pgf::Font::parse(data.font.clone()));
+        let s = size / font.scale_box(vertical);
         let n = self.texts.len();
         let key = (text.to_string(), vertical);
         let &mut (set, w, h, [ax, ay]) = self.texts.entry(key).or_insert_with(|| {
@@ -1696,7 +1697,6 @@ impl Hud {
             r.add_sprite_textures(TEXT_SET + n, &texs);
             (TEXT_SET + n, w, h, p)
         });
-        let s = size / 24.0;
         let y = if vertical {
             at[1]
         } else {
@@ -2672,10 +2672,10 @@ mod window {
         }
     }
 
-    /// A line's width on screen at `size`: its advances, scaled by size / 24.
+    /// A line's width on screen at `size`: its advances, scaled by size / 24 (`pgf::Font::scale_box`).
     fn text_width(hud: &mut Hud, data: &Data, text: &str, size: f32) -> f32 {
         let font = hud.font.get_or_insert_with(|| pgf::Font::parse(data.font.clone()));
-        font.advance(text) * size / 24.0
+        font.advance(text) * size / font.scale_box(false)
     }
 
     /// A text drawn as the menus' centred texts (anchors 2 / 2, `FUN_00021628`): its rows left-aligned in a block

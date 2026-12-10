@@ -40,12 +40,18 @@ from the factory table at 0x17537C (read). Each sequence names itself (the strin
 The game's frame rate is a float at `DAT_001682f0` + 4, set to 30.0 (`FUN_00002f1c`); times in seconds are
 multiplied by it (`FUN_00005aec`; read). This matches the 30 scene frames a second seen live
 ([scene-opcodes.md](scene-opcodes.md)). The title goes to sequence 2 (the logo) when it is left alone: its
-constructor sets the idle time to that rate × 60, so 60 seconds, and counts it down once an update (`FUN_0001ebec`,
-`FUN_0001f928`; read). はじめから asks for sequence 24; つづきから loads the save first and then asks for sequence 24
+constructor sets a counter to that rate × 60 = 1,800, and the title's state 6 (the title page waiting for a choice)
+takes one from it each update; input does not reset it, so it fires on the 1,802nd update in state 6, about 60 s
+after the title page appears. Then state 12 calls the title page's vt+0x54 (not yet read), and state 13 fades to
+white over 0.2 s, closes the page and asks for sequence 2 (`FUN_0001ebec`, `FUN_0001f928`, `FUN_0001f6ec`,
+`FUN_0001f778`; read from the code, 2026-12-10). はじめから asks for sequence 24; つづきから loads the save first and then asks for sequence 24
 too (`FUN_0001f928`, `FUN_0001fa88`). Sequence 24's constructor (`FUN_00014c68`) goes straight on to sequence 4 when
 the word at `DAT_00176320` + 8, the tutorial-done flag, is set (read). Sequence 24 has no scene or dialog of its own:
 it goes straight to the tutorial battle, and after it page 24's result (read). The main menu maps its items to
-sequences through the table at 0x175880 (`FUN_000159d0`; read); its cancel goes back to the title (3).
+sequences through the table at 0x175880 (`FUN_000159d0`; read); its cancel goes back to the title (3). The map is in
+[the main menu's items](#the-main-menus-items). Sequence 17 (SEQ GALLERY MOVIE) does nothing but go back to the main
+menu on ✕ (`FUN_00014f68`); the demo scenes are viewed inside the main menu page instead (read from the code,
+2026-12-10).
 
 ## The menu manager and its pages
 
@@ -61,8 +67,28 @@ for `addiu` / `ori` from `$zero` with an immediate in the menu files' range, ID1
 | 13, the story list | `FUN_000a5af8` | ID14147, 14149, 14151, 14145 (loaded by `FUN_000a5c5c`) |
 | 22, the dialog box | `FUN_0008b31c` (base `FUN_0008a534`) | ID14057 (`FUN_0008a2ec`, held by `DAT_001788a0`) |
 
-The other pages' files: ID14125 (page 0), ID14087–14091 (page 3, エクストラ), ID14061–14067 (page 4), and more
-pages up to 0x1D, not yet matched one by one.
+The page switch has 25 pages, 0 to 0x18 (it refuses 0x19 and up; read from the code, 2026-12-10). The sequences
+open them through the menu manager's vt+0x24, and the dialog manager opens pages 22 and 24 (read):
+
+| Page | Constructor | Opened by | Files found in its code |
+|---|---|---|---|
+| 0, the logo | `FUN_00092350` | sequence 2 | ID14125 |
+| 3 | `FUN_00090348` | sequence 8 (カスタマイズ) | not yet known |
+| 4 | `FUN_0007b04c` | sequence 6 (character select) | ID14061–14067 |
+| 5 | `FUN_0007ed00` | sequence 7 | not yet known |
+| 6, 9 | `FUN_0007f748`, `FUN_000bece0` | sequence 15 (妄想) | page 9: ID14021–14025, 14033 |
+| 7 | `FUN_000a07cc` | sequence 10 (net lobby) | ID14127, 14129 |
+| 0xC | `FUN_000a8570` | sequence 9 (word edit) | ID14153, 14155 |
+| 0xE | `FUN_00090da4` | sequence 13 (エクストラ) | ID14085–14091 |
+| 0xF, 0x10, 0x12 | see [After a story battle](#after-a-story-battle) | the battle's end | |
+| 0x11 | `FUN_00084824` | sequence 20 (custom soundtrack) | not yet known |
+| 0x13, 0x14 | `FUN_000b4e28`, `FUN_000b6af0` | sequences 18, 19 (プレイレコード) | page 0x13: ID14133, 14135 |
+| 0x15 | `FUN_000b926c` | sequence 16 (相関図) | ID14115–14123 |
+
+The files are the `addiu` / `ori` immediates in the code that follows each constructor, so a file in code shared
+between pages may be listed under the wrong one (counted in the code). Pages 8 (`FUN_000c181c`, ID14027–14033), 0xA
+(`FUN_000bd610`, ID14035, 14037), 0xB (`FUN_000bfa60`) and 0x17 (`FUN_000a25f8`) have no direct opener: what opens
+them is not yet known. Earlier versions of this file put ID14087–14091 on page 3; they belong to page 0xE.
 
 A page plays an animation of its files with `FUN_00093750(from, to, holder, anim, mode)` and steps them once an
 update with `FUN_000934b0` (read):
@@ -74,7 +100,12 @@ update with `FUN_000934b0` (read):
 | 3 | frames `from` to `to`, looped |
 | 4 | played once from `from` to `to` and held there; with −1, to the animation's end |
 
-Mode 2 with `from` −1 on an animation already playing keeps it on the frame it is on. A page's state waits until
+Mode 2 with `from` −1 on an animation already playing keeps it on the frame it is on. Mode 3 with −1 plays the
+animation from frame 0, one frame an update, looping as its file says (`FUN_0002b568`). A sixth argument, when not
+0, hides a mode 4 or 5 animation once it reaches `to` (`FUN_000934b0`); the 20-byte tables pass their fifth word
+there (`FUN_00093958`), and that word is 0 in every such table (0x178934, 0x178970, 0x178BB4, 0x178C54, 0x178C90,
+0x178ED4, 0x178FA4, 0x179008, 0x179F98); only some direct calls, such as character select's, pass 1 (read from the
+code, 2026-12-10). A page's state waits until
 all its played-once animations are done (`FUN_00093a8c`). One played to its end is done once past its length, the
 root segment's longest non-looping sub-track (`FUN_00093b08`): the title's flash (12 frames) shows t = 1 to 12
 (read). `FUN_0002b808` places an
@@ -103,10 +134,26 @@ the ✕ slot is empty (read).
 
 When the title has started, it also calls `FUN_0007a784(0, 0, 0)`, which plays `exrom.cpk` file 109, a movie,
 and its sound, file 108 ([Story movies](#story-movies); read from the code and the archive's file pairs). The
-call is in `FUN_0001ed94` (SEQ TITLE's state 0); state 3, `FUN_0001efb4`, then waits for the movie's end
-(`FUN_0007a984`) or START, which fades it out over 0.2 s, and at the end goes to state 6 (read). The engine plays the
-movie before the title page, also when ✕ goes back from the main menu to the title; Enter (START) skips it at once,
-without the fade ([Story movies](#story-movies)). What the game shows and when it plays it are not checked live.
+call is in `FUN_0001ed94` (SEQ TITLE's state 0). The title's fades are white (fade colour 0, see
+[the fade](#after-a-story-battle)); read from the code, 2026-12-10:
+
+| State | Function | What it does |
+|---|---|---|
+| 0 | `FUN_0001ed94` | screen white at once, page 1 opened, the movie started |
+| 1 | `FUN_0001ee24` | waits for the page and the movie to be ready |
+| 2 | `FUN_0001ef48` | fades in from white over 0.2 s (6 updates) over the movie |
+| 3 | `FUN_0001efb4` | the movie plays; at its end (`FUN_0007a984`) it stops, the page starts (vt+0x34) and state 6 follows; START goes to state 4 |
+| 4 | `FUN_0001f084` | fades to white over 0.2 s with the movie still playing, then stops it |
+| 5 | `FUN_0001f0fc` | once the movie has stopped, fades in from white over 0.2 s; then the page starts |
+| 6 | `FUN_0001f928` | the title page's choices, and the 60 s idle count |
+
+So START fades the movie out to white and the title page in from white, 12 updates in all; a movie that ends on its
+own cuts straight to the page. The engine plays the movie before the title page, also when ✕ goes back from the main
+menu to the title; Enter (START) skips it at once, and the engine does not do the white fades yet
+([Story movies](#story-movies)). What the game shows is not checked live.
+
+The title's voice is navigator voice 2, played when the page's opening is done (`FUN_000a7624`), by the navigator
+the logo page picked ([Navigator voices](#navigator-voices)).
 
 ## The main menu (page 2)
 
@@ -114,6 +161,19 @@ The main menu sequence (4) opens page 2 (`FUN_00098fd8`, vtable 0x1952F8; read).
 (`FUN_0009c484`): ID14197 anim 0 (the blue background, frame 0); a wallpaper from the save (+0x11F0, files from
 the table at 0x155E18; 12 = none); ID14201 anim 0 held on frame 0 (the header メインメニュー; its frames 1–7 are the
 other screens' headers); ID14203 anim 0, the skyline, playing on its own; ID14199's animations; one description.
+
+The skyline (ID14203 anim 0) starts on frame 0 each time the page loads (mode 3 with −1, `FUN_0009c210`; files loaded at
+0x9922C; read). It is one 512 × 128 quad at (0, 124) on a 512 × 128 texture; its texture key's UV rect runs
+linearly from u 1–512 on frame 0 to u 512–1024 on frame 2400, and the segment loops every 2401 frames (counted in
+the file). So the picture moves left 511 texels in 2400 updates, 0.213 a frame or 6.4 pixels a second, and repeats
+about every 80 s. The key's clamp word is 0, and the game's quad draw (`FUN_000f74a0`) clamps the texture only when
+that word is not 0 (GE wrap 0x101), so the skyline's texture repeats (read from the code, 2026-12-10).
+
+The wallpaper is save +0x11F0: 0–11 pick a file pair from the tables at 0x155E18 (`.ama`) and 0x155E48 (`.amt`), 12
+is none, and a new game sets 12 (the save's defaults, `FUN_0002e944`). The `.ama` files are 0 ID14101, 1 ID14095,
+2 ID14105, 3 ID14107, 4 ID14111, 5 ID14097, 6 ID14093, 7 ID14103, 8 and 9 ID14109, 10 ID14099, 11 ID14113; each
+holds one still picture of two 128 × 256 quads. The page loads it with `FUN_0009b8c4` and plays its anim 0
+(`FUN_0009b978`); it is drawn while +0x9C is 0 (read from the code, 2026-12-10). オプション's 壁紙 list changes it.
 
 ID14199 holds 78 animations: 0 the item cursor bar, 1 the sub-item cursor bar, 2–9 the eight items (icon and
 vertical label, right to left from x 390, 43 pixels apart), 10–16 the opened items' columns, 59–77 "new" marks.
@@ -156,9 +216,95 @@ items 27, 29, 30, 31, 33, 35, 34, 36; for シングルモード's sub-items 37, 
 (`FUN_0009f474`) on ID14203's segment 1, at (240, 220). In a capture of the game (test 74) its rows are
 left-aligned in a block centred on x 240, 21 pixels apart.
 
-Also read but not in the engine: the navigator's voice on each item (`FUN_000ca10c`, ids 3, 0xC, 0x18, 0x1B, 0x1E,
-0x27, 0x37, 0x2E, 0x31, 0x3D, and more for the sub-items; which file each plays is not yet known), the "new" marks (`FUN_0009bfd4`, from the save's flags), notices before input (`FUN_00096c84`), and
-the dialogs shown on the first visit to シアター, ライブラリー and プレイレコード.
+Also read but not in the engine: notices before input (`FUN_00096c84`) and the dialogs shown on the first visit to
+シアター, ライブラリー and プレイレコード.
+
+### The main menu's items
+
+What each item and sub-item leads to, with its navigator voice id ([below](#navigator-voices)); result ids from
+0x179990, sequences from 0x175880, the column choices from `FUN_0009d604` and `FUN_0009dac4` (read from the code,
+2026-12-10):
+
+| Item (voice) | Sub-item (voice) | Result → sequence |
+|---|---|---|
+| 0 シングルモード (0xC) | ストーリーモード (0xF) | 9 → 11, the story list |
+| | フリー対戦モード (0x12) | 10 → 6, character select |
+| | エクストラ (0x15; shown with save flag 6, column 11) | 11 → 13 |
+| 1 通信対戦モード (0x18) | | 2 → 10, net lobby |
+| 2 カスタマイズ (0x1B) | | 3 → 8, edit character select |
+| 3 シアター (0x1E) | 回想 (0x21) | 12 → 14 |
+| | 妄想 (0x24; shown with flag 0x1193, column 13; ○ clears its "new" flag) | 13 → 15 |
+| 4 ライブラリー (0x27) | 相関図 (0x2D) | 14 → 16 |
+| | デモシーン (0x2A) | a list inside the page (table 0x155630): 7 groups, 11 with flag 0x11EF, 12 with flag 0x11F4 (`FUN_0009ba14`); group k shown by flags 0x11DA (always), 0x11DB, 0x11DC, 0x11E0, 0x11E4, 0x11E8, 0x11EC, 0x11F0–0x11F4 (`FUN_0009bb40`); played by the page's viewer (`FUN_00098bd4`) |
+| 5 プレイレコード (0x37) | the two rows | 16 → 18, 17 → 19 |
+| 6 オプション (0x2E) | 音量, 表示, オートセーブ, データインストール, 案内役 / 壁紙 | lists inside the page (tables 0x155130, 0x155350, 0x155420, 0x1554C0, 0x155560), see [the save](#what-the-menus-read-from-the-save) |
+| | カスタムサウンドトラック | 23 → 20 |
+| 7 しのびューアー (0x31) | | 8 → 23 |
+
+The main menu plays voice 3 when its intro ends (`FUN_00099338`), 0x32 when the navigator is changed in オプション
+and 0x3D on the quit dialog's はい (`FUN_0009a08c`). プレイレコード's rows play no voice. The menus change the BGM at
+once: `FUN_0009744c` → `FUN_00032b80` stops stream 0 without a fade before starting the new entry. A fade over N
+updates of the stream (`FUN_00032ce8`, counted in `FUN_000112cc`: the volume falls linearly to 0, the stream stops,
+then `FUN_00033fbc` starts the next track) is used by the battle: N = 30 at a battle's start (`FUN_00043398`), 15 in
+`FUN_0003ceec` and `FUN_0003d088` (read from the code, 2026-12-10); whether the stream's update runs once a game
+update (30 a second, so 30 = 1.0 s) is not yet known.
+
+### The "new" marks
+
+The save's flags are a bitfield at save +0x6078: flag f is bit f & 15 of word f >> 4, so 16 bits of each word are
+used (`FUN_0002eeac`). `FUN_000c6e78(f)` tests flag f and `FUN_000c6eec(f)` flag 0x1221 + f, the "new" flag. Read
+from the code, 2026-12-10:
+
+| Test | True when |
+|---|---|
+| `FUN_000a676c` | a story n (0–5) is open (flag n) and new (flag 0x1221 + n) |
+| `FUN_00091b44` | an extra battle n (0–3) is open (flag 6 + n) and new (flag 0x1227 + n) |
+| `FUN_0009bdfc` | 妄想 is open (flag 0x1193) and new (0x1221 + 0x1193) |
+| `FUN_0009be4c` | any of the 12 demo groups (flags at 0x179E08) has its new flag |
+
+`FUN_0009fa94` shows a mark (anims 59–77) only when `FUN_0009bfd4(anim)` is true; `FUN_0009bed8` maps the anim:
+59–65 are the marks of items 0–6 (しのびューアー has none), 66–77 the column's rows (`FUN_000a05b8`). Item 0's mark
+shows when a story or an extra is new, item 3's for 妄想, item 4's for a demo group; the other items have none. In
+the columns: シングルモード's row 0 (a story new) and row 2 (an extra new), シアター's row 1 (妄想), ライブラリー's row
+1 (a demo group new), and with ライブラリー's list open, each group's own mark (flags at 0x179F5C). The marks play as
+the items do: frames 0–11 on the intro, held on 20, 110–119 on leaving; a column's marks 0–11, kept, 110–119. A new
+game has ひたぎクラブ open and new, so シングルモード shows its mark from the start (test 84 saw the marks on
+シングルモード and ライブラリー with its save).
+
+### Navigator voices
+
+`FUN_000ca10c(obj, id, navigator)` plays a navigator's voice (read from the code, 2026-12-10). Navigator 12 means
+the save's (+0x11EC, 0 in a new game); if that is 12 too (おまかせ), a random number % 12. The navigator picks a sound
+category (`FUN_000ca20c`), whose entries are the character's `system` voices
+([audio-format.md](audio-format.md#the-file-registrys-sound-categories)):
+
+| Navigator | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Category | 30 KYM | 31 HTG | 32 MYO | 34 NAD | 35 TUB | 33 KAN | 36 BLK | 39 MEM | 40 SNB | 30 (no case) | 37 KRN | 38 TUK |
+
+The id gives the entry (`FUN_000ca348`). No voice plays when the category's entry at the id is 0. Ids that start a
+group pick a random entry from the group, again until the entry is not 0 (`FUN_000ca8dc`): 0xC–0xD, 0xF–0x10,
+0x12–0x13, 0x15–0x16, 0x18–0x19, 0x1B–0x1C, 0x1E–0x1F, 0x21–0x22, 0x24–0x25, 0x27–0x28, 0x2A–0x2B, 0x2E–0x2F,
+0x32–0x35, 0x37–0x38, 0x3A–0x3B, 0x3D–0x3E, 0x47–0x4A, 0x4C–0x4E, 0x51–0x52, 0x54–0x55, 0x57–0x58. Id 3 plays entry 8
+when save +0x18 % 100 is 0, else 3–6, and on 24 and 25 December 9–10 (none for navigator 8). Other ids are their own
+entry. The voice plays on stream 2 of `DAT_00176540`, after stopping what played there (`FUN_00032e38`,
+`FUN_000342fc`). A page plays it through vt+0x9C (`FUN_00094108`), which plays nothing while the page's +0x74 is set.
+For navigator 0, id 0 is `S_KYM_O_000.adx`, 2 `S_KYM_O_002.adx`, 3–6 `S_KYM_000`–`003.adx`, 0xC–0xD `S_KYM_005.adx`
+and `S_KYM_O_003.adx` (from the registry and the names).
+
+| Id | When |
+|---|---|
+| 0, 1 | the logo page (page 0), on its two timers (`FUN_000927a0`, `FUN_000928b4`), by the title navigator `DAT_00179358`: random, never 9 and never the last one (`FUN_000975c8`) |
+| 2 | the title page, its opening done (`FUN_000a7624`), the same navigator |
+| 3 | the main menu's intro done |
+| 0xC … 0x3D | the main menu, [above](#the-main-menus-items) |
+| 0x3A | a yes/no dialog ready ([the dialog box](#the-dialog-box-page-22)) |
+| 0x40, 0x41, 0x42, 0x43, 0x44 | page 0xF's verdict: rank 5, 4, 3, 2, a loss (`FUN_000a47f0`) |
+| 0x45, 0x46 | notices before input (`FUN_00096c84`) |
+| 0x66 + n | the story list's ○ on story n |
+
+Ids 0x47, 0x50, 0x51, 0x54, 0x57, 0x62 and 0x6C–0x6F are played by other pages, not yet matched to screens. The
+engine does not play the navigator voices yet.
 
 ## The button bar
 
@@ -184,7 +330,7 @@ Yes/no questions are page 22 of a second menu manager ("dialog_manager", `DAT_00
 with a template (`FUN_00095574`, or `FUN_000954c0` with the same fields as arguments, read): {kind, rows, cursor,
 which cursor block, button bar, …, "!" icon, voice}. `FUN_000954c0` sets the last two words to 1 for every call
 (`FUN_0008a7a0`; read). Each row is 6 words {group, text id, text pointer, ?, grey,
-tone}. The story list's template (0x175B78) and the main menu's quit (`FUN_0009a8c8`) are both kind 4: the message
+tone}. The story list's dialog (its rows at 0x175B78, the template built in `FUN_00019124`) and the main menu's quit (`FUN_0009a8c8`) are both kind 4: the message
 (the story's "<name>を開始します。\nよろしいですか？", or group 1 text 26, タイトルに戻ります…), はい (group 0 text 12)
 and いいえ (13); with those two rows the page sets +0x90, which turns いいえ into a cancel (`FUN_0008a91c`).
 
@@ -192,7 +338,7 @@ and いいえ (13); with those two rows the page sets +0x90, which turns いい�
 |---|---|
 | File | ID14057 (`FUN_0008a2ec`): anim 0 the box, 1 the "!" icon, 5 the cursor bar; anims 8–38 are text anchors |
 | Texts | rows 0–2 on anims 8, 9, 10, segments 13, 14, 15 (`FUN_0008e120`); size 16, alignment 2 (`FUN_0008d684`); a grey row is 0x808080; each text fades with its anchor node's alpha: 0 to 1 over frames 0–5 of the open table, back to 0 over 110–119 of the close table (read; test 81 printed it from ID14057) |
-| Open | table 0x178970 (`FUN_0008ae14`): 29 rows of 20 bytes {anim, mode, from, to, ?} (`FUN_00093958`), frames 0–10, the anchors in mode 5 (played, not drawn); the "!" icon's row has mode 4 when the template's icon word is set, else 1. When the message is ready (state 1 → 2, `FUN_0008cff4`), tone 3 plays (checked live, test 84: about 0.5 s after opening) |
+| Open | table 0x178970 (`FUN_0008ae14`): 29 rows of 20 bytes {anim, mode, from, to, hide at the end} (`FUN_00093958`; the last word is 0 in every row, [above](#the-menu-manager-and-its-pages)), frames 0–10, the anchors in mode 5 (played, not drawn); the "!" icon's row has mode 4 when the template's icon word is set, else 1. When the message is ready (state 1 → 2, `FUN_0008cff4`), tone 3 plays (checked live, test 84: about 0.5 s after opening) |
 | Cursor | starts on row 2 (いいえ, the template's cursor 1); ↑/↓ wrap with tone 0 (`FUN_0008ab50`, `FUN_0008abcc`); the bar (anim 5) moves down to anim 9 + cursor's segment 14 + cursor (`FUN_0008d524`) |
 | ○ | `FUN_0008ac50`: the row's tone (4 for the story's はい), else tone 1; いいえ (with +0x90) tone 2 |
 | ✕ | `FUN_0008ad68`: cancelled, tone 2 |
@@ -202,16 +348,40 @@ and いいえ (13); with those two rows the page sets +0x90, which turns いい�
 
 The voice 0x3A plays at the end of the open table for a yes/no (+0x90) whose template's voice word is set
 (`FUN_0008cff4`).
-Every `FUN_000954c0` call sets it, so the main menu's quit and the battle end's confirms play it (read, not heard);
-for the story's template (0x175B78, opened through `FUN_00095574`) the word is not yet read. Not in the engine.
+Every `FUN_000954c0` call sets it, so the main menu's quit and the battle end's confirms play it (read, not heard).
+The story's template (`FUN_00019124`, opened through `FUN_00095574`) has the icon word 1 and the voice word 0, so
+the story's dialog plays no voice (read from the code, 2026-12-10). The voice is navigator voice 0x3A–0x3B
+([Navigator voices](#navigator-voices)); the engine does not play it yet.
 
 Kind 9 is a list of 4 rows with no message, used after a story battle ([below](#after-a-story-battle)). It plays the
 same open and close tables (`FUN_0008ae14` and `FUN_0008af20` take one table for kinds 3–11). Its rows sit on anims
 19–22, segments 24–27, and the cursor bar moves to anim 19 + cursor's segment 24 + cursor (`FUN_0008e120`,
 `FUN_0008d524`). The battle end opens it with the cursor on row 0 and a button bar word of 0, so the bar shows only
 ○ 決定 (`FUN_0008b160`). ✕ closes it too (`FUN_0008ad68` refuses only kinds 0 and 2), and the battle end decides by
-the row ([below](#after-a-story-battle)). Kind 8 is a list of 3 rows (anims 16–18, segments 21–23). The other 11 kinds (+0x80: other row counts
-and layouts, a list of 7) are not yet read.
+the row ([below](#after-a-story-battle)). Kind 8 is a list of 3 rows (anims 16–18, segments 21–23).
+
+Every kind's rows, as (anim, segment), the message first; − is no message (`FUN_0008e120`). The cursor bar sits on
+the first choice's anim and segment + the cursor (`FUN_0008d524`; only its y is used, `FUN_00093bfc`). Read from
+the code, 2026-12-10:
+
+| Kind | Message | Choices | Tables (open, close) |
+|---|---|---|---|
+| 0–2 | (0, 0) | none, no cursor | 0x178934, 0x178C54 (anim 25 played as the anchor) |
+| 3 | (8, 13) | (12, 17), the cursor fixed there | 0x178970, 0x178C90 |
+| 4 | (8, 13) | (9, 14), (10, 15) | same |
+| 5 | two lines: (33, 40), (34, 41) | (9, 14), (10, 15) | same |
+| 6 | (8, 13) | (11, 16) to (13, 18) | same |
+| 7 | − | (14, 19), (15, 20) | same |
+| 8 | − | (16, 21) to (18, 23) | same |
+| 9 | − | (19, 24) to (22, 27) | same |
+| 10 | − | (23, 28) to (27, 32) (table 0x1790FC) | same |
+| 11 | − | (33, 40) to (38, 45), 6 rows (table 0x17912C) | same |
+| 0xC | (28, 34) | (32, 38), the cursor fixed there | 0x178BB4, 0x178ED4 (box anim 2, icon anim 3) |
+| 0xD | (28, 34) | (29, 35) to (32, 38) | same |
+
+Kind 3 is a notice with one button: a failed autosave shows group 0 text 0x98 in it and turns autosave off
+(`FUN_00001aa0`). Kind 7 is the story's 続きから始める / 最初から始める choice (`FUN_00019124`). Page 24
+(`FUN_0008c0b4`, `FUN_0008c0f8`) uses its own tables, 0x178FA4 and 0x179008.
 
 ## The story list (page 13)
 
@@ -224,7 +394,12 @@ a battle, with the cursor on setup +0x1C, the story just played), shows the butt
   `FUN_00019124`), else a choice of 続きから始める / 最初から始める (group 1 texts 256, 257). Yes sets setup +0x1C to the
   story and +0x24 to −1 (or to the saved battle − 1 to go on), and sequence 21 (next battle) follows (`FUN_000193d0`).
 - 1, ✕: back to the main menu (sequence 4).
-- 3, △ 暦語録選択: sequence 22 (story edit deck).
+- 3, △ 暦語録選択: sequence 22 (story edit deck). It shows no page: it opens a dialog-manager choice of 暦's
+  three decks (`FUN_00095b60`), headed by group 1 text 0x13C + `DAT_00175BC8` (ストーリーセレクトへ戻る,
+  エクストラセレクトへ戻る, 次のストーリーへ進む, 再戦する: 0 from the story list, 1 from the extra list, 2 and 3 from
+  the list after a battle), with the bar's △ 語録編集 only. A choice is written to save +0xC0 (`FUN_0002ebfc(save,
+  0, deck)`, 暦's chosen deck) and the sequence goes on to 11, 13 or 21 by `DAT_00175BC8`; △ goes to sequence 9, the
+  word editor (`FUN_0001998c`, `FUN_00019c5c`; read from the code, 2026-12-10). The engine does not have it yet.
 
 The page (`FUN_000a5af8`, vtable 0x1960B8, 6 items) has four widgets: ID14147 (anim 0 the green background, anims 1–5
 each story's animal: crab, snail, gorilla, snake, cat), ID14149 (the ストーリー header), ID14151 (anim 0 the bottom
@@ -242,7 +417,7 @@ marks, 13–18 the rank stamps 良 可 秀 優). The stories are つばさチュ
 | ○ (`FUN_000a6b60`) | tone 1 and the navigator's voice (0x66 + n) |
 | ✕ (`FUN_000a6204`) | tone 2 |
 | △ (`FUN_000a61b8`) | tone 4 |
-| Leave (`FUN_000a602c`) | table 0x156460 (every anim played once, frames 110–119) |
+| Leave (`FUN_000a602c`) | table 0x156460 (every anim played once, frames 110–119, but the rank stamps, which hide at once: mode 1) |
 
 Tables on ID14145 go through `FUN_000a6ccc`: the titles show only for a story the save has opened (`FUN_000a6694` →
 `FUN_000c6e78`), the "new" marks only for a new one (`FUN_000c6eec`), the rank stamps by the story's rank
@@ -306,7 +481,8 @@ read from the code, not checked live:
   (only battle 3's row has one: the chapter's end), then the list after the battle. Movie 1 (row 11, 0, 0) is not
   played.
 
-Enter (START) skips the movie playing, at once (the game fades the title's out over 0.2 s, not done). A movie's sound
+Enter (START) skips the movie playing, at once (the game fades the title's to white and the page in from white,
+[above](#the-title-page-1); the engine does not do that yet). A movie's sound
 takes the BGM's stream, which stops at once (`FUN_0007a784`), and START stops it (`FUN_0007a8cc`); other sounds play
 on, in the game (read) and in the engine. Movie 21's
 1,152 decoded frames match ffmpeg's decode within 3 levels (test 79; ffmpeg needs `-fps_mode passthrough`, or it
@@ -343,14 +519,26 @@ sequence:
 After a match the game shows its result pages (read from the code, 2026-12-09; table 0x1923D0). Page 0xF comes
 first in every match, after "Now Loading" and a 0.2 s fade in. Then: a story loss, or a win in battles 0–2, the
 list; a tutorial win page 24 over 0xF, then page 0x12; a chapter's battle-3 win page 0x10, then 0x12; an extra win
-0x12 (chapter 5's and extra 3's after movie 1). After 0x12 the game fades out and in, saves (`FUN_00097354`), fades
-out and goes on (`FUN_00047df8`). The engine shows its own 勝利 / 敗北 instead.
+0x12 (chapter 5's and extra 3's after movie 1). The list's ending and page 0x12's ending meet in the same states
+(read from the code, 2026-12-10):
+
+| State | Function | What it does |
+|---|---|---|
+| 0x12 (after the list) or 0x16 (after page 0x12) | `FUN_000472d8`, `FUN_000474c8` | fade to black over 0.2 s; once black, close the top page (menu manager vt+0x2C) |
+| 0x21 | `FUN_000479a0` | fade back in over 0.2 s |
+| 0x22 | `FUN_00047a08` | save (`FUN_00097354`: the 0x7084-byte save, [below](#what-the-menus-read-from-the-save)) and wait for it |
+| 0x23 | `FUN_00047a38` | fade to black over 0.2 s |
+| 0x24 | `FUN_00047df8` | the next sequence |
+
+What shows under the fade-in and during the save is not yet known (the result page is closed by then); a capture of
+the frames after 次へ would show it. The engine shows its own 勝利 / 敗北 instead of the result pages.
 
 - **Page 0xF** (`FUN_000a2bac`; files ID14137, ID14141, ID14139 and the chapter's file): the player's choice time
   (battle +0x80, frames in state 1, added up over the rounds; shown / 30 s, at most 5999), the award bits and the
   rank. Each step waits 31 updates: the awards (group 1 texts 270+, 割り込みに成功！ …) play in one by one with tone
   0x23; the time counts up over 30 frames with tone 0x24 on each seconds change; then the verdict (rank 2–5 or a
-  loss, each its anim, navigator voice and tone 0x26–0x2A); then the stamp (ID14139, frames 0–75: 否 for a loss,
+  loss, each its anim, navigator voice (rank 5 0x40, 4 0x41, 3 0x42, 2 0x43, a loss 0x44, `FUN_000a47f0`; read
+  2026-12-10) and tone 0x26–0x2A); then the stamp (ID14139, frames 0–75: 否 for a loss,
   else the rank, adding 2 / 3 / 5 / 10 to save +0x707C). ○ ends it with tone 1, or cuts a wait short.
 - **The rank** (`FUN_0002f3f8`): 5 in the tutorial, 1 for a loss; else time points (under 150 frames 1000, then 100
   less per 150 frames, 900 or more 0), plus bonuses for the award bits (50, 50, 300, 400, 1000, 500) and the top
@@ -363,7 +551,14 @@ out and goes on (`FUN_00047df8`). The engine shows its own 勝利 / 敗北 inste
 - **Page 0x12** (`FUN_000a1f20`, ID14083): timed, 91 updates a step: anim 0 with `B_KRN_016`, anim 1 with
   `B_TUK_009`, then the chapter's or extra's card with its `S_KRTK_O_1001`+ voice; input does nothing.
 - **The fade** (`FUN_00097270(0.2, 1)`, drawn by `FUN_00005c8c`): a black 480 × 272 quad, alpha trunc(255 · level), at
-  draw priority 0x11; the level moves 1 / 6 an update, and the caller waits for it to reach 1.
+  draw priority 0x11; the level moves 1 / 6 an update, and the caller waits for it to reach 1. `FUN_00097270(s, c)`
+  fades out and `FUN_0009724c(s, c)` fades in, over s seconds × 30 updates (`FUN_00005aec`); c picks the colour from
+  0x14C970: 0 white, 1 black, 2 black at alpha 0xD8. The battle's end uses black, the title white (read from the
+  code, 2026-12-10).
+- **Draw priority** (`FUN_00006d2c`; a higher priority draws later): the menu manager's pages, the result pages
+  0xF, 0x10 and 0x12 among them, at 1; the dialog manager (the list after a battle, page 24) and the button bar at
+  0xF; the fade and "Now Loading" at 0x11. So the fade covers the pages, the list and the bar (read from the code,
+  2026-12-10).
 
 A match's end also plays BGM entry 0x1A after a win or 0x1B after a loss (`FUN_00041534`;
 [audio-format.md](audio-format.md#how-the-game-plays-sound)).
@@ -372,6 +567,32 @@ Sequence 21 ("SEQ NEXT BATTLE", update `FUN_000170f8`; read): in a story (setup 
 (+0x24), copies that battle's setup from the EBOOT and the decks, then starts sequence 5
 ([battle-flow.md](battle-flow.md#battle-setups)). The story list's はい sets the battle to −1 first, so the story's
 first battle is battle 0. An extra battle (+0x20 set) reads its setup from the other table.
+
+## What the menus read from the save
+
+The save is the 0x7084-byte block at `DAT_00176320`; `FUN_00097354` (after a battle) and the title's new game
+(`FUN_0001f1b4`) write it whole through the save object `DAT_00168268`, and the title's つづきから reads it
+(`FUN_0001f3bc`). `SDGAME.BIN` on the memory stick is encrypted and not decoded here. Offsets the menus read (read
+from the code, 2026-12-10; defaults from `FUN_0002e944`, the new game's):
+
+| Offset | What | New game |
+|---|---|---|
+| +0x8 | tutorial done (sequence 24 skipped) | 0 |
+| +0x18 | a count; navigator voice 3 plays entry 8 when it is a multiple of 100 | 0 |
+| +0x20 + 4n | story n's progress | 0 |
+| +0x38 + 4n | story n's best rank (the story list's stamps) | 0 |
+| +0xC0 + 0x16C · c | character c's chosen deck (0–2; 暦 is c = 0), followed at +4 by 3 decks of 30 s32 cards (0x78 bytes each; `FUN_0002ec48`, `FUN_0002ed18`, [battle-flow.md](battle-flow.md#decks)) | 0, new-game decks |
+| +0x11D0, +0x11D4, +0x11D8 | SE, BGM and voice volume (/ 100) | 100 each |
+| +0x11DC, +0x11E0 | 字幕 and the gauges shown | 1, 1 |
+| +0x11E4 | オートセーブ | 1 |
+| +0x11E8 | データインストール in use | 0 |
+| +0x11EC | navigator (0–11, 12 おまかせ) | 0 |
+| +0x11F0 | wallpaper (0–11, 12 none) | 12 |
+| +0x11F4, +0x11F8 | custom soundtrack on, and its 37 words | 0 |
+| +0x6078 | the flags, 1,024 words of 16 bits ([the "new" marks](#the-new-marks)) | 0 |
+| +0x7078, +0x707C, +0x7080 | +0x707C gets the stamps' 2 / 3 / 5 / 10 points (page 0xF) | 0 |
+
+The engine does not read or write saves yet.
 
 ## In the engine
 
@@ -396,7 +617,7 @@ same (port-only: the deck editor is not there yet). The last two rows ask first,
 story or the main menu. A win in the tutorial or in a chapter's last battle goes to the main menu. Esc during a
 story's match goes back to the story list (port-only). The engine's 勝利 / 敗北 stands in for the game's result
 screens. The list fades to black over 6 updates before the next sequence, as `FUN_00097270(0.2, 1)` does; the
-game's fade back in, save and second fade are skipped (no saves). The dialog (`menu::Dialog`,
+engine does not do the game's fade back in, save and second fade (states 0x21–0x23) yet. The dialog (`menu::Dialog`,
 `dialog_draws`): ↑/↓ choose, Z is ○, V is ✕; its texts fade with their anchors, and it plays tone 3 when it finishes
 opening (test 84). The stories open as in a new game,
 the tutorial and ひたぎクラブ, the second marked new, and a chapter's first win of its battle 3 opens the next, marked
@@ -405,9 +626,11 @@ closed stories. The engine clears a story's new mark when the story is started f
 story has a rank stamp. Every page plays its `es_s_sys` tones, the same ids the game played in test 84, and the main
 menu and the story list play BGM entry 1. The main menu and the story list draw the button
 bar, its labels as wide as their advances. Centred texts (the descriptions, the dialog's) follow the code's rule
-(`text_block`, [font-format.md](font-format.md#drawing)); test 84 compared them with captures. The main
-menu's "new" marks and scrolling skyline, the wallpaper, the first-visit dialogs, the navigator's voices and the
-dialog's voice 0x3A are not drawn or played.
+(`text_block`, [font-format.md](font-format.md#drawing)); test 84 compared them with captures. The main menu's
+skyline plays from frame 0 when the main menu opens and scrolls with its texture repeated: the engine repeats a
+sprite texture whose key has clamp word 0 and clamps the others, as `FUN_000f74a0` does (checked on the skyline in
+the window, 2026-12-10). The engine does not draw the main menu's "new" marks or a wallpaper yet, nor the
+first-visit dialogs, and it does not play the navigator's voices or the dialog's voice 0x3A yet.
 
 The engine steps the pages 30 times a second, as the game's menus run. A held arrow repeats on frames 6, 9, 12…
 after its press, timed by the clock, as the game's cursor stepped in test 84 (not in the match's card choice:

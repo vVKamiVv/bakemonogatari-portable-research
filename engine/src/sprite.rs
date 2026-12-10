@@ -16,6 +16,8 @@ pub struct Quad {
     pub flash: [f32; 4],
     /// blend 2 (GE 0xA2: src x alpha + dst); otherwise 1 (0x32, alpha blending)
     pub additive: bool,
+    /// the key's clamp word: non-zero clamps the texture at its edges (GE wrap 0x101), 0 repeats it (FUN_000f74a0)
+    pub clamp: bool,
 }
 
 /// A key value, decoded by track kind.
@@ -110,6 +112,8 @@ impl Ama {
             Kind::Tex => {
                 v.i = i32_at(d, o);
                 v.f[..4].fill(0.0); // texture, clamp flag and two unknown words: only the UV rect interpolates
+                // the clamp flag, held from key to key as the texture is (mix keeps the first key's flash)
+                v.flash[0] = (u32_at(d, o + 4) != 0) as u8 as f32;
             }
             Kind::Col => {
                 v.flash = std::array::from_fn(|k| d[o + 0x10 + k] as f32);
@@ -280,6 +284,7 @@ impl Ama {
                     col: std::array::from_fn(|k| (b1.f[k] * st.col[k]).clamp(0.0, 1.0)),
                     flash: std::array::from_fn(|k| (b1.flash[k] + st.add[k]).min(255.0) / 255.0),
                     additive: b1.i == 2,
+                    clamp: b0.flash[0] != 0.0,
                 });
             }
             if c != 0 {

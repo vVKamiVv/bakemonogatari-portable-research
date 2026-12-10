@@ -207,7 +207,7 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let white = texture(&device, &queue, &tex_layout, &sampler, 1, 1, &[255; 4]);
+        let white = texture(&device, &queue, &tex_layout, &[&sampler], 1, 1, &[255; 4]).remove(0);
         Renderer {
             device,
             queue,
@@ -229,23 +229,21 @@ impl Renderer {
         self.upload(set, texs, false);
     }
 
-    /// Upload a sprite file's textures (clamped at the edges).
+    /// Upload a sprite file's textures: clamped at the edges under their id, repeating under `id | REPEAT` (a key's
+    /// clamp word 0, FUN_000f74a0).
     pub fn add_sprite_textures(&mut self, set: usize, texs: &HashMap<i32, (u32, u32, Vec<u8>)>) {
         self.upload(set, texs, true);
     }
 
-    fn upload(&mut self, set: usize, texs: &HashMap<i32, (u32, u32, Vec<u8>)>, clamp: bool) {
+    fn upload(&mut self, set: usize, texs: &HashMap<i32, (u32, u32, Vec<u8>)>, sprite: bool) {
         for (&id, (w, h, rgba)) in texs {
-            let bg = texture(
-                &self.device,
-                &self.queue,
-                &self.tex_layout,
-                if clamp { &self.clamp } else { &self.sampler },
-                *w,
-                *h,
-                rgba,
-            );
-            self.textures.insert((set, id), bg);
+            let samplers: &[&wgpu::Sampler] = if sprite { &[&self.clamp, &self.sampler] } else { &[&self.sampler] };
+            let mut bgs = texture(&self.device, &self.queue, &self.tex_layout, samplers, *w, *h, rgba).into_iter();
+            self.textures.insert((set, id), bgs.next().unwrap());
+            // an id that already has the REPEAT bit (none in the game's files) gets no repeating copy
+            if let Some(repeat) = bgs.next().filter(|_| id & REPEAT == 0) {
+                self.textures.insert((set, id | REPEAT), repeat);
+            }
         }
     }
 
@@ -456,11 +454,11 @@ fn texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
-    sampler: &wgpu::Sampler,
+    samplers: &[&wgpu::Sampler],
     w: u32,
     h: u32,
     rgba: &[u8],
-) -> wgpu::BindGroup {
+) -> Vec<wgpu::BindGroup> {
     let tex = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
@@ -481,18 +479,26 @@ fn texture(
         rgba,
     );
     let view = tex.create_view(&Default::default());
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-        ],
-    })
+    samplers
+        .iter()
+        .map(|sampler| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            })
+        })
+        .collect()
 }
+
+/// A sprite texture id's bit for its repeating copy (`add_sprite_textures`).
+pub const REPEAT: i32 = 1 << 24;

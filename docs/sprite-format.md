@@ -44,7 +44,8 @@ The character and stage variants of `SPRITE_SHOW` take the resource from a secon
   1–5 are −1 (read).
 - **`SPRITE_SHOW_STAGE` / `SPRITE_SHOW_B_STAGE` (0x40 / 0x41):** ID08080, u32 count (6) and rows of 16 s32, one
   column per stage. `FUN_0006507c` reads the table at `*(0x23D528) + 8`, entry row × 0x40 + stage × 4. Row 0 is
-  `CMN/stage_<stage>` (stage 0 → resource 102 = `stage_nsp`). Rows 1–5: not yet known.
+  `CMN/stage_<stage>` (stage 0 → resource 102 = `stage_nsp`; HAV → resource 97 = `stage_hai`). Rows 1–5 are all −1
+  (read from the file, 2026-12-10).
 
 ## The command
 
@@ -59,7 +60,7 @@ The character and stage variants of `SPRITE_SHOW` take the resource from a secon
 | a3 | class A: the frame it holds (truncated to an integer); class B ignores it |
 | a4 | duration in frames (`FUN_0005ca78`). Class A ends when a4 ≥ 0 (`FUN_0006084c`), class B only when a4 > 0 (`FUN_00060de0`); otherwise no end |
 | a5 | layer → draw priority (`FUN_00060d70`): −2 → 2, −1 → 3, 0 → 10, 1 → 11, 2 → 12, 3 → 14, others 10 |
-| a6 | class B only: meter flag (a meter driven by player+0x7E8, side 0's mash count; read from the code); with it set the main animation is not started. 2 of the 246 class B commands in the scene files set it: KRN's scene 102 (frame 135) and KYM's scene 113 (frame 139; test 82). The engine does not draw the meter |
+| a6 | class B only: meter flag (a meter driven by player+0x7E8, side 0's mash count; read from the code); with it set the main animation is not started. 2 of the 246 class B commands in the scene files set it: KRN's scene 102 (frame 135) and KYM's scene 113 (frame 139; test 82). How the meter is drawn: [scene-opcodes.md](scene-opcodes.md) (read from the code, `FUN_00060bec`); the engine draws it so |
 
 Class A holds frame a3. Class B plays the animation from frame 0: `FUN_00060de0` sets frame a3, then `FUN_0002b568` (the only call that sets an entry playing, +0x14) restarts it at frame 0. Class B steps in its draw before its first draw (`FUN_0002bce0`), so it shows frame 1 on its start frame, and its update flags the end on the tick after its count is full (module address 0x60B4C), so it ends at start + a4 + 1 (read from the code; the engine does so since test 81). Every sprite ends at the next scene's start, with the scene's other tasks (`FUN_0004ef5c` → `FUN_000587b4` on player+0xA8; read). a2 = −1 in class B plays every animation of the file. The background entry never gets `FUN_0002b568`, so it stays on frame 0 in both classes ([scene-opcodes.md](scene-opcodes.md#effects-sprites-stage)).
 
@@ -127,11 +128,15 @@ A key time is `{s16 frame, s16 interpolation}` (0 step, 1 linear, 2 Catmull-Rom)
 |---|---|---|
 | A0 | f32 scale x, y, rotation (degrees) | 1, 1, 0 |
 | A1 | f32 position x, y, z | 0, 0, 0 |
-| B0 | s32 texture (−1 = none), u32 clamp, two unknown words (+8, +0xC), f32 UV rect u0, v0, u1, v1 at +0x10 (texels) | no texture |
-| B1 | f32 RGBA multiply, u8 RGBA flash at +0x10, s32 blend at +0x14 (1 alpha, 2 additive), two unknown words (+0x18, +0x1C) | white, no flash, blend 1 |
+| B0 | s32 texture (−1 = none), u32 clamp, two words not read (+8, +0xC), f32 UV rect u0, v0, u1, v1 at +0x10 (texels) | no texture |
+| B1 | f32 RGBA multiply, u8 RGBA flash at +0x10, s32 blend at +0x14 (1 alpha, 2 additive), two words not read (+0x18, +0x1C) | white, no flash, blend 1 |
 | C0 | f32 position scale x, y, rect scale x, y, rotation | 1, 1, 1, 1, 0 |
 | C1 | f32 position x, y, z | none |
 | C2 | as B1 | none |
+
+A quad's draw entry (`FUN_000f7c34`) takes B0's texture, clamp word and UV rect and B1's colour, flash and blend;
+B0 +8/+0xC and B1 +0x18/+0x1C are not read. The segment flag 0x10000 is tested nowhere in the animation library
+(0xF2000–0xF7FFF); the C track's flags 0x08, 0x10, 0x20 are (read from the code, 2026-12-10).
 
 ## Timing
 
@@ -168,8 +173,9 @@ The flags are the first word of the C track.
 ## Drawing
 
 - **Screen:** 480 × 272, origin top left, y down. Positive angles turn clockwise.
-- **Quad** (`FUN_000f74a0`): a rotated rectangle. With a texture: texture × colour, UVs in texels, clamped at the
-  edges; without one, a flat colour.
+- **Quad** (`FUN_000f74a0`): a rotated rectangle. With a texture: texture × colour, UVs in texels; a non-zero
+  clamp word in the B0 key clamps the texture at its edges (GE wrap `0x101`), 0 repeats it. Without a texture, a
+  flat colour. The engine does the same.
 - **Flash:** the flash goes into the GE fog colour, and its alpha is the fog factor: the drawn colour becomes
   lerp(colour, flash RGB, flash alpha).
 - **Blend:** 1 = alpha blending (GE 0x32), 2 = additive (GE 0xA2: source × alpha + destination), 0 = an alpha test
@@ -197,6 +203,5 @@ sprite.
 
 ## Not yet known
 
-- B0's words at +8 and +0xC, B1's at +0x18 and +0x1C, the segment flag 0x10000.
-- How class B's meter (a6) is drawn.
-- Rows 1–5 of ID08080.
+- Nothing in this file is open from the code (2026-12-10); checks still to make against the game are in
+  [open-checks.md](open-checks.md).

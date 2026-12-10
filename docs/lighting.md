@@ -25,6 +25,15 @@ code that writes it.
    - blend `0xDF0000A0` with fixed B colour white (`0xE1FFFFFF`): **dst × src + dst**, so the result is
      base × (1 + shade map).
 
+   `FUN_000d86dc(3)` sets this pass up (read from the code, 2026-12-10): reverse normals on (`0x50000001`),
+   lighting off (`0x17000000`), blending and texturing on, texture-map mode 2, material ambient white with alpha 255
+   (`0x55FFFFFF`, `0x580000FF`; with lighting off and no vertex colour this is the primitive colour), clamp
+   (`0xC7000101`), UV offset 0, fog off, FIX B white. It also sets a flag (`DAT_0017eb88`) that makes the
+   material setup (`FUN_000d8c70`) skip all material state for these draws. The texture function (`0xC9`) is not
+   set here: the game's GE start-up list sets `0xC9000100` (modulate, RGBA; the word at 0x158B24), and the only
+   code that writes `0xC9` is the movie player (`FUN_0000ff10` → `FUN_000d69b0`), which puts back `0xC9000100`
+   after each movie frame. So the pass draws texture × white = the shade map as it is.
+
 The light object is `*(mc+0xBC)`; its +8 points to the light block that `FUN_000e337c` turns into GE commands:
 header {u32 lighting on, u32 light mode, u8 ambient RGBA}, then 4 lights × 0x60 bytes {u32 flags (bit 0 on,
 bits 1–2 = specular / powered diffuse), u32 type (0 directional, 1 point, 2 spot), ambient, diffuse and specular
@@ -47,9 +56,12 @@ RGB, +0x20 direction or position, then the spot direction, attenuation, spot exp
 
 ## In the engine
 
-`engine/src/main.rs` (`vertices`) does the base pass on the CPU: for materials with lighting on (flag bit 0),
+`engine/src/main.rs` (`vertices`) does the base pass on the CPU: for materials with flag bit 0 (which the game
+sends as GE `0x50`, reverse normals; lighting itself is `0x17`, on for the whole base pass),
 vertex colour = stage ambient × material ambient (flag bit 2) or × vertex colour. `render.rs`/`shader.wgsl` draw
-the shade-map pass with the light vector in the frame globals and a `Dst, One` blend, after the opaque pass.
+the shade-map pass with the light vector in the frame globals and a `Dst, One` blend, after the opaque pass. It
+takes the texture as it is, as the game's modulate with white does. Its light vector points towards the viewer
+and the normals are not reversed; the checks below match the game's screenshots with this direction.
 
 **Checked:** Hanekawa's pixels in scene 52 at frames 15, 71 and 120: mean absolute error against the game's
 screenshots 7, 16 and 5 levels (out of 255), against 27, 34 and 26 for the unlit render. Her mean colour matches
@@ -57,8 +69,6 @@ within a few levels per channel.
 
 ## Not yet known
 
-- The texture function (`0xC9`) of the shade-map pass: it is not set in that part of the display list. The
-  engine uses the texture as it is (modulate with white gives the same).
 - At scene frames 71–120 the classroom wall is still about 7 % brighter in the game than in the engine (exact at
   frames 15 and 35).
 

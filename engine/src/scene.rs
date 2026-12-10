@@ -606,13 +606,14 @@ impl Player {
         }
     }
 
-    /// Cancels a camera animation (FUN_0004fdb8): the orbit camera continues from the last shown frame, with
-    /// its own FOV.
+    /// Cancels a camera animation (FUN_0004fdb8): the orbit camera continues from the last shown frame, with the
+    /// shot's roll and FOV.
     fn orbit(&mut self, f: i32) -> CameraState {
-        let mut c = self.camera(f - 1);
+        let c = self.camera(f - 1);
         if let Cam::Anim { .. } = self.cam {
-            c.roll = 0.0;
-            c.fov = self.orbit_fov.to_radians();
+            // the shot wrote its roll and FOV into the orbit (camera +0x7C/+0x80, FUN_0000b744) every frame, so
+            // both carry over
+            self.orbit_fov = c.fov.to_degrees();
             self.cam = Cam::Fixed(c);
         }
         c
@@ -808,8 +809,9 @@ impl Player {
                 self.orbit_fov = a[0] + if a[1] != 0.0 { from } else { 0.0 };
                 self.task(Change::Fov(from, self.orbit_fov), f, a[2]);
             }
-            // CAMERA_ANIM: a0 id, a1 alt, a2 mode, a3 dur, a4 start frame.
-            // shortcut: mode and dur are ignored (the shot plays and then holds its last frame)
+            // CAMERA_ANIM: a0 id, a1 alt, a2 mode, a3 dur, a4 start frame. The shot plays and holds its last frame;
+            // the mode is stored at camera +0x104, which nothing reads, and dur only keeps the command's task alive
+            // (FUN_0000b2c8, FUN_0005e0d8), so neither changes what is seen
             0x28 => {
                 let id = usize::try_from(alt(a[0], a[1]) as i32).ok();
                 if let Some(&Some((file, shot))) = id.and_then(|i| self.cam_anims.get(i)) {

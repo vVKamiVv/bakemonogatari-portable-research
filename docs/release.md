@@ -5,7 +5,7 @@ the story's other parts (menus, the story's order, saves) come later.
 
 ## Scope
 
-1. **Your own game files, nothing else to install.** The engine reads the game straight from your ISO
+1. **The player's own game files, nothing else to install.** The engine reads the game straight from the ISO
    (`rom/rom.cpk` and the font) and from the decrypted EBOOT that PPSSPP dumps (`NPJH50605_EBOOT.BIN`, see
    below). No Python, no extraction step, and no game data or keys in the download.
 2. **A start screen.** Pick one of the story battles with the keys and play it in the window, with sound.
@@ -18,8 +18,10 @@ The disc's `EBOOT.BIN` is encrypted (it starts with `~PSP`) and its `BOOT.BIN` i
 2026-12-04 in the disc's files). PPSSPP writes the decrypted file when its setting `DumpFileTypes` includes 1 (EBOOT):
 booting the game once writes `PSP/SYSTEM/DUMP/NPJH50605_EBOOT.BIN` in its memory stick folder. Checked 2026-12-04
 with the test PPSSPP (v1.20.4; test 43): the dump is the same as the decrypted EBOOT the patch tool writes
-(`EBOOT_dec.BIN`, 2,144,825 bytes) followed by 343 more bytes, which are not zero (what they hold is not yet known),
-so the engine reads either.
+(`EBOOT_dec.BIN`, 2,144,825 bytes) followed by 343 more bytes, which are not zero. They lie past the ELF's last segment (which ends at byte 2,144,808,
+so even the patch tool's file holds 17 bytes past it), so the program never loads them; they start
+FF EE DD CC BB AA 99 and the rest look random (7.39 bits per byte; read from both files, 2026-12-10). The engine
+reads either file.
 
 ## Status
 

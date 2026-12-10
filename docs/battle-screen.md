@@ -109,7 +109,10 @@ before side 0 chooses.
 The engine follows these rules ([audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
 Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**:
-壹 and 敵 in the tutorial). With a full gauge the player's label is hidden and anim 12, a △ glow, loops frames
+壹 and 敵 in the tutorial). Each side's label is 敵 when that side is marked a CPU, else 壹 for side 0 and 貳 for
+side 1 (`FUN_000738f8`). Only side 1 is ever marked, and only in modes 0 (free battle) and 2 (story)
+(`FUN_0006a93c`, `FUN_00073b9c`). So in mode 1 (net battle) side 1's label is 貳; a player on side 1 sees 貳 at the
+left (anim 10) and 壹 at the right (read from the code, 2026-12-10). The engine has no net battles. With a full gauge the player's label is hidden and anim 12, a △ glow, loops frames
 0–9. The shown value crossing 250 or 500 upwards plays anim 6 (the player's) or 8 over 17 frames; reaching 1000
 plays anim 7 or 9 over 21 frames and sound effect 0x16 (`FUN_00073fd4`). Anims 14 / 15 mark a side whose special is
 used up (player +0x28) (read from the code; the engine draws anims 6–9 since 2026-12-09, not 14 / 15).
@@ -133,7 +136,8 @@ is centred on a node of ID13711 anim 0, its top 100 pixels above it. The node is
 (`FUN_0006b9a0`, `FUN_0002b9a4`): id 3 for the front card (`FUN_00079134`); ids 0–4 are the anim's five card
 nodes. Each text's opacity depends on the hand's mode (widget +0xC); in most modes only the front card's is shown
 (read). **Checked** (test 32): the front card's text lands at the game's place, y 55–222, within about a pixel
-in x, drawn at 0.65 of the font's pixels (fitted). The engine draws the front card's text while side 0 chooses
+in x, drawn at 0.65 of the font's pixels: 13 / 20, the vertical text's scale
+([font-format.md](font-format.md#drawing); read from the code, 2026-12-10). The engine draws the front card's text while side 0 chooses
 (`--battle --window`); the other cards' texts are not drawn.
 
 **Buttons while choosing** (read): ←/→ rotate the hand, L toggles the spread view, ○ plays the front card, □ plays
@@ -168,8 +172,25 @@ frame 6 of the card's scene (read from the code, 2026-12-09; one link may make i
 In the game it shows, for example, 石 and 紙 with "属性: ✕" and "相性: ○" (**checked**: it appears after a card; its
 frames are not yet compared). **Checked** (test 36): side 1's parts sit where the `.ama` file puts them, as in a
 game frame. The engine draws the attacker's banner (side 0's or side 1's set) during its card or
-combo scene, side 1's from the scene's start and side 0's from its frame 6. When the banners are hidden is not yet
-known.
+combo scene, side 1's from the scene's start and side 0's from its frame 6.
+
+**When the banners and type icons hide** (read from the code, 2026-12-10). A part played once stops on its last
+frame and stays shown; the 属性 and 相性 parts are clear there by their own fade, but the type icons stay visible.
+Every call that hides them:
+
+| Call | When | What it hides |
+|---|---|---|
+| `FUN_000743bc` (from `FUN_0006946c`) | each round's start (`FUN_00043398` case 3) | hand anims 5–7, 10–27 (all type icons), 31–45, 46–61 (both banners), 62 |
+| `FUN_000698c0` | each round's start (case 3), the match's end (`FUN_00041534`), `FUN_00035068` | the whole hand widget (its draw flag, through its vtable +0x34, `FUN_00074708`), so both banners; also the name plates, bar, bar-tip icon, gauges and prompts. The hand's own states turn it on again at its next event (`FUN_0007652c` and others) |
+| `FUN_000751b8` (state 0xE) | side 0's choice ends with a card | anims 10–27 except 14 / 20 / 26: side 0's last icon and the front card's icons; side 1's icon stays |
+| `FUN_00075f50` | side 1's next card, or side 1 with no card | 14 / 20 / 26 (side 1's last icon), before the new one starts; at exactly 100, 58 and 61 |
+| states 7–10 and 0xF (`FUN_0007689c` … `FUN_00078958`) | side 0's banner | at exactly 100, 50 and 53; state 0xF on event 6 hides 13 / 19 / 25 before starting the next icon |
+
+So side 1's icon (frame 48) stays until side 1's next card or the round's start, and side 0's (frame 64) until
+side 0's next choice or the round's start. The HUD switch (↑, save +0x11E0; `FUN_0003b590` → `FUN_0006a104`) sets
+the hidden flag of the name plates, gauges, bar-tip icon and bar only, not of the hand, so it leaves the banners
+shown. The engine draws each banner during its card or combo scene only; it does not hold the icons across scenes
+yet.
 
 ## Other widgets (read)
 
@@ -180,6 +201,15 @@ known.
   frame 0, a full-screen colour card. **Checked** (tests 34 and 85): shot 42 of test 30 is the olive 壹試合目 card with
   the letterbox, and test 85 matched the 貳試合目 card (mean 0.39 levels), as the engine draws them. The engine draws the title, then 開始, over the first 60 frames of each
   round's start line; it does not draw the free battle's "×".
+  The steps (read from the code, 2026-12-10): `FUN_000710c0` is given the round (battle +0x2C) and a flag for a
+  battle with a chapter or other-battle number. Without the flag it shows anim 0, anim 5 and the two player cards
+  (anim 2 and 3 of their files) and counts 30 (state 1); with it, it starts at the round's card. The round's card is
+  anim round + 1 (`FUN_00071200`), so round 3 is anim 3 (參試合目), timed as the others. When a card's count of 30
+  reaches 28, tone 0x1C plays; at 0 the next card shows: the round's card after "×", then 開始 (anim 4 and 5,
+  `FUN_00071258`, state 4). When 開始's count ends the widget only marks itself done (state 0); 開始 stays shown on
+  its frame 0 until the battle hides the title (`FUN_000694c0` → `FUN_00071134`): in a battle with a chapter or
+  other-battle number, `FUN_00043398` case 4 on the first update it finds the title done; in a free battle, case 6,
+  once the rock-paper-scissors file is loaded and both sides are in step. The engine ends 開始 at frame 60 instead.
 - **Combo counter** (`FUN_0006f438`, `FUN_0006f574`; the engine draws it): at each play of a combo (`FUN_0003ca84`,
   when player +0x330 is set) it shows the count, player +0x434 + 1, then adds one to +0x434. ID13707 anim 4 is 連;
   the ones digit 壹…玖 is anim 15 + digit (16–24), or at exactly 10 a red 拾 (anim 5); from 11, a white 拾 (anim 25)
@@ -192,6 +222,20 @@ known.
   live, 壹連, 貳連 and 參連 show on the starter's and the next lines' scenes, and the engine's pieces match the
   game's to the pixel. The engine shows the count from each combo line's scene start, and does not draw the glow's
   play out.
+  More from the code (2026-12-10; keys read from ID13707):
+  - *Play-in*: each digit anim (5, 16–25) moves from y 89 to 100 over frames 0–7 while its height shrinks from 2×
+    to 1×, with a blue flash that turns white by frame 9 and is gone by 14; it holds frame 19. 連 (anim 4) is one
+    still frame. Each new count first hides every count anim (`FUN_0006f80c`: 4, 5, 14–25).
+  - *Side 1*: both sides share the same anims. A count for any side but the local player's (widget +0xC, setup
+    word 1) is offset by (300, 0), so a count for one side replaces the other's.
+  - *Past 19*: the ones kanji is anim 15 + n % 10 and the white 拾 (25) shows for every count from 11, so 21–29
+    look like 11–19. For 20, 30, … the "ones kanji" is anim 15, the small tens digit, which is then played over
+    frames 0–19 after its frame is set, a glitch. The small digits give the count: anim 14 frame (n % 10) − 1 (10
+    for 0) and anim 15 frame (n / 10 % 10) − 1. At 100 and up the tens wrap. Whether a combo can pass 9 is not
+    yet known. The engine draws counts 1–19 only.
+  - *Glow play-out*: at the combo's end `FUN_0006f3f0` plays anim 2 over frames 20–29 once, and hides the count at
+    the same moment. Its alpha rises from 0.5 to about 1 over those frames (it does not fade out); the update that
+    stops it hides it (`FUN_0006eef4`).
 - **Name plates** (ID13661–13681, HUD widget +0x24: `FUN_0006d9f8`, `FUN_0006db14`): each file has six anims; anims
   0–2 sit at the left edge, 3–5 at the right, both at y 122–138: the character's name in white, for example 阿良々木
   暦. At a round's start, after the title (`FUN_00043398` case 0xE, `FUN_00069790` → `FUN_0006dd3c`), side 0's
@@ -214,7 +258,18 @@ known.
   the node once per press; the engine reads the node at the prompt anim's current frame. Both give the same place:
   the nodes hold still on frames 0–60 of each prompt anim and move only on the loss's frames 61–80, when the markers
   are hidden (read from ID13659, test 72). The race starts when its scene, the counter line, has ended
-  (`FUN_00036064`). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`;
+  (`FUN_00036064`).
+  The race prompts' frames (read from the code, 2026-12-10; `FUN_0007319c`, `FUN_00072418`, `FUN_000724b8`):
+
+  | When | Prompt anim 0x3E + k |
+  |---|---|
+  | the prompts appear (after 0x39 ends) | each loops 4 frames by its button, chosen once: button 0 frames 20–23, 1 0–3, 2 30–33, 3 10–13; the prompt at the local side's count, which is 0 then, loops the lit range instead (25–28, 5–8, 35–38, 15–18) |
+  | a local press | that prompt plays 40–48 once and holds 48; no other prompt changes, and the next prompt is not lit (the side's marker moves to it) |
+  | a loss | all 12 show and play 50–79 once, holding 79 |
+
+  The timer 0x3A plays frames 0–239 once; tone 0x1F plays as the prompts appear and when the timer shows frames 30
+  and 60, and 0x20 at 90. The engine lights the next prompt after each press, loops 5 frames, and holds the hit at
+  49 and the loss at 80. Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`;
   [battle-flow.md](battle-flow.md), read from the code). 割込's tone 0x1A and anim 49 (frames 0–35) start on the
   cut card's scene frame 46, and the cut-in card's scene starts on its frame 52 (read from the code). **Checked**
   live (test 85): the game called `FUN_00071fdc` and played 0x1A with the cut card's scene counter on 45, which is
@@ -242,13 +297,40 @@ known.
     48 ends, all of it hides. The prompt widget is the battle screen's, not the scene's, so a landed press's hit
     (19 / 20) and its flash, and 成功 / 失敗, play on into the next scene (read from the code); the engine draws them
     so since test 81 (`hud::View::carried`), not compared with a game frame. `FUN_00071dc8` starts the sequence on the previous scene's last frame (test 55); the
-    engine starts it with the line's first frame, one update later. Live (test 55), each right button played 0x18,
+    engine starts it with the line's first frame, one update later. The rule (read from the code, 2026-12-10): the
+    sequence starts (`FUN_000301f8` → `FUN_00069eac` → `FUN_00071dc8`, only for the local side) in the same update
+    and the same branch of `FUN_0003829c` that starts the combo line (`FUN_00037264`, `FUN_0003736c`,
+    `FUN_0003c5dc`). That branch runs once both sides' step codes 0x19 and 0x1A have come in (`FUN_0003581c`,
+    `FUN_000358cc`). The battle reads the scene counter before the scene steps, so that update shows the previous
+    scene's last frame. What sets the battle's +0xC to 1 for that branch is not yet known. Live (test 55), each right button played 0x18,
     a wrong one 0x19, and 成功 / 失敗 0x2E / 0x2F followed.
   - The sound effects are tones of the common bank (bank 1, `es_s_btl`): each of these functions plays them with
     `FUN_00006c4c(DAT_00174fb8, 1, id)` (read from the code). The engine plays them with the prompt
     (`hud::Prompt::sounds`): in `--out`'s `audio.wav` and in `--window` ([testing.md](testing.md), test 42). Live
     (test 53), a landed press 1 and 2 queued 5 and 6, the wide window's landing press 0x17, and a press made 20
     frames early 8, each on the update where the press was decided.
+  - Each effect number is the tone of that number in `es_s_btl` (ID08611.phd): `FUN_00006c4c` passes the id on
+    unchanged (`FUN_0000fa98`). The battle screen's tones, by sample (counted in the files, 2026-12-10; 22,050 Hz
+    unless noted):
+
+    | Tone | Played by | Sample | Length | Volume (word 8) |
+    |---|---|---|---|---|
+    | 3 | the hand's choice | 48 | 5.16 s | 2000 |
+    | 4, 5, 6, 7 | a counter's △, presses 1–3 | 38, 39, 40, 41 | 3.23, 2.38, 2.62, 2.69 s | 3200 |
+    | 8 | a press missed by a key | 52 | 0.71 s | 3200 |
+    | 0xA, 0xB | the race won / lost | 53, 55 | 2.51, 2.02 s | 3200 |
+    | 0x14 | a gauge set higher | 43 | 1.53 s | 3200 |
+    | 0x15 | a gauge set lower | 0 (8,000 Hz, 80 bytes) | 0.02 s, near silent | 3200 |
+    | 0x16 | a gauge reaching 1000 | 74 | 1.18 s | 3200 |
+    | 0x17 | the wide window, race presses, a combo line, a rock-paper-scissors pick | 46 | 0.80 s | 4000 |
+    | 0x18, 0x19 | a sequence's right / wrong button | 1 (24,000 Hz), 34 | 0.89, 0.66 s | 3200 |
+    | 0x1A | 割込 | 31 | 1.83 s | 3200 |
+    | 0x1C | the round title's cards | 18 | 0.99 s | 2000 |
+    | 0x1F, 0x20 | the race's count-down | 75, 76 | 1.04, 0.77 s | 3200 |
+    | 0x2E, 0x2F | 成功 / 失敗 | 72, 73 | 2.16, 1.05 s | 3200 |
+
+    The battle code's other callers of `FUN_00006c4c` are in
+    [audio-format.md](audio-format.md#how-the-game-plays-sound).
 
   **Checked** (test 39): live, KYM's timed presses show the button, the closing ring and the wide window's 連打 ring
   as the engine draws them at the same scene frames; the live combo's sequence (test 37's shots) shows its slots,
@@ -261,15 +343,60 @@ known.
   last shows for line +0x0A frames and one more, 12 when +0x0A is 0 or less (`FUN_0006d92c`, `FUN_000214b0`).
   In the line files, 3,555 of the 3,567 texts of one or two rows have +0x0A = −1, and 181 of the 182 longer ones
   60–270. A page's rows are centred and stack upwards from the line box's bottom, 26 pixels apart (fitted, test
-  33). The engine draws it in `--battle --out` and `--battle --window` over each scene whose line has text (the
+  33). The code gives another layout (read from the code, 2026-12-10): the subtitle is a text object like the
+  menus' (`FUN_0006d5f8`: at (240, 268), block centred (anchor 2), bottom-anchored (1), rows left-aligned by
+  default), laid out by `FUN_00024088` with rows size + 2 + 8 · size / 24 apart, 28.7 at size 20, the last row's
+  top 22 above y 268 ([font-format.md](font-format.md#drawing)). Which one the game shows is not yet known. The
+  engine draws it in `--battle --out` and `--battle --window` over each scene whose line has text (the
   round-start line and some replies have none).
 - **Match end** (`FUN_00035a84`): 壹 / 貳 or 敵 by the winner, with 勝者.
+- **Rock-paper-scissors** (ID13705, HUD widget +0x20, made by `FUN_00069558` once the file is loaded; read from the
+  code and the file, 2026-12-10). It decides who attacks first in a free battle (setup words 7 and 8 both −1); none
+  of the 28 setups in the EBOOT is one. Its anims:
+
+  | Anim | What it is |
+  |---|---|
+  | 0 | a white flash over the screen: opaque on frame 0, half on 1, clear on 2 |
+  | 1 | the green background with 拳遊ビ |
+  | 2, 3 | 不戰勝, 再戰 |
+  | 4, 5, 6 | side 0's hand, 石 / 鋏 / 紙, from the left: in over frames 0–8 (from x −230, past +18, to 0), held to 110, out over 110–119; frames 120–209 the loser's, held and turned grey over 120–124 |
+  | 9, 10, 11 | side 1's hand, the same from the right |
+  | 7, 12 | streaks behind side 0's / side 1's hand (frames 0–119) |
+  | 8, 13 | "…" for a side that made no choice |
+  | 14 | the side labels: frame 0 壹 / 貳, frame 1 壹 / 敵 |
+  | 15, 16 | the 先攻 ring on the left / right |
+  | 17 | the choices round (240, 148): △ (top) 鋏, ○ (right) 石, □ (left) 紙, ✕ (bottom) ?; in over 0–9, a loop of 11–109, out over 110–118 |
+  | 18 | speed lines, 17 frames |
+  | 19 | 強制終了 イイ加減ニシナサイ |
+  | 20 | the letterbox |
+
+  Input (`FUN_0003e068`): ○ picks 石 (0), △ 鋏 (1), □ 紙 (2), ✕ a random one (3, random % 3); tone 0x17 for a
+  person's pick. A CPU picks 3, silently, on the first frame a pick is taken. A pick is taken only in states 1 and 2
+  and only once per side (`FUN_0006fb78`). The flow (`FUN_00043398` cases 4–0xD, the widget's update
+  `FUN_000702ac`):
+
+  1. After the round title (case 6): anim 0 plays, 17 plays in (`FUN_0006fa58`, `FUN_0006ff28`); state 1. A side
+     that picks plays 17 out.
+  2. Case 9 (`FUN_0006fc34`): 1, 20 and 14 (frame 1 against the CPU, mode 0) show, and a timer starts at
+     max(15, 60 − 10 × draws so far); state 2. The picks show when the timer ends or both sides have picked
+     (`FUN_0007055c`): 18, 7, 12 and each side's hand (or 8 / 13) play from 0, the winner's 15 / 16 plays, and each
+     side that picked plays its character's voice 0xF3A + n on stream 2 / 3 (`FUN_000342fc`); state 3.
+  3. When anim 7 reaches frame 19 the result is kept (`FUN_0006fe98`): the winner goes first; a side that did not
+     pick loses; no pick on either side, or the same pick, is a draw. After 15 frames (none on a draw,
+     `FUN_000708a4`): 不戰勝 for a win by no pick, the loser's hand at frame 120 and its streak hidden, or 再戰 for
+     a draw.
+  4. A draw replays the hands and streaks from frame 110 (`FUN_00070a70`); at anim 7's frame 119 it starts again
+     from step 1. The 20th draw shows anim 19 for 30 frames and ends the battle (`FUN_0003240c`). Otherwise the
+     widget waits 30 frames and is done (state 8); case 0xD hides and frees it (`FUN_000695f4`).
+
+  The engine does not draw it; it has no free battles.
 
 ## Not yet known
 
-- The rock-paper-scissors widget's animations. It is loaded only in a free battle (`FUN_000694f8`; setup words 7
-  and 8 both −1), and none of the 28 setups in the EBOOT is one.
-- Where the card text's scale comes from (it fits 13 / 20; the menus' texts and the subtitle use size / 24,
-  [font-format.md](font-format.md#drawing)), the subtitle's row spacing in the code, and which sound each effect
-  number is.
-- When the banners are hidden.
+- Whether the subtitle's rows sit 26 pixels apart and centred (fitted, test 33) or 28.7 apart and left-aligned in a
+  centred block (read from the code). Check: in test 30's shot 6, whether the two rows share their left edge or
+  their centre; or read the items' positions live at 0x00024B28 in `FUN_00024088`.
+- What sets the battle's +0xC to 1 before `FUN_0003829c` starts a combo line and its sequence. Check: a breakpoint
+  on the store, logging the scene counter.
+- Whether a combo can reach 10 plays.
+- The rock-paper-scissors widget against the game: no free battle has been played live.

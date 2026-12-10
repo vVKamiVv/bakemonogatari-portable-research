@@ -70,7 +70,7 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 | 1A | 341 | `CHAR_VISIBLE` | a0 side (absolute: 0, 1, ≥2 = both), a1 visible | every scene's start shows both characters again (`FUN_0004edf0`, read) | H ✓ |
 | 31 | 5 | `CHAR_TINT` | a0 other side, a1–a3 RGB 0–255, a4 dur | In-game (KYM 60, RGB 0,0,0, dur −1): the actor turned into a black silhouette at once | M ✓ |
 | 32 | 225 | `SET_FORMATION` | a0 1 = normal, 2 = swapped | *side0*; actors to preset slots (x = ±5). Scenes usually re-place the actors right after, so the in-game test only showed a small shift | M |
-| 30 | 151 | `LOOK_AT` | a0 mode (0 off, 1 other's bone, 2 direction, 3 camera), a1 bone or numpad direction, a2 weight, a3 other side | | M |
+| 30 | 151 | `LOOK_AT` | a0 mode (0 off, 1 other's bone, 2 direction, 3 camera), a1 bone or numpad direction, a2 weight, a3 other side | moves the pupils: char+0x1E0/0x1E4 (±0.07 in u, ±0.06 in v, `FUN_00028a64`) become the eye material's UV offset through effect callback 6 (`FUN_00027f6c`; read from the code, 2026-12-10, [model-format.md](model-format.md)). The engine does not do this yet | M |
 | 16 | 560 | `FACE_SET` | a0 part (1 upper face + eyes, 2 mouth, 3 left hand, 4 right hand), a1 pattern, a2 let the motion's face keys change it again | swaps the part's mesh for variant (slot) a1 ([model-format.md](model-format.md#swappable-parts-faces-and-hands)); e.g. KAN scene 101 sets eye pattern 0→1→2→1→0 over frames 5–12, a blink. a2 goes to the part's key flag; parts 1 and 2 both write the upper face's (char+0xD4). In-game: Hanekawa's eye pattern 13 = closed smile, 0 = open | H ✓ (parts 3/4: H) |
 | 3D | 19 | `FACE_SET_TABLE` | a0 side, a1 part, a2 table index, a3 flag | | H |
 | 38 | 0 | `AUTO_BLINK` | a0 enable, a1 animation id | switches the character's automatic blink on or off (FUN_00053338); the only thing that does ([model-format.md](model-format.md#automatic-blink-unused)) | H |
@@ -91,15 +91,15 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | 27 | 197 | `CAMERA_FOV2` | a0 FOV, a1 relative, a2 dur | arg order differs from 08. In-game (test 1): a0 is the FOV in degrees, stored at camera+0x80 (camera = `*(0x175270)` + 0x10) | H ✓ |
 | 09 0A 0B | 0 | `CAMERA_PITCH/YAW/ROLL` | a0 degrees, a1 dur, a2 relative | | H |
 | 29 2A 2B | 3 | `CAMERA_PITCH/YAW/ROLL_EX` | a0 degrees, a1 relative, a2 dur, a3 negate for role 1 | In-game (2A, NAD 50): +15° over 60 frames keeps Nadeko's face in the shot; +90° swung the camera round to the wall or behind the actors | H ✓ (2A) |
-| 28 | 189 | `CAMERA_ANIM` | a0 camera animation id ([table](camera-format.md#which-shot-plays)), a1 alt for role 1, a2 mode, a3 dur (≤0 = until cancelled), a4 start frame | plays a camera path. In-game: id 57 instead of 58 gave the other path's shot | H ✓ |
-| 42 | 7 | `CAMERA_ANIM_CHAR` | a0 side, a1 per-character index, a2 alt, a3 mode, a4 dur, a5 start | *side0* | M |
+| 28 | 189 | `CAMERA_ANIM` | a0 camera animation id ([table](camera-format.md#which-shot-plays)), a1 alt for role 1, a2 mode, a3 dur, a4 start frame (camera +0x110) | plays a camera path, which stops on its last frame. a2 is stored at camera +0x104, which nothing reads; a3 > 0 only keeps the command's task until the next camera command or the scene's end, a3 ≤ 0 ends it with the shot, so neither changes what is seen (`FUN_0005252c`, `FUN_0000b2c8`, `FUN_0005e0d8`; read from the code, 2026-12-10). In-game: id 57 instead of 58 gave the other path's shot | H ✓ |
+| 42 | 7 | `CAMERA_ANIM_CHAR` | a0 side, a1 row, a2 row for role 1, a3 mode, a4 dur, a5 start | *side0*; the camera animation id is ID08073[row][that side's battle index] (rows 0–3; database 0x23D480 + 0x68), then as 0x28 (`FUN_00053a74`; read from the code, 2026-12-10). The engine does not do this yet | H |
 
 ### Sound
 
 | Op | Uses | Name | Args | Notes | Conf |
 |---|---:|---|---|---|---|
 | 0F | 278 | `VOICE_START` | a1 = −1 disables lip-sync | *side0*; the voice was queued paused by the preload pass, this un-pauses it and starts lip-sync on the mouth slot. Voice, line and mouth row come from the talk line that started the scene (player+0x54/0x58/0x5C, [talk-lines.md](talk-lines.md)), lip-sync: [model-format.md](model-format.md#lip-sync), the voice files: [audio-format.md](audio-format.md). In-game (TUB 52 @30): `B_TUB_004`, mouth matches the engine | H ✓ |
-| 44 | 12 | `VOICE_START_TABLE` | a0 voice index, a1 lip index (per-character table), a2 mouth variant, a4 = −1 no lip-sync | *side0*; side 1's voice channel; the per-character table is ID08079 (14 rows × 12 columns; read) | H |
+| 44 | 12 | `VOICE_START_TABLE` | a0 voice index, a1 lip index (per-character table), a2 mouth variant, a4 = −1 no lip-sync | *side0*; side 1's voice channel: ID08079[a0][side 1's battle index] (14 rows × 12 columns), the listener's reply `CH_<listener>_<speaker>.adx` (rows 12–13 `S_<chr>_O_…`). All 12 uses have a4 = −1, so no lip-sync runs; if it did, it would move side 0's mouth (`FUN_0005109c`; read from the code, 2026-12-10). The engine does not play this voice yet | H |
 | 10 / 45 | 0 | `VOICE_STOP` | a0 fade | side 0 / side 1 | M |
 | 34 | 0 | `LIPSYNC_ENABLE` | a0 | | H |
 | 0D | 206 | `SE_PLAY` | a0 sound id, a1 use character's bank | `FUN_00050fc4`: a0 is a tone of the bank. a1 = 0 plays from bank 1 (`es_s_btl`), else from bank 2 + the command side's battle side (`FUN_0004e670`), that character's `es_s_<chr>` ([audio-format.md](audio-format.md#how-the-game-plays-sound)). Every id in the files is below its bank's tone count | H |
@@ -111,16 +111,16 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 
 | Op | Uses | Name | Args | Notes | Conf |
 |---|---:|---|---|---|---|
-| 11 | 0 | `PARTICLE_PLAY` | a0 resource, a1–a3 position, a4 dur | | H |
-| 2C | 14 | `PARTICLE_PLAY_REL` | a0 resource, a1–a5 as 1E, a6 dur, a7 variant flag | In-game (MYO 101, resource 4): a pink fight cloud with stars at the actor | H ✓ (flag: L) |
-| 2D | 13 | `PARTICLE_ATTACH` | a0 resource, a1–a3 offset, a4 other side, a5 attach point, a6 mirror, a7 follow bone, a8 dur, a9 variant flag | | H |
+| 11 | 0 | `PARTICLE_PLAY` | a0 resource (a row of ID08178), a1–a3 world position, a4 dur | does nothing unless a4 > 0 (`FUN_00051578`). Effects: [particles.md](particles.md) | H |
+| 2C | 14 | `PARTICLE_PLAY_REL` | a0 resource, a1–a5 as 1E (`FUN_0004f7e8`), a6 dur, a7 mash flag | a6 > 0 cuts the effect off after that many frames; ≤ 0 lets it end with its last emitter and particle, or at the scene's end. With a7 set the effect's scale is [1, 1.5, 2, 2.5][min(side 0's mash count / 6, 3)] each frame (`FUN_00052614`, `FUN_0005ee3c`; read from the code, 2026-12-10). In-game (MYO 101, resource 4 `EFF_CHO_MYO_01`): a pink fight cloud with stars at the actor. The engine does not play particles yet | H ✓ |
+| 2D | 13 | `PARTICLE_ATTACH` | a0 resource, a1–a3 offset in the bone's space, a4 other side, a5 attach slot (one of 31 node-name suffixes at 0x1761C8: 5 `_WAIST`, 15 `_HEAD`), a6 mirror (role 1 only), a7 follow bone, a8 dur, a9 mash flag | placed at the bone's matrix (`FUN_00028638`) times the offset; a7 ≠ 0 places it again every frame (no scene sets it); a8 and a9 as 0x2C's a6 and a7 (`FUN_0005270c` → `FUN_0005ec44`; read from the code, 2026-12-10). Draw priority 6, after the characters | H |
 | 14 / 15 | 0 | `SPRITE_PLAY` / `_B` | a0 resource, a1 anim, a2 start, a3 dur, a4 layer | *side0*; class A / class B, see below | M |
 | 35 | 0 | `SPRITE_PLAY_RANDOM` | a0 resource, a1 chance %, a2/a3 delay range, a4/a5 duration range | | H |
 | 36 / 3E / 40 | 99 / 0 / 28 | `SPRITE_SHOW` | *side0*; 36: a0 background animation + 1 (resource 8, `CMN/bg`; 0 = none), a1 resource (a row of ID08246), a2 anim, a3 frame held (class A only), a4 dur (−1 = no end; class B also 0), a5 layer. 3E: a0 side, rest shifted by one, a1 a row of the character table ID08077. 40: a1 a row of the stage table ID08080 | In-game (40, CMN 117): anims 0–3 at frames 0/15/30/45, dur 15, show full-screen still pictures of the stage (the school building, then desks) | M ✓ (40) |
 | 37 / 3F / 41 | 241 / 5 / 0 | `SPRITE_SHOW_B` | *side0*; as 36, plus a6 meter flag | | M |
-| 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; picks a stage preset: camera shot or reset, layout, clear colour, fog (see [stage-format.md](stage-format.md)). Preset number modulo the stage's preset count; −1 = random: (a random number % 40) % the count, the battle's first random pick preset 0 (read). In-game: preset 49 instead of 51 switched the background (the presets differ only in layout) | H ✓ |
+| 2E | 277 | `SCENE_PRESET` | a0 preset (−1 random), a1 alt for role 1 | *side0*; picks a stage preset: camera shot or reset, layout, clear colour, fog (see [stage-format.md](stage-format.md)). Preset number modulo the stage's preset count; −1 = random: (a random number % 40) % the count, the battle's first random pick preset 0 (read). The number is the next of four drawn per scene request (`FUN_00055b10` → `FUN_0005c0e0`, cycled by `FUN_0004e61c`, each draw skipping a value whose % 80 matches one of the last 40) from the shift register `FUN_000e9aec`, seeded from the clock at start-up, so the picks differ from run to run (read from the code, 2026-12-10). In-game: preset 49 instead of 51 switched the background (the presets differ only in layout) | H ✓ |
 | 1B | 39 | `STAGE_PARTS_VISIBLE` | a0 visible | `FUN_00051524`: shows (a0 ≠ 0) or hides the layout's parts (`FUN_0002c4b0`; read) | M |
-| 3B | 1 | `STAGE_ROT_Y` | a0 degrees per frame, a1 frames (≤ 0: a0 is the angle, set at once) | *side0*; turns the stage, actors included, about the vertical axis (stage+0x5A08, added to the stage's Y rotation); back to 0 when done. In-game (MYO 58, overhead shot): 0.25 (31° over 125 frames) vs 1.57 gave clearly different turns | H ✓ |
+| 3B | 1 | `STAGE_ROT_Y` | a0 degrees per frame, a1 frames (≤ 0: a0 is the angle, set at once) | *side0*; turns the stage about the vertical axis: stage+0x5A08 is added to each world part's Y rotation, while the parts' positions, the camera-attached parts and the characters are not turned by this code (`FUN_0002cb64`); a1 > 0 runs a task, and the angle goes back to 0 when it ends (`FUN_0005367c`, `FUN_000612b4`; read from the code, 2026-12-10). The engine does not do this yet. In-game (MYO 58, overhead shot): 0.25 (31° over 125 frames) vs 1.57 gave clearly different turns | H ✓ |
 | 33 | 0 | `SET_CLEAR_COLOR` | a0–a3 RGBA | | M |
 
 **Sprite classes.** Each pair is a class A (even: 14, 36, 3E, 40) and a class B (odd: 15, 37, 3F, 41)
@@ -176,7 +176,8 @@ nothing plays.
 - ID08188: in the lines seen, row = 1 + speaker × 4 + (side 0's row − 1).
 - The rows come from the talk line: line +0x6A → player +0x64, +0x6C → +0x68 (`FUN_00031a94` → `FUN_00055b10`
   → scene descriptor words 0xD/0xE → `FUN_0004df48`; [talk-lines.md](talk-lines.md)).
-- With character model 0x1D (char+0x20) the category is swapped: 3 → 0xD, else 0xE.
+- With character model 0x1D (char+0x20; `KAB.amo`, a Kanbaru costume, registry category 2 index 29, read from the
+  code, 2026-12-10) the category is swapped: 3 → 0xD, else 0xE.
 
 **Row pick:** index = player+0x38 (side 0) or +0x3C (side 1) modulo the number of rows of that category. The
 preload pass stores it at player+0x980 / +0x984 (float). +0x38 / +0x3C come from an LFSR that keeps a history (read

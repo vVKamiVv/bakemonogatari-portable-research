@@ -17,7 +17,7 @@ of that type; "known" means the meaning is understood too.
 | `.amm` | `#AMM` | motion (skeletal animation) | decoded, see [motion-format.md](motion-format.md) |
 | `.bsk` | `#BSK` | motion table: motion number → the character's motion file | partly, see [motion-format.md](motion-format.md#which-motion-a-scene-plays) |
 | `.amc` | `#AMC` | camera animation | decoded, see [camera-format.md](camera-format.md) |
-| `.ame` | `#AME` | particle effect | not decoded |
+| `.ame` | `#AME` | particle effect (`rom/particle/`, 12 files): a tree of emitters, drawables and modifiers; scenes name them through ID08178 | decoded and known for all 12 files (read from the code, 2026-12-10), see [particles.md](particles.md); the engine does not play them yet |
 | `.amb` | `#AMB` | container ("bundle") | **decoded**, see below |
 | `.bin` | (none) | tables, name lists; talk lines and their text ([talk-lines.md](talk-lines.md)), deck tables ([battle-flow.md](battle-flow.md)) | per file |
 | `.bip` | (none) | lip-sync line, one level and vowel per frame (`rom/clipper/`) | decoded, see [model-format.md](model-format.md#lip-sync) |

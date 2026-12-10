@@ -21,12 +21,14 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   [audio-format.md](audio-format.md#levels)). The volume options are read from the code (2026-12-09): each
   0–100 in steps of 20, applied as option / 100 (the streams through `adxt_SetOutVol` in 0.1 dB, the tones on their
   channel 2); BGM covers the BGM, the ambience, the movies' sound and `B_KYM_370`, voice the talk and system voices,
-  effects the `es_s_*` tones ([audio-format.md](audio-format.md#levels)). The engine has no options and plays at
+  effects the `es_s_*` tones ([audio-format.md](audio-format.md#levels)). The exact formula from an option to a level
+  is read too (2026-12-10, [audio-format.md](audio-format.md#levels)). The engine has no options and plays at
   100. Still open: a level measured with an option lowered. Check: set an option lower, record, and fit.
 - **Which voice file a line plays.** The engine plays voice category 0 entry +0x6E of the line; 3,970 of the 3,981
   voiced lines name a file in the speaker's own folder (read from the line files). Read from the code
   (2026-12-09): the battle's voices are loaded before the match (`FUN_00033d28`) and play from memory, which is why no
-  call to the stream opener `FUN_00010be4` was seen; voice entries 3749–3758 and 3998–4007 stream instead. KYM's
+  call to the stream opener `FUN_00010be4` was seen; voice entries 3749–3758 and 3998–4007 stream instead, from the same category 0 entry, so the file is the same
+  either way (`FUN_000342fc`, read 2026-12-10). KYM's
   lines 43–52 and TUB's line 43 play `<CHR>_R_SPRO_001.adx`, 44.1 kHz stereo soundtracks of CMN scene 136
   ([talk-lines.md](talk-lines.md#checked), [audio-format.md](audio-format.md#how-the-game-plays-sound)). Not fitted
   to a recording. Check: fit those lines' files to a `DumpAudio` recording, as test 48 fitted 11 voice files.
@@ -39,8 +41,22 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 - **The BGM around movies and menus.** The menus play BGM 1 (`bgm01_efx`, category 29 entry 1; `FUN_0009744c(0)` →
   `FUN_00033c28`), a match's end plays 0x1A after a win or 0x1B after a loss (`FUN_00041534`), and a movie's sound
   replaces the BGM stream (stream 0 of `DAT_00176540`); all read from the code, and the engine plays them so since
-  test 80. Test 80's tap has sound after the match's end, not identified as 0x1B. Check: fit the BGM files to a tap
-  of the title, the main menu and a match's end.
+  test 80. Test 86's log saw a lost match's end play 0x1B in the game; the engine's tap was not fitted to it. Check:
+  fit the BGM files to a tap of the title, the main menu and a match's end.
+- **Stage ambience, live.** Only a free battle's intro and round set-up start it (`FUN_00032be0`, category 29 entry
+  0x1F + stage; read from the code, 2026-12-10), and no setup in the EBOOT is a free battle. Check: log
+  `FUN_00032be0` and `FUN_00033198` in a free battle's intro in the test PPSSPP.
+- **The BGM fade's rate.** A BGM change fades the old stream over 30 (15 at a special's end) calls of the stream's
+  update (`FUN_000112cc`; read from the code, 2026-12-10); whether that update runs once per game update or per
+  vblank is not yet known. Check: count `FUN_000112cc`'s calls over a second.
+- **CRI's vsync callback.** A movie's frame n shows once the decoder's vsync count reaches about 2n (`FUN_00116acc`),
+  which gives 29.97 pictures a second if `FUN_00118268` runs once per display vsync (read from the code, 2026-12-10;
+  [audio-format.md](audio-format.md)). Check: count its calls against vsyncs while a movie plays.
+- **The navigator voices, live.** Which id plays when and which file each id picks are read from the code
+  (`FUN_000ca10c`, 2026-12-10; [menus.md](menus.md)); the engine plays none. Check: log `FUN_000ca10c` and
+  `FUN_000342fc` at the title, the main menu and the story list, and hear one against its file.
+- **The Shinobu viewer's tone 5.** Sequence 23 plays `es_s_snb` tones; tone 5's path (`FUN_00062c08`) is not fully
+  traced (2026-12-10). Check: a breakpoint on `FUN_0006306c` in sequence 23 at the clock's minutes 10, 30 and 50.
 
 ## Start screen and match end
 
@@ -72,11 +88,6 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   after a CPU's miss (a failed roll leaves the widget undecided, `FUN_00030efc`); the CPU's side is read from the
   code only (read twice). Check: in the test PPSSPP, break on `FUN_00030efc` for the CPU's press widget during its
   special and log when the next press's widget starts.
-- **The combo percent.** A combo line pushes int(int(strength × against% / 100) × combo% / 100) × the type factor
-  (read from the code twice). Test 25's live combo had 100 in both percent columns of all 3 lines, so the combo% step
-  is not yet tested ([battle-flow.md](battle-flow.md#checked)). Check: in the test PPSSPP, play a combo
-  whose line has another combo percent (written into the talk database in RAM if no line file has one) and fit the
-  push.
 - **The cut-in card's gauge threshold.** A card is playable as a cut-in only with line +0x1F set and a gauge at or
   above its +0x1A (`FUN_0004b3b0`, read from the code twice). Test 57's live cut-in (TUB's line 52, +0x1A = 750) came
   at a gauge of 783, which fits, but a CPU holding a cut-in card below its threshold was not watched. Check: in the
@@ -88,6 +99,21 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   (`FUN_00036b3c`, `FUN_00036abc`) and drawn by the engine (test 71); test 72 saw the special go on to press 2
   after each won race, but which line played was not logged. Check: test 72's set-up with a breakpoint on
   `FUN_00036b3c` logging the slot.
+- **Side 0's interrupt, live.** Side 0's △ (a special) and □ (a cut-in) in mode 4, and a CPU's special answering
+  side 0's missed special press, are read from the code (2026-12-10,
+  [battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)); the engine does neither yet. Not yet known: whether side 0's press acts 2
+  frames late as the CPU's does, and what a choice made during the reply (states 6 and 7) does in state 0xF. Check:
+  press △ and □ at known frames in mode 4 and during a reply, and trace the states.
+- **What starts a combo line's branch.** A sequence's prompt starts in the same update as its combo line
+  (`FUN_0003829c`), once the battle's +0xC is 1; which store sets it is not yet known (read 2026-12-10). Check: a
+  breakpoint on that store, logging the scene counter.
+- **Setup word 12.** It is 1 only in chapter 3's setups and goes to the scene lookup `FUN_000569d8`; what it changes
+  is not yet known. Check: clear it in RAM before a chapter 3 battle and compare the scenes.
+- **System lines with no reader.** Lines 15–17 and 22, and line 43 of every character but KYM, are read by nothing
+  found in the code (2026-12-10, [battle-flow.md](battle-flow.md)). Check: a read watch on those lines through a full
+  match.
+- **Whether a combo can reach 10 plays.** The combo counter's glitch past 19 and the "拾" digit are read from the code
+  ([battle-screen.md](battle-screen.md)); no live combo has gone past 3. Check: not yet planned.
 
 ## Battle screen
 
@@ -96,14 +122,17 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   85's breakpoint on `FUN_00077b08` did not fire ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Check:
   screenshots of side 0's card scene in the test PPSSPP compared with `--battle 0:0 --out` at the same scene frames.
 - **The banners' frames.** The banner parts' fades over time are not compared (test 36). The type icons are held
-  across scenes (read from the code). Check: screenshots every few frames through a card scene, as test 37 took them.
+  across scenes until side 0's next choice ends, side 1's next card or the round's start (read from the code,
+  2026-12-10, [battle-screen.md](battle-screen.md)); the engine does not hold them yet. Check: screenshots every few frames through a card scene, as test 37 took them.
 - **The bar-tip icon and the gauges' anims, against game frames.** The icon's states and their anims, and the
   gauges' anims at 250, 500 and 1000, are read from the code and drawn by the engine since 2026-12-09
   ([battle-screen.md](battle-screen.md#bar)); test 85's `--out` render shows them (the icon's anims, a full gauge's
   burst). Not compared with a game frame. Check: screenshots of the icon after a push and with a full gauge in the
   test PPSSPP, compared with `--out`.
 - **The round title's other cards.** Tests 34 and 85 compared the 壹試合目 and 貳試合目 cards (mean difference
-  0.39 levels for 貳); the 開始 card (anim 4) that follows and round 3's are not compared. The free battle's × intro cannot be reached: none of the 28 setups is a
+  0.39 levels for 貳); the 開始 card (anim 4) that follows and round 3's are not compared. 開始 stays shown until
+  `FUN_00043398` case 4 finds the title done (`FUN_000694c0`; read from the code, 2026-12-10); the engine ends it at
+  frame 60. The free battle's × intro cannot be reached: none of the 28 setups is a
   free battle. Check: screenshots of 開始 (anim 4) and at round 3's start compared with `--out`.
 - **The combo counter's play-in and side 1.** The digits' 20-frame play-in is not compared frame by frame, and side
   1's counter, drawn 300 pixels to the right, is checked by eye in the engine only (test 37). Check: screenshots
@@ -121,10 +150,16 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 - **The battle's result pages.** After a match the game shows page 0xF (time, awards, rank), then by the battle
   page 0x10 (a chapter's result), page 24 after the tutorial, and 0x12 (the clear card, with voices), then the save;
   the pages' states, files, tones and the rank's formula are read from the code (2026-12-09,
-  [menus.md](menus.md#after-a-story-battle)). The engine shows its own 勝利 / 敗北 instead. Between rounds, test 85
-  saw the round's result card (壹試合目 勝利 with 敵) and then the PSP's own save dialog offering リプレイデータ
-  (replay data), in the tutorial played as a normal battle; neither is in the engine, and when the replay save is
-  offered is not yet known. Check: capture the pages in the test PPSSPP after a won story battle.
+  [menus.md](menus.md#after-a-story-battle)), and since 2026-12-10 also the thinking time, the award lines and the
+  coin count at save +0x707C ([battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)). Between rounds, test 85 saw the round's
+  result card (壹試合目 勝利 with 敵) and then the PSP's own save dialog offering リプレイデータ (replay data); the
+  replay is offered after every round, except in the tutorial or when nothing was recorded (read from the code,
+  2026-12-10). The engine shows its own 勝利 / 敗北 instead of all of these. Which stamp (良 可 秀 優) each of ID14139's
+  anims 2–5 draws is not yet known. Check: capture the pages in the test PPSSPP after a won story battle, and draw
+  ID14139's anims 2–5.
+- **Rock-paper-scissors, live.** The widget (ID13705) is read from the code (2026-12-10,
+  [battle-screen.md](battle-screen.md)); only a free battle loads it, and no setup in the EBOOT is one. Check: start
+  a free battle in the test PPSSPP and capture the widget.
 
 ## Font
 
@@ -136,6 +171,10 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   three times, the engine does the same). Test 33 compared one two-row page; texts of three or more rows and the
   page timing are not compared. Check: screenshots through a line with a longer text (+0x0A 60–270) in the test
   PPSSPP, timing the page change.
+- **The subtitle's row layout.** Test 33 fitted rows 26 pixels apart and centred; the code (`FUN_00024088`, read
+  2026-12-10) gives 28.7 pixels at size 20, rows left-aligned in a centred block ([font-format.md](font-format.md)).
+  The engine follows test 33. Check: in test 30's shot 6, whether the two rows share a left edge or a centre, or
+  read the items' positions live at 0x00024B28.
 - **Other card texts.** Test 32 compared one front card's text. Other cards' texts while the hand turns, cards with a
   line break or 14+ characters (`hud::card_column`, [font-format.md](font-format.md#vertical-text)), and the window's
   card text (seen in test 40's screenshots) are not compared with a game frame. Check: screenshots as in test 30 with
@@ -167,6 +206,28 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 - **The opcodes not A/B-tested.** 04, 0D, 0F, 1B, 22, 25, 2D, 30, 32, 3D, 3F, 42 and 44 ran with the files'
   arguments, but their effects were not changed and compared ([scene-opcodes.md](scene-opcodes.md#not-yet-verified)).
   Check: change an argument in the test ISO and compare, as for the ✓ opcodes.
+- **Particles, live.** The `.ame` effects are decoded from the code (2026-12-10, [particles.md](particles.md)); the
+  engine does not play them yet. Not yet known: on which scene frame an effect first updates and last draws, whether it
+  updates once per game frame, how the colour lerp rounds, and whether anything reads flag 0x8000000, the u16 before
+  the texture index or header 0x04 / 0x08 / 0x24. Check: breakpoints on `FUN_000dc424` and `FUN_0005e7ac` during a
+  scene with opcode 0x2C or 0x2D (KYM 62 uses 0x2D at frame 114 for the "?", fading around frames 167–172), and read watches on those fields.
+- **Camera roll and the orbit after a rolled shot.** The GE view turns by Rz(−roll) after the camera's rotation
+  (read from the code, 2026-12-10); its sign on screen depends on the VFPU's convention. After a shot the orbit keeps
+  the shot's roll and FOV, as the engine now does ([camera-format.md](camera-format.md)). Check: a game frame of a
+  rolled shot and of an orbit command after it, against the engine at +roll and −roll.
+- **Culling.** Material bit 1 turns culling on (GE 0x1D) with direction 0x9B = 0 for every ordinary draw (read from
+  the code, 2026-12-10); which winding that culls on screen is not yet known, and the engine draws every face. Check:
+  a game frame of a part whose material has bit 1 set, against the engine with each winding culled.
+- **The three direct-colour textures.** Their flags set the swizzle bit, but the engine reads them as linear
+  (`SNB.amt` entry 2, `KYM/w25_pants.amt` entry 2, `KRM.amt` entry 5; [model-format.md](model-format.md)). Check: a
+  game frame showing one of them, against both decodings.
+- **Stage part animations.** Read from the code (2026-12-10, [stage-format.md](stage-format.md)): a part's motion
+  loops from frame 0 (or a global counter), and +0x14 ≠ 0 plays tone +0x18 of `es_s_btl` on frame +0x1C; the
+  engine does neither yet. Check: NSP part 26 in the test PPSSPP should play tone 34 on its frame 2.
+- **Line fields +0x7A and +0x7C.** +0x7A is a flag read by the class 3 / 4 combo handlers and MYO's and MEM's
+  special rules, and +0x7C is summed into the deck's total (read from the code, 2026-12-10,
+  [talk-lines.md](talk-lines.md)); +0x7A's effect and +0x7C's screen are not yet known. Check: break on `FUN_000c4c7c`,
+  and read the deck screen's total.
 - **`FACE_SET`'s parts 3 and 4.** The code sets the left and right hand; not seen in the game
   ([scene-opcodes.md](scene-opcodes.md#not-yet-verified)). Check: not yet planned.
 - **Both characters at a scene's start.** The engine shows both characters at every scene's start and resets
@@ -190,9 +251,11 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 - **The title's cursor with a save.** With a save on the memory stick the game's title opens its choices on
   つづきから (test 84); the engine has no saves and opens on はじめから. Check: once saves are read.
 - **The main menu's moving parts.** The game's main menu shows "new" marks on ライブラリー and シングルモード and
-  scrolls its skyline (test 84: the only differences, rows 160–240, mean 4.4–7.1 levels on the 8 items); the engine
-  draws neither. Not compared: the intro (frames 0–11) and the closing and leaving animations. Check: read the
-  skyline's anim and the marks' tests (`FUN_000a676c`), then capture the game's main menu during its transitions.
+  scrolls its skyline (test 84: the only differences, rows 160–240, mean 4.4–7.1 levels on the 8 items). The
+  skyline's anim and the marks' tests are read from the code (2026-12-10, [menus.md](menus.md)); the engine scrolls
+  the skyline since 2026-12-10 (a key's clamp word 0 repeats its texture; test 86's window run showed the buildings
+  continuing where the old build smeared the texture's edge) and draws no "new" marks. Not compared: the intro
+  (frames 0–11) and the closing and leaving animations. Check: capture the game's main menu during its transitions.
 - **The story list beyond one capture.** Tests 75 and 84 compared the idle list on the tutorial only, with a save
   that had two stories open. Not compared: the intro, moving (the animals and skylines going out and in), leaving, the other
   stories' cursor bar places and descriptions, the "new" marks and rank stamps. Check: capture the game's story list
@@ -219,8 +282,8 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   the story list's confirm answered はい. Not run: the list after a loss (再戦する, the same battle again), the main
   menu's はい, and ✕ (rows 0 and 1 open the list again on row 0, rows 2 and 3 act as ○; read from the code); these
   are covered by unit tests only. The engine fades to black over 6 updates before the next sequence, as the game's
-  `FUN_00097270(0.2, 1)` does (read 2026-12-09); the game then fades back in over the battle, saves and fades out
-  again, which the engine skips (no saves). Check: capture the game's list after a won and a lost story battle; lose a story battle in the engine and take
+  `FUN_00097270(0.2, 1)` does (read 2026-12-09); the game then fades back in, saves and fades out again (states
+  0x21–0x23, read 2026-12-10), which the engine skips (no saves); what shows under that fade-in is not yet known. Check: capture the game's list after a won and a lost story battle; lose a story battle in the engine and take
   再戦する.
 - **The end of a chapter.** A win in a chapter's battle 3 or in the tutorial goes to the main menu whatever the row
   (`FUN_00047df8`; read, not run: test 77 played battles 0 and 1 only). The engine takes the same path, without the
@@ -232,46 +295,37 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   Not compared: its opening and closing. The texts fade with their
   anchors (0 to 1 over frames 0–5, back over 110–119; read, and the engine since test 81), and the box closes once
   the dialog manager sees the answer (`FUN_00095320` → vt+0x1D4). The voice 0x3A at the end of the open table is not
-  played (the navigator voices' files are not yet known). Check: capture the game's dialogs opening and closing, and
+  played (the story's dialog has voice word 0 and plays none; the quit dialog and the battle-end confirms do; read
+  2026-12-10). Check: capture the game's dialogs opening and closing, and
   compare rows 104 and 144 against the engine's draws.
 - **The button bar against the game.** The bar has no show or hide animation and is hidden while the main menu's
   movie runner is in state 5 (read). Compared with two captures only (test 75). Check: compare more pages' bars.
+- **The title's fades and idle.** The title movie starts under a 0.2 s fade from white, START fades it to white and
+  the page fades in from white, and after about 60 s left alone (1,802 updates in title state 6) the title calls its
+  vt+0x54 and fades to white into sequence 2 (read from the code, 2026-12-10, [menus.md](menus.md)); the engine does
+  none of these. Check: capture the title's START and its minute mark in the test PPSSPP.
+- **The menus' other pages.** What opens pages 8, 0xA, 0xB and 0x17 is not yet known (2026-12-10,
+  [menus.md](menus.md)). Check: a breakpoint on `FUN_00097c50` with those pages.
 
 ## Not yet known
 
-Open research questions, one line each; the details are in each document's own section.
+Open research questions, one line each; the details are in each document's own section. Most of the questions this
+list held were read from the code on 2026-12-10; what is left:
 
-- The battle's end after a match's last round (state 0x14, test 66) and what plays between rounds: the engine's
-  result screen is its own ([battle-flow.md](battle-flow.md#the-round), [engine.md](engine.md#not-done-yet)).
-- The movie player (`DAT_00175328`, a CCSofdecManager at draw priority 11, `FUN_0000fbcc`; its draw `FUN_0000ff10`
-  draws only while a movie plays, read): what `FUN_000100d0`, `FUN_0001025c` and `FUN_00010144` do, and how it keeps
-  a movie in step with its separate `.adx` sound (the engine starts both together and shows frames by the clock)
-  ([menus.md](menus.md#story-movies)).
-- The main menu's "new" marks' tests (`FUN_000a676c`, `FUN_00091b44`); which file each navigator voice id plays
-  (each navigator has a category table, 30–40; `FUN_000ca10c`) ([menus.md](menus.md#the-main-menu-page-2)).
-- The dialog box's other kinds' anchors and the fifth word of its table rows ([menus.md](menus.md#the-dialog-box-page-22)).
-- The result pages: the rank stamps' order, what save +0x707C counts, the pages' draw priority against the fade
-  ([menus.md](menus.md#after-a-story-battle)).
-- When the PSP's replay save (リプレイデータ) is offered between rounds (test 85).
-- The game's menus past the story list, the story's order and saves (`SDGAME.BIN` is encrypted) ([release.md](release.md#scope),
-  [battle-flow.md](battle-flow.md#not-yet-known)).
-- Particles (`.ame`, the `PARTICLE_*` opcodes): not decoded ([formats.md](formats.md#file-types)).
-- The 343 bytes after the EBOOT in PPSSPP's dump ([release.md](release.md#the-decrypted-eboot)).
-- Sound: ambience, other modes' BGM, the tones' other words, the missing tones of test 52, where the −3 dB is
-  applied, the options below 100 ([audio-format.md](audio-format.md#not-yet-known)); and a sound at about
-  108–115 s of test 51's recording that fits no bank ([testing.md](testing.md), test 51).
-- Battle rules: the event recorder, the deck editor, the system lines, the result screen's numbers, setup words
-  4–6 ([battle-flow.md](battle-flow.md#not-yet-known)).
-- Battle screen: the rock-paper-scissors widget, the text size's scale, when the banners hide
-  ([battle-screen.md](battle-screen.md#not-yet-known)).
-- The font: one size rule for the subtitle (size / 24) and the card text (13 / 20)
-  ([font-format.md](font-format.md#drawing)).
-- Cameras: the unnamed files, the second camera object, the random motion's last-shot flag
-  ([camera-format.md](camera-format.md#not-yet-known)).
-- Lighting: the shade-map pass's texture function, the wall about 7 % brighter at frames 71–120
-  ([lighting.md](lighting.md#not-yet-known)).
-- Models: material bits, texture flags ([model-format.md](model-format.md#not-yet-known)).
-- Motions: the node mapping array, header words, the `.bsk` fields ([motion-format.md](motion-format.md#not-yet-known)).
-- Sprites: the rows of ID08080 ([sprite-format.md](sprite-format.md#not-yet-known)).
-- Talk lines: the other line fields ([talk-lines.md](talk-lines.md#not-yet-known)).
+- The saves: how `SDGAME.BIN` is encrypted and laid out, so the story's progress, decks and ranks can be read
+  ([release.md](release.md#scope), [battle-flow.md](battle-flow.md#not-yet-known), [menus.md](menus.md)).
+- Sound: the missing tones of test 52, and a sound at about 108–115 s of test 51's recording that fits no bank
+  ([audio-format.md](audio-format.md#not-yet-known), [testing.md](testing.md)).
+- Lighting: the classroom wall about 7 % brighter at scene frames 71–120 ([lighting.md](lighting.md#not-yet-known)).
+- Cameras: the roll's sign on screen ([camera-format.md](camera-format.md#not-yet-known)).
+- Stages and models: the cull winding, the three direct-colour textures, what HAV shows for preset 71
+  ([stage-format.md](stage-format.md#not-yet-known), [model-format.md](model-format.md#not-yet-known)).
+- Battle: setup word 12, the system lines with no reader, side 0's interrupt timing, the rank stamps' glyphs
+  ([battle-flow.md](battle-flow.md#not-yet-known)).
+- Battle screen and font: the subtitle's row layout, what sets the battle's +0xC
+  ([battle-screen.md](battle-screen.md#not-yet-known), [font-format.md](font-format.md)).
+- Talk lines: +0x7A's effect and +0x7C's screen ([talk-lines.md](talk-lines.md#not-yet-known)).
+- Particles: the first and last frames of an effect, the colour rounding, the unread fields
+  ([particles.md](particles.md#not-yet-known)).
+- Menus: pages 8, 0xA, 0xB and 0x17, the title's vt+0x54 ([menus.md](menus.md)).
 - What the engine does not do yet: [engine.md](engine.md#not-done-yet).

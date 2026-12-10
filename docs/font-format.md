@@ -59,12 +59,29 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
 
 ## Drawing
 
-- **Size**: a text of size n is drawn at s = n / 24 of the font's pixels (`FUN_00021628`; read from the code). The
-  subtitle (size 20) fits a game frame at that scale, 0.83 (see [testing.md](testing.md), test 31). The card text
-  (size 13) fits 0.65, 13 / 20 ([vertical text](#vertical-text)), so where its scale comes from is not yet known.
+- **Size** (read from the code, 2026-12-10): each run of text (one row of a horizontal text, one character of a
+  vertical one) is drawn by the font library into an image of its own (`FUN_000e01a8`, `FUN_000e0e78`, the
+  texture `FUN_000e9394`: width at +0x10, height at +0x12). A text of size n draws that image at n / its height
+  (horizontal) or n / its width (vertical) (`FUN_00023d88`, `FUN_0002d874`, `FUN_0002d998`, `FUN_0002da88`,
+  `FUN_0002dc70`). The image's height is 2 + the font's largest glyph height, and a vertical image's width is the
+  font's largest glyph width in 1/64 pixel, shifted down by 6. The font library's font info (kept at +0x10 of the
+  game's font slot, `FUN_0014BBA0`) gives both; from this file's header they are 22 (u16 at 0xFE) and 1339 (s32
+  at 0xF4). So:
+
+  | Text | Scale |
+  |---|---|
+  | horizontal (menus, subtitle) | n / (22 + 2) = n / 24 |
+  | vertical (the card text) | n / (1339 >> 6) = n / 20 |
+
+  Both match game frames: the subtitle (size 20) at 0.83 (test 31), the card text (size 13) at 0.65 (test 32).
+  Which header fields the font library puts in those two info fields is taken from the library's info layout,
+  not read in the game's code; the live info confirms it: RAM 0x08A03E88 held 1339 in word +0 and 22 in halfword
+  +0x52, the header's 0xF4 and 0xFE (test 86). The engine reads the scale from the font's header this way.
 - **Centred texts** (anchors 2 / 2, `FUN_00021628`; read from the code): the menus' descriptions, the story list's
   and the dialog's texts. Rows are left-aligned in a block n · (size + 2) high for n rows, as wide as its widest
-  row and centred on the anchor; row k's top is k · (size + 2 + 8s) below the block's. A row's width is the sum of
+  row and centred on the anchor; row k's top is k · (size + 2 + 8s) below the block's. `FUN_00024088` steps a row
+  by its height, the text's gap (2.0, set by `FUN_00022050`) and 8 × its scale, when the text's +0x6C is set and
+  +0x70 clear, as they are by default (read from the code, 2026-12-10). A row's width is the sum of
   its glyphs' advances × s. The button bar's labels take the same width, with no pad; the bar's + 2 is the gap to
   the icon ([menus.md](menus.md#the-button-bar)). The engine places them so since test 81 (`text_block` in
   `main.rs`); test 84 compared the main menu, story list and dialogs with game captures.
@@ -74,8 +91,10 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with the black outline above. The text is not
   typed out: it shows in pages of two rows, each page whole, its rows stacked up from the line box's bottom, 26
   pixels apart (fitted, test 33; the page timing is in [battle-screen.md](battle-screen.md#other-widgets-read)).
-  The centred texts' rule would give 28.7 at size 20; whether the subtitle goes through `FUN_00021628` is not yet
-  known.
+  In the code the subtitle is a text object of the same kind (`FUN_0006d5f8`: block anchor 2, bottom anchor 1, rows
+  left-aligned by default), drawn through `FUN_00021628` and laid out by `FUN_00024088`, which gives rows 28.7 apart
+  at size 20, left-aligned in a block centred on x 240, the last row's top 22 above y 268 (read from the code,
+  2026-12-10). This disagrees with test 33's fit; which one the game shows is not yet known.
   The engine skips characters the font lacks.
 - **Vertical text** (the hand's card text; see below).
 
@@ -116,9 +135,9 @@ characters itself.
   0x14F8E0, 0x14F958, 0x14F9F0, 0x14FA48 and 0x14FA70 (base 0x08804000 at run time; EBOOT file offset =
   address + 0xC0).
 
-- **Size** (fitted): the card text is size 13 (`FUN_00021828`), but a game frame fits 0.65 of the font's pixels
-  (13 / 20), not 13 / 24 as `FUN_00021628`'s rule gives (see [testing.md](testing.md), test 32). Where the card
-  text's scale comes from is not yet known.
+- **Size**: the card text is size 13 (`FUN_00021828`, the hand's +0x12C = 13.0, `FUN_00074138`). A vertical
+  character's image is 20 pixels wide, so it is drawn at 13 / 20 = 0.65 ([drawing](#drawing); read from the code,
+  2026-12-10), which a game frame fits (test 32).
 
 `Font::column` in `engine/src/pgf.rs` sets a column this way. A hand card's text is set in one column whatever its
 line breaks: `FUN_00074740` sets the text object's +0x450, and in that mode `FUN_00022320` drops every line break

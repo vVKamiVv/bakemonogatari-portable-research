@@ -8,6 +8,26 @@ A camera file holds **shots**: animated eye position, target, roll and field of 
 - `<CHR>_EX.amc`: per-character shots for `CAMERA_ANIM`.
 - `CHR_RND.amc`: the shots of random motions (`RANDOM_MOTION`), placed relative to the character. 14 shots:
   0–3 run 76 frames, 4–7 2, 8–10 6, 11 36, 12 35, 13 20.
+- 94 files have no name. 93 of them are in no code table, and 92 of those are single shots equal at every frame
+  to a shot of a named file: the separate shots the EX files were built from (counted in the files,
+  2026-12-10):
+
+  | IDs | Same as |
+  |---|---|
+  | 1–9 | `BLK_EX` shots 12–20 |
+  | 38–48 | `CHR_RND` shots 0–10 (43 and 45 equal shots 5 and 7) |
+  | 75–81, 83–85 | `HTG_EX` shots 0–9 |
+  | 88–101, 103–110 | `KYM_EX` shots 0–21 |
+  | 112–119 | `MYO_EX` shots 0–7 |
+  | 122–124 | `NAD_EX` shots 8–10 |
+  | 127, 128, 130–137 | `SNB_EX` shots 17, 19, 0–7 |
+  | 142–157 | `TUB_EX` shots 0–15 |
+  | 125, 126, 140 | a shot found in several EX files |
+
+  ID00138 (20 two-frame shots) is also unused. ID00139 (66 shots of 300 frames) is the camera of the Shinobu
+  viewer (`SEQ_SHINO_VIEWER`): `FUN_00062644` loads it by raw ID 0x8B (read from the code). The stages without
+  camera files of their own use other stages' files through their `stage_cam` list: NSM and NSN use NSP's, SRN
+  uses SRE's, HAV uses HAI's. `CAM_ATR_*` are named but no stage list points at them (read from the files).
 
 `tools/scripts/amc_dump.py CAMERA.amc [SHOT FRAME]` lists the shots or prints one shot's camera at a frame.
 
@@ -62,6 +82,33 @@ Shots run 2–400 frames. FOVs are mostly 20–45° (30° is the most common). 4
   decoder at shot frames 15 and 35 to 4 decimals.
 - **The orbit camera** (`CAMERA_EYE_REL`, `CAMERA_TARGET_REL`, `CAMERA_FOV2`) cancels the shot. It keeps its FOV
   in degrees at +0x80; the shot's eye and target stay in +0x90/+0xA0 and are not updated by these commands.
+  `FUN_0000b744` writes the shot's roll and FOV to +0x7C / +0x80 on every shot frame, and `CAMERA_EYE_REL` reuses
+  both (`FUN_00051d3c` → `FUN_0000b5c8`, `FUN_0000b5d0`). So after a shot, the orbit camera keeps the shot's last
+  roll and FOV (read from the code, 2026-12-10). The engine keeps them too (`scene::Player::orbit`, 2026-12-10).
+
+## The view
+
+Read from the code (2026-12-10):
+
+- **Orbit form** at camera +0x70 (`FUN_0000b744` fills it from eye and target, `FUN_0000bc08` turns it back):
+
+  | Offset | Meaning |
+  |---|---|
+  | +0x70 | distance from target to eye |
+  | +0x74 | pitch in degrees, −atan2(dy, horizontal length) of eye − target |
+  | +0x78 | yaw in degrees, atan2(dx, dz) of eye − target |
+  | +0x7C | roll in degrees |
+  | +0x80 | FOV in degrees (clamped to 5–175° when used) |
+  | +0x84 | target |
+
+- `FUN_0000bc08` rebuilds eye = target + Ry(yaw) · Rx(pitch) · (0, 0, distance). It also turns (0, 1, 0) and
+  (1, 0, 0) the same way, then turns them about the world Z axis by the roll: the up and right axes used by
+  camera-attached stage parts. The angles become 65,536 steps per turn and go through a sine table
+  (`FUN_000e8258`).
+- **The GE view** (`FUN_000d5d14`): the pitch and yaw of target − eye make a quaternion (`FUN_000d5d84`); its
+  conjugate gives the rotation, then Rz(−roll) is applied (`FUN_000e4d1c`), then the translation by −eye
+  (`FUN_000e4d84`). The projection (`FUN_000d7330`) uses the FOV and the aspect 480 / 272.
+- The engine builds a look-at with the up vector turned by the roll about the forward axis.
 
 ## Which shot plays
 
@@ -80,6 +127,18 @@ Shots run 2–400 frames. FOVs are mostly 20–45° (30° is the most common). 4
   | | | | 11 TUK | 210–224 |
   | | | | 7 MEM | 225–250 |
 
+- **`CAMERA_ANIM`'s other arguments** (`FUN_0005252c` → `FUN_0004fe38` → `FUN_0005e18c`; read from the code,
+  2026-12-10): a4 is the start frame (camera +0x110). The mode a2 goes to camera +0x104 (`FUN_0000b2c8`), which
+  nothing in the EBOOT reads: the only accesses are two stores (0xACC8, 0xB2CC). The duration a3 > 0 marks the
+  task as timed, but its update (`FUN_0005e0d8`) advances the counter only once the task is already done
+  (`FUN_0005e12c`), so a timed task lasts until the next camera command or the scene's end. With a3 ≤ 0 the task
+  ends with the shot's done flag (+0x118). The shot itself stops on its last frame either way; when the task is
+  removed while its shot still plays, the task's destructor (`FUN_0005e02c`) clears the shot and the view holds.
+  So a2 and a3 do not change what is seen.
+- **Random-motion shots** (`FUN_0006024c`) set +0x104 to 1 for the row's last shot; it is not read either.
+- **Two camera objects:** the camera manager `*(0x175270)` holds two cameras of 0x990 bytes, at +0x10 and +0x9A0;
+  +0x1330 points at the active one (`FUN_0000c444`). Only the Shinobu viewer (`FUN_00062644`, `FUN_00062c08`)
+  selects the second one and plays ID00139 there; battles use the first (read from the code).
 - **Stage presets** (`SCENE_PRESET`, `FUN_0004fc64`) turn the preset's camera number c into range k and
   n = c − lo_k − 1 with the stage's camera ranges ([stage-format.md](stage-format.md)). Range k's file is entry k
   of the stage's camera list (registry category 0x18), in the order `P_STG`, `P_CHR`, `M_STG`, `M_CHR` (CLS: files
@@ -109,7 +168,6 @@ the side 0 slot). The eye at +0x90 equalled the shot's unanchored sample in 3 of
 
 ## Not yet known
 
-- 94 of the 158 files have no name: the three stages missing from the name list, and others.
-- The second camera object at `*(0x175270) + 0x9A0`, and how `CAMERA_ANIM`'s mode and duration end a shot.
-- The flag at camera +0x104 for a random motion's last shot.
-- The exact view matrix (roll direction, the orbit form at +0x70–0x80) beyond "look-at with roll".
+- The roll's direction on screen: the GE view applies Rz(−roll) after the camera rotation, but the sign depends
+  on the VFPU matrix convention. A live test: a game frame of a shot with roll (46 shots), compared with the
+  engine at +roll and −roll.

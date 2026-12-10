@@ -35,11 +35,22 @@ All `.bin` files are `u32 count` + count records. The game loads them into the s
 0x04  s32  model      entry in rom/stage/<stage>.amb
 0x08  s32  anim       registry category 4 index of an animation, −1 = none (only a few parts have one)
 0x0C  s32  0
-0x10  f32  anim start frame, −1 = random (from a global frame counter)
-0x14  f32  loop       ≠ 0: loop the range below
-0x18  f32  loop start
-0x1C  f32  loop end
+0x10  f32  anim start frame: −1 = from a global counter; any other value starts at frame 0
+0x14  f32  sound      ≠ 0: play the tone below while the animation runs
+0x18  f32  tone       tone of bank 1 (es_s_btl)
+0x1C  f32  frame      the animation frame the tone plays on
 ```
+
+**Part animations** (read from the code, 2026-12-10): each part with an animation is a motion controller. At every
+layout change (`FUN_0002c888`) the animation starts again, looping: at frame 0, or for +0x10 = −1 at a global
+counter (`*(0x1771F8) + 0x6C`) modulo (its frames − 1). The motion is attached by node names like a character's
+([motion-format.md](motion-format.md#which-motion-node-drives-a-model-node)). With +0x14 ≠ 0, the motion update
+(`FUN_000262d8`) plays tone +0x18 of bank 1 whenever the animation is on frame +0x1C. Earlier notes read +0x14–0x1C
+as a loop range; that is wrong.
+
+Parts with an animation (counted in the files): NSP part 26, NSM and NSN part 25 (tone 34 at frame 2 each), SRM
+part 1 (tone 33 at frame 10), BRD part 22, CTY parts 5–10 (start −1). The engine does not play part animations or
+their tones yet.
 
 Several parts can use the same model (CLS parts 6–10 are all model 6, placed side by side).
 
@@ -60,6 +71,13 @@ Each entry is `u32 count` + count placements of 68 bytes (17 words). 23 of the 6
 | 14 | s32 | ≠ 0: scroll the texture |
 | 15–16 | f32 | texture scroll per frame in u and v (wraps at 1; e.g. 0.001 for a sky) |
 
+The scroll (read from the code, `FUN_0002cb64`, 2026-12-10) adds words 15–16 each frame to an offset kept per
+part (shared by the part's placements); a value of 1 or more wraps by −1. While the part draws, the offset is the
+material effect slot 6's UV offset, so only materials with effect callback 6 scroll
+([model-format.md](model-format.md#material-list-and-materials)). Some scrolling placements have no such
+material: NSP part 24, BRD part 19, HOS part 7, NSM part 23 (counted in the files). The engine does not scroll
+textures yet.
+
 Scale and rotation are read from this data every frame. Position, shown and mode are copied into the part when
 the layout is applied.
 
@@ -69,8 +87,18 @@ up and right axes turned by the camera's roll about world Z (`FUN_0002cb64`, `FU
 P.y = w9. Its matrix is then R · T(P) · S, so it moves with the camera and its rotation does not follow the camera.
 A layout's parts are drawn in file order, camera-attached ones mixed with the rest (read from the code, 2026-12-09).
 The engine places them so since 2026-12-09 (`formats::cam_placement_matrix`; test 85 rendered NSP, CTY, HOS and
-NSN with their skies). It does not add the world parts' extra stage yaw (stage +0x5A08, `FUN_0002c7a8`). The current layout number is at stage+0x5998, the stage number at stage+0x5994
+NSN with their skies). The current layout number is at stage+0x5998, the stage number at stage+0x5994
 (stage = player+0x48).
+
+**Stage yaw** (stage +0x5A08, degrees, set by `STAGE_ROT_Y` through `FUN_0002c7a8`): `FUN_0002cb64` adds it to
+the Y rotation of every world part, R = Rz · Ry(rot y + yaw) · Rx; the part's position is not turned, and
+camera-attached parts do not get it. A timed `STAGE_ROT_Y` sets the yaw back to 0 when its task ends
+(`FUN_000612b4`; read from the code, 2026-12-10). The engine does not add the yaw yet.
+
+**Culling:** material flag bit 1 turns GE culling (`0x1D`) on; effect callbacks 5, 9 and 13 turn it off
+([model-format.md](model-format.md#material-list-and-materials)). The cull direction (`0x9B`) is 0 for every
+ordinary draw; only the passes of `FUN_000270f0` use 1 (`FUN_000d7628`; read from the code). The engine draws
+without culling.
 
 ## Camera ranges (`stage_data_<stage>.bin`), 1 record of 40 bytes
 
@@ -97,7 +125,12 @@ file 2, 40–45 → file 3.
 | 10 | 255 (ignored: the colour is masked to 24 bits) |
 
 `SCENE_PRESET` takes its preset number modulo the preset count. −1 = random: (a random number % 40) % the preset
-count, except the first random pick of a battle, which is preset 0 (read from the code).
+count, except the first random pick of a battle, which is preset 0 (read from the code). The random number is the
+next of four numbers drawn for each scene (`FUN_0004e61c`: player +0x28…+0x34, cycling with +0x40). They are drawn
+when the scene is requested (`FUN_00055b10` → `FUN_0005c0e0`), with the game's LFSR (`FUN_000e9aec`), skipping any
+number whose value % 80 equals one of the last 40 drawn. The LFSR is seeded once at start-up from the clock
+(`FUN_000001a0` → `FUN_000e99cc`), so the picks differ from run to run (read from the code, 2026-12-10). The engine
+uses preset 0 for every random pick.
 
 `RANDOM_MOTION` calls `FUN_0004fc64` with its row's preset (71 in every `random_motion_<chr>.bin`) without the
 modulo ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)). Preset 71 keeps the camera (−1) and sets a
@@ -123,4 +156,6 @@ In the tutorial (stage 1, CLS, PPSSPP, 2026-12-02):
   NSN, NSP and SGT (1–6 each; test 82). Not yet compared with a game frame.
 - What HAV shows for `RANDOM_MOTION`'s preset 71: it is 3,128 bytes into a 512-byte heap block, past the 488-byte
   file (read from the code), so it depends on what the heap holds there.
+- Which on-screen winding the cull direction 0 removes. A live test: a game frame of a part whose material has
+  bit 1 set, against the engine drawn with each face culled.
 - Models and textures: [model-format.md](model-format.md); camera files: [camera-format.md](camera-format.md).

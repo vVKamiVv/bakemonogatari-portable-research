@@ -25,15 +25,60 @@ A setup is 0x128 bytes of s32:
 | 0 | mode (2 in every used entry; chapter 0's battles 1–3 are all 0) |
 | 1 | the player's side (always 0) |
 | 2, 3 | battle characters of side 0 and 1 (0 KYM, 1 HTG, 2 MYO, 3 NAD, 4 TUB, 5 KAN, 6 BLK, 7 MEM, 8 SNB, 10 KRN, 11 TUK) |
-| 4, 5, 6 | given to the battle loader. The tutorial's (0, 4, 1) are its two models and its stage (1 = CLS). Each character's first battle uses its character number as the model (read from the 28 setups, 2026-12-05); later battles use other model numbers (12–34), probably costume variants (not checked). Test 68 wrote HTG (1, model 1) and NAD (3, model 3) into the tutorial's words 3 and 5 in RAM before the battle, with word 10 cleared: the battle loaded their models, lines and scenes in the tutorial's classroom and played as usual |
+| 4, 5 | side 0's and side 1's model (see [Models](#models)). Test 68 wrote HTG (1, model 1) and NAD (3, model 3) into the tutorial's words 3 and 5 in RAM before the battle, with word 10 cleared: the battle loaded their models, lines and scenes in the tutorial's classroom and played as usual |
+| 6 | the stage, through the table at 0x1503AC, which maps 0–15 to themselves (`FUN_0002fe78`; read from the EBOOT, 2026-12-10). The tutorial's 1 is CLS |
 | 7 | chapter (−1 for the other battles) |
 | 8 | number in the other table (−1 in story) |
 | 9 | battle number in the chapter |
 | 10 | tutorial (shows the lesson messages; `FUN_00036bbc`) |
+| 12 (+0x30) | 1 in chapter 3's four battles, 0 elsewhere; passed with the stage to the scene lookup `FUN_000569d8` (meaning not yet known) |
 | 14–43 (+0x38) | side 0's deck: 30 line numbers, filled when the battle is set up |
 | 44–73 (+0xB0) | side 1's deck |
 | 0x4A–0x4C (+0x128) | each round's winner (2 = not played; `FUN_0002f174`, reset by `FUN_0002f0f4`) |
 | 0x4D, 0x4E (+0x134, +0x138) | rounds won by side 0 and side 1; they pick the CPU's AI record (`FUN_0004cdb0`) |
+| +0x16C, +0x174 | per side: updates in state 0 and updates in state 1, the choice, added up over the rounds (`FUN_0002f1b8`; see [After a match](#after-a-match-the-result-numbers)) |
+| +0x17C | per side: a round won by the reversal (+0x4E0 = 10); `FUN_0002f1f0` then gives that side the match at once |
+| +0x184 | per side: the award bits of the rounds it won (`FUN_0002f24c`) |
+| +0x18C | the reversal is possible (set by `FUN_0003b880` when the lines played match a pattern, `FUN_0004da68`) |
+| +0x190 | the rank (`FUN_0002f3f8`) |
+
+All read from the code (2026-12-10).
+
+### Models
+
+Words 4 and 5 are model numbers. A model number indexes ID08163 (u32 count 37, then 0x38-byte records: word 0 the
+model file and word 1 its `.amt` in registry category 2, read by `FUN_0002a344`; word 2 the battle character whose
+motions it uses; words 3 and 4 `motion_no_<chr>.bin` and `<CHR>.bsk` in registry category 8, read by `FUN_00056ba8`;
+read from the code, 2026-12-10). Registry category 2 at 0x174190:
+
+| Model | 0–11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| File | the battle characters by number: KYM, HTG, MYO, NAD, TUB, KAN, BLK, MEM, SNB, 9 (none in the setups), KRN, TUK | HTS | HTU | HTR | HTW | KYS | KYH | KYL | MYT | SNV | KAM | KAJ | KAS | KAT |
+
+| Model | 25 | 26 | 27 | 28 | 29 | 30 | 31 | 32 | 33 | 34 | 35 | 36 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| File | KAR | NAS | NAG | TUH | KAB | TUP | NAH | HTM | HTB | HTO | NAT | KAK |
+
+The 28 setups (read from the EBOOT, 2026-12-10; models as side 0 / side 1, then the stage):
+
+| Setup | Models | Stage | Setup | Models | Stage |
+|---|---|---|---|---|---|
+| 0:0 | KYM / TUB | CLS | 4:0 | KYL / KAS | SRE |
+| 1:0 | KYM / HTG | ROU | 4:1 | KYL / KAJ | KRM |
+| 1:1 | KYM / HTG | HAI | 4:2 | KYL / NAD | KRM |
+| 1:2 | KYM / HTU | TKS | 4:3 | KYL / NAG | SRN |
+| 1:3 | KYM / HTW | HAI | 5:0 | KYS / NAS | SGT |
+| 2:0 | KYH / HTS | NSP | 5:1 | KYH / HTO | HOS |
+| 2:1 | KYH / MYO | CTY | 5:2 | KYS / TUP | NSM |
+| 2:2 | KYH / TUB | NSP | 5:3 | KYS / BLK | BRD |
+| 2:3 | KYH / MYO | NSP | other 0 | KYH / KRN | KRM |
+| 3:0 | KYM / MYO | CTY | other 1 | KYH / TUK | KRM |
+| 3:1 | KYH / HTR | TKS | other 2 | KYM / MEM | HAI |
+| 3:2 | KYM / KAN | SRM | other 3 | KYM / SNB | HAI |
+| 3:3 | KYM / KAB | HAI | | | |
+
+Chapter 0's battles 1–3 are all zero. The engine loads each side's model by its battle character, not by these
+words; it does not use the costume models yet.
 
 ## Decks
 
@@ -71,12 +116,29 @@ deck to 0 and fills deck n with column table[character × 18 + n] of the charact
 `FUN_0004c5d4`). The save file (`SDGAME.BIN`) is encrypted, so decks edited in the game can only be read from RAM
 for now.
 
+**The deck editor** (page 0xC, `FUN_000a8570`; its load at 0xA8B68) lists card n of the character when the card is
+owned (`FUN_000c78b4`: the library flag of the save) and the line's byte +0x00, its class, is 1 or 2
+(`FUN_0004b488`). The random deck builder (`FUN_00013b3c`) and the theater's line lists (`FUN_000c0ebc`) use the
+same rule (read from the code, 2026-12-10). A line's s16 at +0x02 is its unlock: below 0, owned from a new game
+(`FUN_000c6bb4`); otherwise owned once unlock +0x02 − 1 is given (`FUN_000c4fb4` → `FUN_000c6cdc`). Class counts
+(counted in the files, 2026-12-10; class 2 is in no file):
+
+| | KYM | HTG | MYO | NAD | TUB | KAN | BLK | MEM | SNB | KRN | TUK |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| class 1 | 599 | 475 | 427 | 391 | 412 | 433 | 130 | 397 | 10 | 167 | 154 |
+| class 0 | 14 | 22 | 8 | 20 | 26 | 12 | 2 | 13 | 0 | 2 | 1 |
+| class 3 | 3 | 3 | 3 | 3 | 3 | 7 | 3 | 3 | 0 | 3 | 3 |
+
+(Deck cards only; every system line is class 1.) The engine has no deck editor yet.
+
 ## Line fields used in battle
 
 In addition to the fields in [talk-lines.md](talk-lines.md#the-files):
 
 | Offset | Type | Meaning |
 |---|---|---|
+| 0x00 | u8 | class: 1 or 2 (2 is in no file) a card the deck editor and the other card lists can offer, 0 and 3 never offered (`FUN_0004b488`; read from the code, 2026-12-10; see [Decks](#decks)) |
+| 0x02 | s16 | unlock: below 0 owned from a new game, else the unlock id + 1 that gives it (`FUN_000c6bb4`, `FUN_000c6cdc`) |
 | 0x12 | s16 | **type** for the rock-paper-scissors matchup: 0, 1, 2 (3 = always a draw); also shown when played |
 | 0x14 | s16 | strength: how far the line pushes the bar |
 | 0x16 | s16 | power: what the line adds to the gauge |
@@ -89,7 +151,7 @@ In addition to the fields in [talk-lines.md](talk-lines.md#the-files):
 | 0x20 | s16 | the patch tool calls it the type (paper / rock / scissors), but the matchup uses +0x12. The cut-in code only checks whether it is 0: a cut-in is possible only when the attacker's line has 0 here |
 | 0x22 | s16 | a cut-in card's strength bonus, in percent (`FUN_0004d150` with its last argument 1; read from the code, seen live in test 57: TUB's line 52, +0x22 = 120) |
 | 0x24, 0x25, 0x26 | u8, u8, s16 | bonus rule, its condition and its argument (see [Bonus rules](#bonus-rules)) |
-| 0x28 … 0x68 | s16 × 3 per opponent | strength in percent against each opponent (see below); +4 the combo percent (see [Combos](#combos)); +2 a gauge percent (read from the code; 100 in every line file, see [the gauge](#the-rules)) |
+| 0x28 … 0x68 | s16 × 3 per opponent | strength in percent against each opponent (see below); +4 the combo percent (see [Combos](#combos)); +2 a gauge percent (read from the code). Both are 100 in all 46,805 entries of the 11 line files, system lines included (counted in the files, 2026-12-10) |
 
 Combos chain deck lines of one combo group: see [Combos](#combos).
 
@@ -121,8 +183,9 @@ same factor; each gauge stays within 0–1000 (`FUN_0003d490`). Bonus rules 13�
 3, which `FUN_0004d718` never returns, so it never applies. In the line files of all 11 characters the gauge
 percent is 100 everywhere and +0x18 is 0 but on KYM's line 214 (−30, a card with no bonus rule), so only that line
 and the bonus rules change a gauge (read from the files, 2026-12-04). Line 214 gives the defender 30 × factor: test
-62 saw it live, and the engine plays it. It is in none of KYM's deck table columns, so only a deck edited in the
-game can hold it; which cards the deck editor offers is not yet known.
+62 saw it live, and the engine plays it. It is in none of KYM's deck table columns, and its class is 0, so the
+deck editor never offers it ([Decks](#decks)): no deck in normal play holds it (read from the code and the files,
+2026-12-10).
 
 **Specials:** with a full gauge (1000), △ starts the player's special (choice 4), unless the player has already
 started one or countered (player +0x28, `FUN_0003d564`). See [Specials](#specials) for the timed presses, counters
@@ -169,7 +232,7 @@ The right button outside the window, or a wrong button inside it, misses (+0x5C 
 nothing. A press not made stays undecided (+0x5C = 0) and does not land. In the wide window (shown as 連打, "mash")
 the first right press lands; each further right press only plays the hit again (`FUN_00030efc` state 2). It also
 calls `FUN_000561e0`, which counts the mashes on the event recorder (`*(0x1771F8)`) and records every third one
-(`FUN_00056354`, `FUN_0005bf34`) while recorder +0xB518 is set; probably for the replays, not checked. For example, KYM's presses
+(`FUN_00056354`, `FUN_0005bf34`) while recorder +0xB518 is set; the recorder is the replay's ([Replays](#replays)). For example, KYM's presses
 are ○ at frames 240 and 124 (width 8), then ○ in the wide window at 139 (width 70). The input codes come from the
 hand-card buttons (`FUN_0003d6c4`: 8 = △, `FUN_0003d6f0`: 9 = ○, `FUN_0003d71c`: 10 = ✕, `FUN_0003d748`: 11 = □).
 The pages' button-to-slot table gives L code 14 (slot +0x19C) and R code 15 (+0x1A4) (read from the code, not
@@ -246,6 +309,12 @@ from ID14282, 2026-12-05).
 was won (8 by a finished special, 9 by choice 5, 7 otherwise). If both players have run out of cards, the bar is
 set to ±1000 by its sign (a tie goes to side 0). The ending plays the event line in slot 14 (TUB: line 18).
 
+**The reversal** (`FUN_0003b210`, read from the code, 2026-12-10): when KYM loses a round while setup +0x18C is set
+and the winner already has a round, one random number % 10 = 0 makes KYM the winner instead, with +0x4E0 = 10.
+Setup +0x18C is set by `FUN_0003b880` when the lines played match a pattern (`FUN_0004da68`). Such a round plays
+KYM's event 7 line ([System lines](#system-lines)) in place of the loser's line and decides the whole match
+(`FUN_0002f1f0` reads setup +0x17C). The engine does not do this yet.
+
 ## Combos
 
 A combo (choice 2) plays its first line from the hand, then further lines straight from the deck.
@@ -276,7 +345,8 @@ entry gets +0xC = 1 at once. The draw (`FUN_00040050`) skips entries with +8, +0
 is never dealt.
 
 **Each line** (`FUN_00038634`, `FUN_0003a7e0`): the push is int(int(strength × against% / 100) × combo% / 100)
-(`FUN_0004d150`; combo% is the against column + 4), then the bonus rule (`FUN_0003e610`, below), then × the type
+(`FUN_0004d150`; combo% is the against column + 4, 100 in every line file, so this step never changes a push),
+then the bonus rule (`FUN_0003e610`, below), then × the type
 factor against the defender's last line. The defender plays nothing, so every line of the combo is matched
 against the same defender line. No gauge is gained (`FUN_0003af30` is skipped for choice 2). The attacker's +0x324
 follows each line.
@@ -389,8 +459,40 @@ traces (test 55) TUB's special cut KYM's card 7 (line 61: 170 × 100 % × 1.2 = 
 60 % of it (−980 → −858, and −940 → −818 in a second run). The engine follows this for a CPU defender (`battle::interrupt`,
 `Battle::cut`, `Battle::cut_in`; test 56): the cut scene plays 52 frames (`battle::CUT`), and a cut-in shows 割込
 (anim 49 and tone 0x1A) from its frame 46, as the game did live (test 85; battle-screen.md). A special decided
-during a combo plays after the combo and its reply; a cut-in cuts the combo's first line. Not modelled: side 0
-interrupting, and a CPU answering side 0's missed special press.
+during a combo plays after the combo and its reply; a cut-in cuts the combo's first line.
+
+**Mode 4** (`FUN_0003c654`, read from the code, 2026-12-10) is set on the defender when the attacker's card starts
+(`FUN_0003829c`), when a combo goes on to its next line (`FUN_00038634`) and when the attacker misses a special
+press (`FUN_000394d4`). It sets +0x2C = 4, +0x5B0 = 45 (the CPU's countdown, `FUN_0003e1f8`) and +0x5B4 = 3, and
+clears +0x5B8 … +0x5C8. For a human it also marks each hand card on the screen by `FUN_0004b2ac` and
+`FUN_0004b3b0` (the cut-in test; `FUN_00069d2c`) and shows whether the attacker's last line allows a cut-in
+(`FUN_0004b44c`, `FUN_00069ccc`). `FUN_0003c4a8` ends the mode.
+
+**Side 0 interrupting** (read from the code, 2026-12-10). A human defender has no countdown: on every update in mode
+4 (`FUN_0003c2c8`) while the hand widget is ready (`FUN_00069dc8` set, `FUN_00069dbc` clear):
+
+- △ with a full gauge and +0x28 clear (`FUN_0003dac4`) posts event 0xD; `FUN_0003e190` takes it and sets choice 4
+  (`FUN_0003c970`).
+- □ on the cursor's card posts the slot's event and 0x16 (`FUN_0003f0b8`). `FUN_0003f5e8` sets choice 3
+  (`FUN_0003c964`) when the card passes `FUN_0004b3b0` and the attacker's last card (+0x328) has +0x20 = 0
+  (`FUN_0004b44c`). A cut-in card that also starts a combo with a next line sets +0x330 as well.
+- ○ on a card only picks it (choice 1), which states 3 and 4 ignore.
+
+The attacker's state then acts as for a CPU's choice: in states 3 and 4 a choice 4 cuts the card at once (after
+the combo when one runs) and a choice 3 cuts it when the attacker's line has +0x20 = 0, else drops to 1. State 0xF
+clears the bar's move (+0x4C … +0x60), so the push stops where the move is. The move waits while +0x60 counts down, then
+runs 30 updates: bar (+0x44) = start (+0x4C) + push (+0x54) × ((30 − left) × 100 / 30) / 100, left being +0x5C,
+clamped to ±1000 (`FUN_00037114`). The press goes through the same event queue as the CPU's; whether it also acts 2 frames later is
+not yet known. A choice made in states 6 and 7 (the reply) is not checked there and reaches state 0xF; what it does
+then is not yet known.
+
+**A CPU answering a missed special press** (read from the code, 2026-12-10). After a missed press `FUN_000394d4`
+plays the attacker's system line 4 (slots 27/28, `FUN_000369cc`), goes to state 0xB and puts the defender in mode 4.
+After 45 updates a CPU defender decides once (`FUN_0003e3a4`), as above. In state 0xB (`FUN_00035fa8`) a choice 4
+goes to state 0xF at once, cutting line 4, and the CPU's special plays next; a choice 3 drops to 1, so only a special
+can answer. Without one, state 0xF follows once line 4 has ended (`FUN_00031fc0`, `FUN_000358cc`).
+
+The engine does neither of these two yet.
 
 ## The player object
 
@@ -444,11 +546,43 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 | 17, 18 | system line 8 | battle start (the first attacker's) |
 | 23, 24 | system line 36 (TUB: 38) | `FUN_000368dc` |
 | 25, 26 | system line 0 | " |
-| 27, 28 | system line 4 | the attacker, state 10 |
+| 27, 28 | system line 4 | the attacker's missed special press (state 0xA → 0xB) |
 | 29, 30 | system line 33 (side 0), 34 (side 1 by hand), 35 (a CPU; `FUN_0004b85c`) | the defender's landed counter (`FUN_00036a44`); state 0xC waits for its end |
 | 31–34, 35–38 | system lines 39–42 of side 0 / side 1 (`FUN_0004b9bc`–`FUN_0004ba40`) | after the counter's race, state 0xE: the local side's line, 41 / 42 when it attacked and won / lost, 39 / 40 when it defended and won / lost (`FUN_00036b3c`, `FUN_00036abc`; test 65 saw slots 31–38 loaded; first taken for the battle's end) |
 
 Slots in pairs are side 0, side 1. The line numbers are the ones preloaded for KYM and TUB in the tutorial.
+
+### System lines
+
+What picks each system line (read from the code, 2026-12-10: the getters `FUN_0004b6a4`–`FUN_0004c550` and their
+callers `FUN_00037608`, `FUN_00037a84`, `FUN_00037eac` by event, `FUN_000369cc`). "1 of 3" is one random number % 3.
+
+| Line | Slot | When |
+|---|---|---|
+| 0 | 25/26 | a special's press 1 scene |
+| 1, 2 | 10 | press 2 and 3 scenes (line 0 + step − 1) |
+| 3 | 10 | the special's end, after press 3 |
+| 4 | 27/28 | the attacker missed a special press (state 0xB) |
+| 5 | 14 | free battle intro, event 0 |
+| 6, 7 | 14 | free battle round start, events 3 (side 0) and 4 (side 1) |
+| 8 | 17/18 | a round's start, each side's (`FUN_00037608`; KAN with model 29: 45) |
+| 9–11, 1 of 3 | 14 | the match's winner, event 6 (KAN with model 29: 45) |
+| 12–14, 1 of 3 | 14 | the round's loser when the winner now has 2 rounds, event 5 (KAN with model 29: 46) |
+| 18–20, 1 of 3 | 14 | the round's loser in other rounds, event 5 |
+| 23–25, 1 of 3 | 14 | free battle intro, a human side 0, event 1 |
+| 26–28, 1 of 3 | 14 | free battle intro, a human side 1, event 2 |
+| 29–31, 1 of 3 | 14 | free battle intro, a CPU side, events 1 and 2 |
+| 32 | 15/16 | no card; also the line of any slot loaded with −1 (`FUN_00031a94`); battle character 9 gets 21 |
+| 33, 34, 35 | 29/30 | a landed counter: side 0 / side 1 by hand / a CPU |
+| 36, 37, 38 | 23/24 | a special's start, same split |
+| 39, 40, 41, 42 | 31–38 | after a race, one per outcome (`FUN_0004b9bc`, `FUN_0004b9e8`, `FUN_0004ba14`, `FUN_0004ba40`) |
+| 44 (KYM 53) | 9 | the defender's reply |
+| KYM 43–52 | 14 | KYM's reversal win, event 7, by opponent: HTG 43, MYO 44, KAN 45, NAD 46, TUB 47, BLK 48, KRN 49, TUK 50, MEM 51, SNB 52 |
+
+KAN's 45 and 46 are its two extra lines; KYM's nine extra lines are 45–53 of the reversal set and the reply. No
+reader was found for lines 15–17 and 22, for line 21 but as character 9's line 32, nor for line 43 of the other
+characters. The engine plays lines 0–3, 8 (also for KAB), 33–42 and the reply; it does not play line 4, lines
+9–14 and 18–20, the KAB variants or the reversal yet.
 
 `kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9, each combo line (slot 8) and
 each special's lines (start, press scenes, line 3) in turn, and after a CPU's counter slot 30 and slot 33 or 34
@@ -497,7 +631,7 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 
 | State | What happens |
 |---|---|
-| 0x14 | start: the first attacker's slot 17/18 plays |
+| 0x14 | idle: the round's first turn starts from here (the first attacker's slot 17/18 plays), and state 0xF moves here once a round's winner is set (`FUN_00039b7c`); phase 4 (`FUN_00048550`) then hands over to [the round's end](#between-rounds) (read from the code, 2026-12-10) |
 | 0, 1 | the attacker chooses (human: buttons; CPU: `FUN_000407b4`; read from the code) |
 | 2 | `FUN_0003829c` plays the chosen card's slot (2–7) and sets the next state from the player's +0x30 (3, 4, 5) |
 | 3 | the hand is refilled: the played card's slot gets a new card ([drawing](#drawing-and-the-cpus-choice)); slots 2–7 are preloaded again and slot 9 gets the defender's reply |
@@ -515,7 +649,7 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
   the set-up ran at round 2's start and both hands changed completely.
 - The loser's line (slot 14, `FUN_00037eac` with 5) comes from `FUN_0004c4dc` while the winner has fewer than 2
   rounds, and from `FUN_0004c364` at 2.
-- Between rounds the game offers to save a replay (the PSP save dialog).
+- After every round the game offers to save a replay ([Between rounds](#between-rounds)).
 
 **Who attacks first** (`FUN_000353a4`): side 1, in every round of a story or other battle. Only a setup with both
 the chapter and the other number at −1 (none in the tables) takes the first attacker from a choice on screen
@@ -525,6 +659,95 @@ States 8–0xB run a special (slots 23–30 and 10; seen in the whole-battle tra
 lands, 0xD the race (set by `FUN_00036064`), 0xE its result (test 65). 0x10–0x13 are the tutorial's lesson steps.
 
 **Gauge:** each card adds its power (+0x16) × the type factor, as in [the rules](#the-rules).
+
+### Between rounds
+
+The battle sequence (`FUN_0004244c`) runs phases: 0 set-up (`FUN_00045114`), 1 intro (`FUN_00042ce0`), 2 movie
+(`FUN_00045b28`), 3 round set-up (`FUN_00043398`), 4 play (`FUN_00048550`), 5 round end (`FUN_00044614`), 6 match
+end (`FUN_000413ac`) and 7 the result pages (`FUN_000461b0`). Phase 3's step 0xF clears the replay record
+([Replays](#replays)), starts the battle BGM (category 9, by the opponent's character) with a 30-frame fade out of
+stream 0 (fade in 0), and goes to phase 4.
+
+Phase 5, after every round (read from the code, 2026-12-10; its states through the jump table at 0x150A88; the timer
+counts down once per update):
+
+| State | What happens |
+|---|---|
+| 0 | network sync (only a network battle waits) |
+| 1 | slot 14 is loaded with event 5, the loser's line, or event 7 after the reversal |
+| 2 | once loaded the line plays, stream 0 fades out over 30 frames (also recorded for the replay) and the timer is set to 90 |
+| 3 | at timer 40, 50 updates in, the round card shows (`FUN_0006a094`: the round, the winner, whether the winner is a CPU). It waits for the line's end and timer 0; after the reversal the card shows again with another 90 |
+| 4 | the replay offer: a yes/no dialog with group 0 text 0xAD リプレイを保存しますか？ (はい text 0xC, いいえ 0xD). Skipped in the tutorial (setup +0x28 set and chapter 0) and when nothing was recorded |
+| 5, 6 | はい saves the replay (save kind 1, 0xA29C bytes; `FUN_00005250`, `FUN_000018f8`) and waits for the save |
+| 7 | whether the match is decided (`FUN_0002f1f0`); states 8–0xA and 0xC are a network battle's |
+| 0xB | stream 0 fades over 30 frames, the round card hides (`FUN_0006a0b0`), the round count goes up (`FUN_000354d8`), then phase 3 (the next round) or phase 6 |
+
+The offer comes after every round, the last one too, and no setting turns it off. The engine plays none of phase 5
+yet: no loser's line, no round card and no replay offer.
+
+### After a match
+
+Phase 6 (read from the code, 2026-12-10; its states are the vtable at 0x192100 from entry 7):
+
+1. Slot 14 is loaded with event 6, the winner's line (lines 9–11).
+2. It plays, with BGM category 7 for a win by the player and 8 for a loss (`FUN_00032b80`), and the timer is set to
+   90. The tutorial shows its lesson 9 (states 2 and 3).
+3. State 4 waits for the line's end and the timer.
+4. State 5 hides the battle screen, stops the replay record and fades out over 0.2 s.
+5. State 6 plays the after-movie (`FUN_00041e80`, states 7–9, see [menus.md](menus.md#story-movies)), then state 10 (a chapter's
+   end movie) or 0xE.
+6. State 0xE adds up the save's battle statistics (`FUN_000c50bc`), works out the rank (`FUN_0002f3f8`) and goes to
+   phase 7, the result pages ([menus.md](menus.md#after-a-story-battle)).
+
+The engine plays the match-end BGM (entries 0x1A and 0x1B) and, port-only, writes the result over the last scene;
+it does not play the winner's line or the result pages yet.
+
+### After a match: the result numbers
+
+What the result pages show (read from the code, 2026-12-10):
+
+- **思考時間 (thinking time):** battle +0x80[attacker] counts the updates in state 1, the choice (`FUN_00035c94`;
+  +0x78 counts those in state 0). At each round's end `FUN_0002f1b8` adds both sides' counts into setup +0x16C and
+  +0x174. The page shows setup +0x174 of the player's side ÷ 30 as seconds, at most 5999 (`FUN_000463d4` gathers
+  the page's numbers, `FUN_000a2f7c` shows them). The rank's time points use the same +0x174.
+- **The award lines:** at each round's end `FUN_0002f24c` ORs that round's bits into setup +0x184 of the round's
+  winner. Bit n shows group 1 (ID14266) text 270 + n:
+
+| Bit | Text | When |
+|---|---|---|
+| 0 | 割り込みに成功！ | the side played a cut-in that round (battle +0x88, set in `FUN_0003829c`) |
+| 1 | じゃんけんに勝利！ | the side won the free battle's janken for the first attack (battle +0x90, `FUN_000353a4`); never in story battles |
+| 2 | 超必殺技で勝利！ | the round was won by a finished special (+0x4E0 = 8) |
+| 3 | 超必殺技返しで勝利！ | won by a counter's race (+0x4E0 = 9) |
+| 4 | 一発逆転で勝利！ | won by [the reversal](#specials) (+0x4E0 = 10) |
+| 5 | パーフェクト勝利達成！ | +0x90 and +0x68 both set: the janken won and no type matchup lost (+0x68 is cleared in `FUN_0003a2bc` and `FUN_0003a7e0`) |
+| 6–19 | 貮連撃 … 拾伍連撃 (276–289) | the round's longest combo, 2 to 15 lines (+0x98, the most of `FUN_0003d480`); the page shows only the longest |
+
+- **The verdict** (`FUN_000a47f0`; anim, voice, tone): rank 2 0x43, 0x43, 0x26; rank 3 0x44, 0x42, 0x27; rank 4
+  0x45, 0x41, 0x28; rank 5 0x46, 0x40, 0x2A; a loss 0x47, 0x44, 0x29.
+- **The stamp** (`FUN_000a3320`, ID14139): anim 1 for a loss (test 66 saw 否), anims 2–5 for ranks 2–5. Ranks 2–5
+  add 2, 3, 5 and 10 to the save's +0x707C, at most 9999. Which stamp each of anims 2–5 draws is not yet known.
+- **The coin count** ×0000 on page 0xF is that save +0x707C (`FUN_000a4db4`). Nothing else reads it but a copy and
+  restore in the Shinobu viewer's sequence (`FUN_00062f38`, `FUN_00062f94`); nothing spends it.
+
+The engine does not show the result pages yet.
+
+### Replays
+
+The event recorder (`*(0x1771F8)`, 0xB524 bytes, `FUN_00055538`) holds the replay (read from the code, 2026-12-10).
+Its block at +0x127C, 0xA29C bytes, is the replay save (save kind 1; `FUN_000051d8` gives kind 0, the game save,
+0x7084 bytes and kind 2 0x890). The block holds:
+
+- a header: setup words 0–6, 12 and 7–10 (`FUN_00056280` → `FUN_0005bdf0`, which clears the block first);
+- up to 100 scene plays of 0x58 bytes (`FUN_00055d8c`; count at +0x2294);
+- up to 0x400 events of 0x20 bytes from +0x2298 (`FUN_0005bf34`; count at +0xA298): kind 1 a BGM start (sub 9 the
+  battle BGM in phase 3, sub 10 a special's BGM in `FUN_0003cdc0`), kind 2 a BGM fade (0, 30) in phase 5, kind 0
+  the mash count of a special press every third mash (`FUN_000561e0`). Recording runs while +0xB518 is set
+  (`FUN_00056344`).
+
+The record restarts at every round's start, so a saved replay holds the round just played. The replay theater
+(SEQ_THEATER_REPLAY, the player `FUN_0005ac30` "Cscene_replay_player") loads a saved block back (`FUN_0005b794`) and
+plays its events (`FUN_0005b15c`, `FUN_0005b378`, `FUN_0005b3d8`). The engine has no replays.
 
 ## Checked
 
@@ -590,7 +813,7 @@ sequence button as it was shown):
 
 - □ started the combo: choice 2, next line 97, +0x434 = 1. The sequences were ✕□ and △✕ (2 buttons each, class 0).
 - The bar went −970 → −706 → −486 → −334: 220 × 1.2, 220 × 1.0 and 190 × 0.8 against TUB's last line (type 1).
-  Rule 3 did not fire. Both percent columns are 100 here, so the combo% step is not yet tested.
+  Rule 3 did not fire. Both percent columns are 100 here, as in every line file (see [Line fields](#line-fields-used-in-battle)).
 - KYM's gauge went 600 → 500 → 400 (−100 per landed sequence, nothing gained). TUB's stayed at 1000.
 - Line 98 found no next line, so no sequence followed. The hand slot refilled when the combo ended.
 
@@ -620,8 +843,8 @@ end, and the rule 4 and 16 lines played at their base values.
 
 A whole match, live (PPSSPP, 2026-12-05, test 66; decks rewritten per round): TUB won round 1, KYM round 2 and
 TUB round 3 (line 413 pushed the bar from 204 to −1000, which only rule 10's 4000 explains). Setup +0x128 became
-[1, 0, 1], the rounds won 1 / 2, battle +0x2C 3, +0x4DC 1 and +0x4E0 7, and the battle went to state 0x14 (the
-start state in [the round](#the-round); what it does after a match is not yet known). The result screen then showed
+[1, 0, 1], the rounds won 1 / 2, battle +0x2C 3, +0x4DC 1 and +0x4E0 7, and the battle went to state 0x14 (idle,
+while phases 5 and 6 run: [Between rounds](#between-rounds)). The result screen then showed
 結果發表, a 否 stamp for KYM's loss, 思考時間 0:19, 割り込みに成功！, the battle's name and a coin count ×0000.
 
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
@@ -629,11 +852,10 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 
 ## Not yet known
 
-- A combo percent other than 100. (A press's t is the scene's frame + 1, and a missed
-  sequence plays 失敗 and ends the combo: both seen in test 55.)
-- What the event recorder that `FUN_000561e0` writes to is for (probably the replays).
-- Which cards the deck editor offers, and so whether a deck can hold KYM's line 214 (see [the gauge](#the-rules)).
-- The system lines' meanings (only their slots are known).
-- The result pages' numbers (pages 0xF, 0x10, 24 and 0x12, read; [menus.md](menus.md#after-a-story-battle)): the
-  思考時間 (thinking time) and the bonus lines such as 割り込みに成功！ (test 66).
-- Setup words 4–6 beyond the tutorial and test 68's models 1 and 3, and how `SDGAME.BIN` is encrypted and laid out.
+- How `SDGAME.BIN` is encrypted and laid out.
+- What setup word 12 (1 in chapter 3) changes in the scene lookup `FUN_000569d8`.
+- Which stamp (良, 可, 秀, 優 or another) each of ID14139's anims 2–5 draws: drawing the anims, or a live match won
+  at each rank, would settle it.
+- Whether a human's interrupt press acts 2 frames late as the CPU's does, and what a choice made during the reply
+  (states 6 and 7) does in state 0xF: a live match pressing △ or □ at known frames would settle both.
+- What lines 15–17 and 22 of every character, and line 43 of all but KYM, are for: no reader was found in the code.

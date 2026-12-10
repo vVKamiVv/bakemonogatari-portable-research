@@ -55,17 +55,29 @@ end sample, end byte}`. 26 BGM files loop, each to its last sample. `bgm00` and 
       "PPVA"   samples: header 0x20 (+0x14 = last sample index), then 16-byte records
 ```
 
-A tone is 24 words. Tone i is sound id i of `SE_PLAY`.
+A tone is 24 words. Tone i is sound id i of `SE_PLAY`. `FUN_0013cc4c` finds tone i at `PPTN` + 0x20 +
+(i − first) · 0x60 (first index at `PPTN` +0x10, last at +0x14). `FUN_0013c984` copies the words the sound library
+uses; `FUN_0013c798` and `FUN_0013ef88` pass them to sceSasCore (its imports named by their NIDs). Read from the
+code, 2026-12-10. In all 223 tones of the 13 banks every word but 0 and 8 holds the same value (counted in the files):
 
-| Word | Meaning |
-|---|---|
-| 0 | sample index in `PPVA` |
-| 5 | 127 in the tones seen; meaning not yet known |
-| 8 | volume: the game plays the tone at word 8 / 8192 on each side ([Levels](#levels), tests 48–52). It varies per tone: 1500, 2000, 3200 and 4000 in `es_s_btl`, 500 to 4000 in the character banks |
-| 9 | 64 in every tone of the 13 banks: a centred pan (left and right measured equal, test 49) |
-| 10–12 | for example (3200, 64, 64). Meaning not yet known |
-| 16, 17 | 12, 12 |
-| 20, 21 | 0x800F, 0x9FE0. They look like SPU ADSR words; not yet confirmed |
+| Word | Value in every tone | Meaning |
+|---|---|---|
+| 0 | varies | sample index in `PPVA`; −1 makes a noise tone (then word 3 is the noise clock) |
+| 1 | 0 | priority: a new tone takes a voice whose priority is not above its own (`FUN_0013f388`) |
+| 2 | 0 | exclusive group 1–127: a new tone keys off the voices of its group (`FUN_0013e81c`); 0 = none |
+| 3 | 0 | noise clock, for a noise tone |
+| 8 | varies | volume: 1500, 2000, 3200 and 4000 in `es_s_btl`, 500 to 4000 in the character banks. `__sceSasSetVolume` gets it as left and right ([Levels](#levels)) |
+| 9 | 64 | pan, centred (`FUN_0013f400`) |
+| 10, 11 | 3200, 64 | the effect send's volume and pan (the other pair of `__sceSasSetVolume`). The game never sets a reverb (no call to the `RevType`, `RevEVOL` or `RevVON` imports), so the send is not heard |
+| 12, 13, 14 | 64, 0, 0 | centre note, centre fine tune, fine tune: the pitch (`FUN_0013cabc`) |
+| 16, 17 | 12, 12 | copied into the voice record; no reader found |
+| 20, 21 | 0x800F, 0x9FE0 | `__sceSasSetSimpleADSR`: attack at once, sustain held at full level, fastest release at key off |
+| 4–7, 15, 18, 19, 22, 23 | 0, 127, −1, … | not read when a tone plays |
+
+The effect queue plays a tone at note 0x40 with `{volume 0x7F, pan 0x40, send volume 0x7F, send pan 0x40, pitch
++0}` (`FUN_000e8b24`). Note 0x40 at centre note 64 gives a pitch of 4096 · sample rate / 44,100 (integer division,
+clamped to 1–0x4000): each sample plays at its own rate. `FUN_001448f8` starts sceSasCore with a grain of 32, 32
+voices, output mode 0, 44,100 Hz.
 
 A `PPVA` record is `{offset in the .pbd, sample rate, size, −1}`. An offset of −1 marks an empty record.
 
@@ -110,11 +122,51 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   | bank 1 id 0; bank 0 id 0x11 | `FUN_00078278` | the hand's cursor moving; L opening the spread view | 0 (no cursor keys sent) | the cursor's in the window (test 54); no spread view |
   | 4; 0x17 / 0x19; 0x1F, 0x20; 10 / 0xB | `FUN_000722d0`, `FUN_00031438`, `FUN_0007319c`, `FUN_000724b8` | a counter's △ landing; the 12-press race's right / wrong presses, its countdown, won / lost (0x17, 0x19, 0x1F and 10 seen live in test 72) | 0 | side 0's right race presses but the 12th (0x17) and wrong face buttons (0x19), the countdown (0x1F as the race starts and at its frames 30 and 60, 0x20 at 90) and won / lost; not △'s 4 |
 
-  `FUN_000262d8`, `FUN_0002abec` (a motion's type-7 key under 1000) and `FUN_0006fb78` (rock-paper-scissors for the
-  first attacker, in a setup no table has) look unused in battles; `FUN_0006306c` plays `es_s_*` bank 2 tones 4–10
-  in a mode not yet known.
+  Other callers of `FUN_00006c4c` in battle (read from the code, 2026-12-10): `FUN_000262d8` plays stage part
+  animations' tones from bank 1 (NSP, NSM, NSN, SRM;
+  [stage-format.md](stage-format.md#part-list-stage_stagebin-32-bytes-per-part)), `FUN_0002abec` plays a motion's
+  type-7 sound keys (24 kind-2 tones from the character's bank in the `.bsk` files;
+  [motion-format.md](motion-format.md#face-keys-and-other-motion-events)), and `FUN_0006fb78` plays tone 0x17 for a
+  free battle's rock-paper-scissors pick (in a setup no EBOOT table has).
+- **The Shinobu viewer** (sequence 23, SEQ SHINO VIEWER, `FUN_00017ab4`): its setup names character 8 (SNB) for both
+  sides, so the recorder's loader (`FUN_00056ba8` → `FUN_00006a80`) puts `es_s_snb` in banks 2 and 3.
+  `FUN_0006306c` plays bank 2 tones there, while bank 2 is loaded: 4 when the clock's minute reaches 0
+  (`FUN_00062dd0`), 9 or 10 as △ toggles a setting, 8, 6 or 7 on ○ (7 when the count at +0x114 is 0;
+  `FUN_000634d4`), 5 from `FUN_00062c08`. Read from the code, 2026-12-10.
 - **BGM:** `FUN_00033198(x, index)` starts category 29 entry `index` on stream 0, at volume save data +0x11D4 /
-  100 ([Levels](#levels)). `FUN_00033520` picks a battle's index. For mode 2 (every story battle, [battle-flow.md](battle-flow.md#battle-setups)):
+  100 ([Levels](#levels)). A battle asks for its music with `FUN_00032ce8(x, kind, character, fade out, fade in)`;
+  `FUN_00033fbc` fades stream 0 out over the given frames, waits until it has stopped, then starts the track
+  `FUN_00033520` picks, with the given fade in. Nothing checks whether the same track is already playing. Read from
+  the code, 2026-12-10:
+
+  | Kind | Track | Character | Asked for |
+  |---|---|---|---|
+  | 9 | the battle theme | the opponent of the player's side (setup word 2 + (word 1 = 0)) | each round's start (`FUN_00043398` step 0xF; fade out 30, in 0), so the theme starts again each round; a special's end (`FUN_0003ceec`, `FUN_0003d088`; fade out 15, in 0, then played with 15 / 15, test 86) |
+  | 10 | the special theme | the special's own side (player +8) | a special's first step (`FUN_0003cdc0`), and a race's defender starting its special (`FUN_000361d8`); no fade |
+
+  `FUN_00033520(x, kind, character, resume)` picks, in this order:
+  1. With the custom soundtrack on (save +0x11F4) and resume 0: the save's table at +0x11F8 (0x25 entries, −1 =
+     the default), first by stage (`FUN_000337cc`, kind 9 only), then by character (`FUN_00033870`). An entry of 100
+     or more plays a file of the memory stick's `MUSIC/BKM/BGM%02d` folder (`FUN_00033240`). Sequence 20 (SEQ CUSTOM
+     SOUND TRACK, `FUN_000880e4`) sets the table.
+  2. Mode 2 (every story battle, [battle-flow.md](battle-flow.md#battle-setups)), kind 9: by chapter and battle, below.
+  3. Otherwise, also for mode 2's kind 10: `FUN_00033a28` by character:
+
+  | Character | Kind 9 | Kind 10 |
+  |---|---|---|
+  | 0 KYM | 0x16 (`bgm01_2_efx`) | 0x18 (`bgm14_efx`) |
+  | 1 HTG | 0xB (`bgm09_efx`) | 0x18 |
+  | 2 MYO | 0xD (`bgm10_2_efx`) | 0x19 (`bgm14_2_efx`) |
+  | 3 NAD | 9 (`bgm08_2_efx`) | 0x19 |
+  | 4 TUB | 8 (`bgm08_efx`) | 0x18 |
+  | 5 KAN | 0xC (`bgm10_efx`) | 0x19 |
+  | 6 BLK | 0x14 (`bgm13_2_efx`) | 0x18 |
+  | 7 MEM | 0xE (`bgm11_efx`) | 0x18 |
+  | 8 SNB | 0x17 (`bgm01_3_efx`) | 0x18 |
+  | 10 KRN | 0x13 (`bgm13_efx`) | 0x18 |
+  | 11 TUK | 0x15 (`bgm13_3_efx`) | 0x18 |
+
+  For mode 2's kind 9:
 
   | Chapter | Battle 0 | 1 | 2 | 3 |
   |---|---|---|---|---|
@@ -126,25 +178,56 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   | 5 | 0xB | 10 | 0xC | 0x14 |
 
   Chapters 1–5 come from `FUN_00034498`. The other battles (`FUN_00033be0`): 0 and 1 → 0x13, 2 → 0xE,
-  3 → 0x17. Other modes use `FUN_00033a28`, by a word not yet decoded.
+  3 → 0x17. A mode 2 setup with chapter and other number both −1 falls to `FUN_00033a28`. Replays repeat the
+  recorded requests (`FUN_00056354` records them, `FUN_0005b8e0` plays them back). Test 86 saw them live in the
+  tutorial: each round's start requested kind 9 with a 30-frame fade out (`FUN_00032ce8(x, 9, 4, 30, 0)`, from 0x43B84)
+  and played entry 8; side 0's special requested kind 10 (from 0x3CE20) and played 0x18; the special's end requested
+  kind 9 again with 15 (from 0x3CF44) and played 8 with a 15 / 15 fade; the lost match's end played 0x1B. The engine
+  plays only the kind 9 track of mode 2, from frame 0 for the whole match; it does not restart it each round or play
+  the special theme yet.
+- **Stage ambience:** `FUN_00032be0(x, stage)` stops stream 0 at once and starts category 29 entry 0x1F + stage
+  (`SE_<STAGE>.adx`) on it, at the BGM option's level. Its only callers are a free battle's intro (`FUN_00042ce0`
+  step 5) and its round set-up (`FUN_00043398` step 6); a story battle's set-up goes from step 4 to step 0xC and
+  never reaches it ([battle-flow.md](battle-flow.md#the-intro)). It stops with the intro's step 0xB (fade 30
+  frames), the set-up's step 9 (fade 60) or step 10 (fade 30), the round's battle theme (fade 30), or any other
+  stop of stream 0. The 15 files are mono, 44,100 Hz, 6.9–8.0 s, looping from the start (counted in the files).
+  Read from the code, 2026-12-10; not heard live. The engine does not play it yet.
 - **The menus' BGM and a match's end:** `FUN_0009744c(n)` → `FUN_00033c28` maps n to a BGM entry: 0 → 1, 1 → 2,
   2 → 3, 3 → 4, 4 → 5, 5 → 0x1C, 7 → 0x1A, 8 → 0x1B. The menus call it with 0 as each opens, so they play entry 1,
   `bgm01_efx`. A match's end plays 0x1A after side 0's win and 0x1B after a loss (`FUN_00041534`, n = 7 / 8). A
   movie's sound replaces the BGM: it plays on stream 0 of `DAT_00176540`, the BGM's stream, which stops at once
   (`FUN_0007a784`: `FUN_00032e38(.., 0, 0)`, `FUN_00032d18`; [menus.md](menus.md#story-movies)). All read from the
-  code; not compared with the game (test 80's tap has sound after a match's end, not identified as 0x1B).
-- **Streams:** `FUN_00010be4(obj, category, ?, index)` starts a stream (third argument not yet known). Seen
-  live with category 29 (BGM), 31 (`S_HTG_O_000`–`002` at the title), 35 and 30 (system voices) and 0 (voice
-  list index 4013).
+  code; test 86 logged a lost match's end playing 0x1B live (test 80's engine tap has sound after a match's end, not
+  fitted to 0x1B).
+- **A movie and its sound:** `FUN_0007a784` starts the movie (Sofdec, through the player `DAT_00175328`) paused and
+  hidden, and its `.adx` paused (`FUN_00032f80`). The caller waits until Sofdec's status is 2 (`FUN_0007a924`); on
+  the next update `FUN_0007a65c` shows the movie and un-pauses both. A system pause (`FUN_0007aa14`) pauses both
+  (`FUN_0007a730`). Nothing links them after the start: no `.pmf` holds an audio packet (counted in the 55 files),
+  so Sofdec times the picture by its vsync count (`FUN_00116acc`, sync mode 1): it hands out picture n once
+  500 · count ≥ 1000 · n − 500, the count rising in `FUN_00118268`, CRI's vsync callback. If that runs once per
+  display vsync (59.94 Hz), picture n shows at vsync 2n − 1, 29.97 pictures a second. The `.adx` plays on its own
+  clock. The player's calls: `FUN_000100d0` stops (Sofdec stopped if running, state 3, pause flags cleared),
+  `FUN_0001025c` is Sofdec's status 2, `FUN_00010144` is true when no movie runs (no player, or status 0 or 3).
+  Read from the code, 2026-12-10. The engine starts both together and shows picture n at n · 1001 / 30000 s
+  (`engine/src/movie.rs`), half a picture later than the game would at 59.94 Hz.
+- **Streams:** `FUN_00010be4(obj, category, binder, index, fade in)` looks the file up in the registry
+  (`FUN_00005fec`) and starts it through vtable +0x34 (`FUN_00010a8c`): binder 0 reads `AMFS0000` (`rom.cpk`), 1
+  `AMFS0001` (`exrom.cpk`). A fade in of 0 or less starts at full level, otherwise the level rises from 0 over
+  that many updates. Every call found passes binder 0; a movie's `.adx` goes to +0x34 directly with binder 1
+  (`FUN_00032d18`). Read from the code, 2026-12-10. Seen live with category 29 (BGM), 31 (`S_HTG_O_000`–`002`
+  at the title), 35 and 30 (system voices) and 0 (voice list index 4013).
 - **Talk-line voices:** `VOICE_START` (0x0F) un-pauses the voice the preload pass queued
   ([scene-opcodes.md](scene-opcodes.md#sound)). The battle's voices are loaded before the match
   (`FUN_00031a94` → `FUN_00033d28`, category 0 through `FUN_0000dec8`) and a scene's voice plays from memory
   (`FUN_000342fc` on stream 2 + role: a loaded one through vtable +0x44, `FUN_00010c50`, else +0x3C,
-  `FUN_00010be4`), which is why no `FUN_00010be4` call was seen during battle lines (test 53). Voice entries
-  3749–3758 and 3998–4007 are left out of the preload and stream: KYM's lines 43–52 and TUB's line 43 play
-  `<CHR>_R_SPRO_001.adx`, 44.1 kHz stereo soundtracks to their `.pmf` movies (CMN scene 136) (read from the code,
-  2026-12-09). The engine plays category 0 entry +0x6E. Nearly all voiced lines use the speaker's own folder
-  ([talk-lines.md](talk-lines.md#checked)).
+  `FUN_00010be4`), which is why no `FUN_00010be4` call was seen during battle lines (test 53). `FUN_00033d28`
+  leaves voice entries 0xEA5–0xEAE (3749–3758) and 0xF9E–0xFA7 (3998–4007) out of the preload, and
+  `FUN_000342fc` streams an index it has not loaded from category 0 at the same index. So both ways play category 0
+  entry +0x6E. KYM's lines 43–52 have voices 3749–3758 and TUB's line 43 has 3749 (counted in the line files):
+  `HTG`, `MYO`, `KAN`, `NAD` and `BLK_R_SPRO_001.adx`, 44.1 kHz stereo soundtracks to their `.pmf` movies (CMN
+  scene 136), streamed. Entries 3998–4007 are `S_KRTK_O_1000`–`1009`; no line file uses them. Read from the code,
+  2026-12-10. The engine plays category 0 entry +0x6E, the same file. Nearly all voiced lines use the speaker's own
+  folder ([talk-lines.md](talk-lines.md#checked)).
 
 ## Levels
 
@@ -153,20 +236,44 @@ the method is in [testing.md](testing.md#headless-testing-no-window-no-sound-no-
 
 **The options.** Save data +0x11D0 is the sound-effect volume option, +0x11D4 the BGM's and +0x11D8 the voices'.
 New save data sets all three to 100 (`FUN_0002e944` sets save words 0x474–0x476 to 100). The options menu changes them in
-steps of 20 (0x14), up to 100.
+steps of 20 (0x14), clamped to 0–100; a change of the BGM option sets stream 0 at once, of the voice option streams 2
+and 3 (`FUN_00033068`; read from the code, 2026-12-10).
 
-**Streams.** `FUN_000eb398(volume, stream)` multiplies the volume by a master level (the float at module address
-0x203368, 1.0) and turns it into ADX's units of 0.1 dB: 200 · log10(v), or −999 when v ≤ 0.0001. It passes that to
-`adxt_SetOutVol` (`FUN_000fc86c`). Streams 0 and 1 take the BGM option (BGM, ambience, movies' sound and `B_KYM_370`), 2 and 3 the voice option (talk and system voices): the code around
-`FUN_00032d6c` reads +0x11D4 for a stream below 2 and +0x11D8 otherwise, and the start-up calls `FUN_00033068`
-with save word 0x475 for stream 0 and 0x476 for streams 2 and 3. So at the default options the BGM and the voices
-play at 0 dB.
+**Streams.** A stream's start stores option / 100.0 (a float) as its volume (vtable +0x6C); every level change
+(vtable +0x74, `FUN_00010e38`) passes volume × fade level to `FUN_000eb398(v, stream)`. That multiplies v by a
+master level (the float at module address 0x203368, 1.0) and turns it into ADX's units of 0.1 dB: −999 when
+v ≤ 0.0001, else 200 · log10f(v) truncated toward 0. It passes that to `adxt_SetOutVol` (`FUN_000fc86c`). Streams 0
+and 1 take the BGM option (BGM, ambience, movies' sound and `B_KYM_370`), 2 and 3 the voice option (talk and system
+voices): the code around `FUN_00032d6c` reads +0x11D4 for a stream below 2 and +0x11D8 otherwise, and the start-up
+calls `FUN_00033068` with save word 0x475 for stream 0 and 0x476 for streams 2 and 3. A fade moves the fade level
+linearly from its start to its end over its frames (`FUN_000112cc`), before the conversion to 0.1 dB.
+
+**The ADX library's output** (the CRI ADX PSP renderer; read from the code, 2026-12-10). `FUN_00101220` clamps the
+0.1 dB value n to −999…0 and looks up a linear level, lin = trunc(256 · 10^(n / 200)), in the 1000-entry table at
+0x18F738 (every entry fits that formula). `FUN_00103d8c` sets each channel's left and right gain to
+lin · P[15 + pan] / 255 and lin · P[15 − pan] / 255, rounded half up and clamped to 0–255, from the 31-entry table P
+at 0x190750 (255, 254, 253, …, P[15] = 180, …, 13, 0). The mixer (`FUN_00104f54`, `FUN_00106cd0`) adds
+(sample · gain) >> 8, and copies the sample at gain 255. A mono stream sits at pan 0, so at 0 dB each side gets
+256 · 180 / 255 = 180.7 → 181, a gain of 181 / 256 = 0.7070 (−3.01 dB): the −3 dB of the measurements below. A
+stereo stream's channels sit at pans −15 and +15: 255 on their own side (a copy) and 0 on the other. The options
+give:
+
+| Option | 0.1 dB | lin | Stereo gain | Mono gain a side | Effect channel volume |
+|---|---|---|---|---|---|
+| 100 | 0 | 256 | 1.0 | 181 / 256 = 0.707 | 32,768 |
+| 80 | −19 | 205 | 205 / 256 = 0.801 | 145 / 256 = 0.566 | 26,214 |
+| 60 | −44 | 154 | 0.602 | 109 / 256 = 0.426 | 19,660 |
+| 40 | −79 | 103 | 0.402 | 73 / 256 = 0.285 | 13,107 |
+| 20 | −139 | 51 | 0.199 | 36 / 256 = 0.141 | 6,553 |
+| 0 | −999 | 0 | 0 | 0 | 0 |
 
 **Sound effects.** `FUN_00006cd4(v)`, called with the effect option / 100 (save +0x11D0), sets the effect channel's
-volume to v · 32768 on both sides
+volume to (int)(v · 32768) on both sides, linear in the option
 (`FUN_000e8b08(2, l, r)`). The effect mixer thread (`FUN_000e8c60`) outputs each mixed buffer on PSP audio
 channel 2 at those volumes (`FUN_0013a934(2, l, r, buf)`). `FUN_000e8b24` plays the queued effects through
-`FUN_0013bf8c(…, 0x40, handle, &{volume 0x7F, pan 0x40, …})`.
+`FUN_0013bf8c(…, 0x40, handle, &{volume 0x7F, pan 0x40, …})`. sceSasCore gets the tone's word 8 as its left and
+right volume (`FUN_0013f400`: pan 64 + 64 − 64 = 64 keeps both, × 0x7F / 127); the factor ½ between that and the
+measured word 8 / 8192 is not in the game's code (read from the code, 2026-12-10).
 
 **Measured.** The tutorial battle's output, recorded in PPSSPP (44,100 Hz stereo, 196 s), against the source files
 the battle plays. The gain is the factor on each side that best fits the source to the recording:
@@ -190,7 +297,7 @@ the battle plays. The gain is the factor on each side that best fits the source 
 So at the default options:
 
 - a stereo ADX stream plays at full level;
-- a mono ADX stream plays centred at 1/√2 (−3 dB) on each side. Where the code applies the −3 dB is not yet known;
+- a mono ADX stream plays centred at 1/√2 (−3 dB) on each side: 181 / 256 from the ADX library's pan table (above);
 - a tone plays at word 8 / 8192 on each side (2000 / 8192 = 0.2441, 3200 / 8192 = 0.3906), in all 13 banks:
   word 8 = 1000 to 4000 was measured, in `es_s_btl`, `es_s_sys` and every character bank (tests 48–52);
 - every sound plays centred. The effect queue's only caller passes pan 0x40, every tone's word 9 is 64, and the
@@ -216,8 +323,9 @@ With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) besid
 `--window` plays the same sounds on the default sound device (`audio::Output`), each as the window draws its
 frame. In `--menu` the window also plays BGM entry 1 on the main menu and the story list, entry 0x1A or 0x1B when a
 match is over, and a movie's sound, each on the one BGM stream (`BGM` in `main.rs`): a new track stops the one before
-it, at once (the game fades it over 30 frames first, `FUN_00033fbc`; not done), and a track already playing is not
-restarted (whether the game restarts it is not yet read). Skipping a movie stops only the BGM stream; the other
+it, at once (as in the menus and movies, `FUN_00032b80` / `FUN_0007a784`; battles fade out over 30 frames at a round's
+start or 15 at a special's end, `FUN_00033fbc`, not done), and a track already playing is not
+restarted (the game restarts it: `FUN_00033198` does not check what plays; read from the code, 2026-12-10). Skipping a movie stops only the BGM stream; the other
 sounds play on. `--sound-tap FILE` writes what the device was handed to a WAV (test 46: a whole match without gaps, but
 clipping in 204 of 402 seconds, with every sound still at full volume; [testing.md](testing.md)). How it sounds to a listener is not yet tested.
 
@@ -226,8 +334,9 @@ and kept; a tone is decoded each time it plays. Shortcuts:
 
 - each sound plays at the level measured in test 48 ([Levels](#levels)): a mono ADX at 1/√2 on each side, a
   stereo ADX at 1.0, a tone at its word 8 / 8192 (`Pcm::gain`, applied in `Voice::next`, so in `--out` and in the
-  window). Every sound is centred, as in the game. The tones' ADSR and key-range words are not used, nor the
-  queue's 0x7F on its own (the measured tone level holds it). The
+  window). Every sound is centred, as in the game. The tones' other words are not used (each holds the same
+  value in every tone, and their ADSR is an at-once attack held at full level), nor the queue's 0x7F on its own (the
+  measured tone level holds it). The
   volume options are taken at their default, 100. `--battle 0:0 --seed 1 --out --frames 5960` still clips, less
   than at full volume: 2,687 stereo frames in 58 of 198 seconds (46,808 frames in 110 seconds at full volume), RMS
   −14.4 dBFS (−12.4), 99th percentile of |sample| 19,511 (27,589). With the battle screen's tones (test 53: 125
@@ -260,15 +369,14 @@ for a single scene).
 
 ## Not yet known
 
-- Stage ambience (category 29, 31 + stage) is started only by a free battle's intro and round start (`FUN_00032be0`;
-  read, [battle-flow.md](battle-flow.md#the-intro)); not heard live. Story battles play a movie's sound on the same
-  stream before their rounds ([menus.md](menus.md#story-movies)).
-- The BGM of modes other than 2 (`FUN_00033a28`'s word).
-- Which voice file a talk line plays, live (preloaded vs streamed is read from the code, not fitted to a recording; especially KYM's lines 43–52 and TUB's line 43).
-- The tones' words other than 0, 8 and 9 (ADSR, key range).
+- Stage ambience is read from the code, not heard live (test 86 saw the special theme, kind 10, and the battle theme's
+  restart each round live). Check: log `FUN_00032be0` and `FUN_00033198` in a free battle.
+- KYM's lines 43–52 and TUB's line 43 streaming `<CHR>_R_SPRO_001.adx` is read from the code, not fitted to a
+  recording. Check: fit those files to a `DumpAudio` recording, as test 48 fitted 11 voice files.
 - Why some character tones queued by hand do not show in the recording (test 52: 45 of 117).
-- Where the code plays a mono stream at −3 dB a side.
-- How the volume options below 100 sound: the code scales the effect channel linearly (option / 100) and the
-  streams by 200 · log10(option / 100) in 0.1 dB, so in the same way; not yet measured.
-- The third argument of `FUN_00010be4`.
-- The mode in which `FUN_0006306c` plays bank 2 tones 4–10.
+- The options below 100 are read from the code ([Levels](#levels)), not measured. Check: record a match at BGM,
+  voice and effect options 60 and fit the gains.
+- What drives CRI's vsync callback (`FUN_00118268`, registered as `mwply_cbfuncSvmVsync`), so the movies' picture
+  rate is 29.97 a second only if it runs once per display vsync. Check: count its calls against vsyncs with a
+  breakpoint while a movie plays.
+- Which path plays the Shinobu viewer's tone 5 (`FUN_00062c08`; probably the clock's minutes 10, 30 and 50).

@@ -191,6 +191,17 @@ impl Font {
         })
     }
 
+    /// What a text's draw scale divides its size by (FUN_0002d874 and its siblings: size / the text image's
+    /// height, or a column's width): a line's image is 2 + the font's maximum glyph height high (header 0xFE,
+    /// pad FUN_000e0358), 24 for this font; a column's is the maximum glyph width >> 6 wide (header 0xF4), 20.
+    pub fn scale_box(&self, vertical: bool) -> f32 {
+        if vertical {
+            ((i32_at(&self.d, 0xF4) >> 6) as f32).max(1.0)
+        } else {
+            u16::from_le_bytes([self.d[0xFE], self.d[0xFF]]) as f32 + 2.0
+        }
+    }
+
     /// The pen's advance over a line of text, in the font's pixels (characters the font lacks are skipped).
     pub fn advance(&self, text: &str) -> f32 {
         text.chars()

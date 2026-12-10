@@ -106,6 +106,8 @@ pub struct Model {
     /// nodes named `*_EYE`, `*_FACE`, `*_THIN`, `*_LHAND`, `*_RHAND` (FUN_000292fc, the first 5 of the
     /// table at 0x1761C8): what FACE_SET and the motions' face keys switch
     pub parts: [Option<usize>; 5],
+    /// each node's name, which a motion's nodes are matched by (`Motion::sample`)
+    pub names: Vec<Vec<u8>>,
 }
 
 /// One node's motion values at a frame (absent = bind value).
@@ -201,17 +203,15 @@ impl Model {
                 variants.insert((n, s as i32), v);
             }
         }
-        let name = |n: usize| {
-            let b = &d[names + 32 * n..names + 32 * n + 32];
-            String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(32)]).into_owned()
-        };
-        let parts = ["_EYE", "_FACE", "_THIN", "_LHAND", "_RHAND"]
-            .map(|suffix| (0..nodes.len()).find(|&n| name(n).ends_with(suffix)));
+        let node_names: Vec<Vec<u8>> = (0..nodes.len()).map(|n| name_at(d, names + 32 * n)).collect();
+        let parts = [&b"_EYE"[..], b"_FACE", b"_THIN", b"_LHAND", b"_RHAND"]
+            .map(|suffix| (0..nodes.len()).find(|&n| node_names[n].ends_with(suffix)));
         Model {
             nodes,
             draws,
             variants,
             parts,
+            names: node_names,
         }
     }
 
@@ -473,6 +473,47 @@ pub fn euler_quat(a: [f32; 3]) -> Quat {
 pub struct Motion {
     pub frames: u32,
     nodes: Vec<Vec<Track>>,
+    /// node names (header 0x1C, 32 bytes each)
+    names: Vec<Vec<u8>>,
+}
+
+/// A 32-byte name field up to its first NUL (empty when the field lies past the file's end).
+fn name_at(d: &[u8], o: usize) -> Vec<u8> {
+    let Some(b) = d.get(o..o.saturating_add(32)) else {
+        return Vec::new();
+    };
+    b[..b.iter().position(|&c| c == 0).unwrap_or(32)].to_vec()
+}
+
+/// FUN_000e56fc: two node names match when they agree from their ends back to a '_' that both reach together (or
+/// one name ends where the other has its '_'), so only the part after the last '_' counts (`XKYM_C00_EYE`
+/// matches `KYM_EYE`); two empty names match. A read before a name's start is taken as 0 (the game reads the
+/// byte before it, padding in the name tables).
+pub fn names_match(a: &[u8], b: &[u8]) -> bool {
+    let at = |s: &[u8], i: isize| if i >= 0 { s[i as usize] } else { 0 };
+    let (mut i, mut j) = (a.len() as isize - 1, b.len() as isize - 1);
+    if i >= 0 && j >= 0 {
+        let (mut ca, mut cb) = (a[i as usize], b[j as usize]);
+        loop {
+            i -= 1;
+            if ca != cb {
+                return false;
+            }
+            ca = at(a, i);
+            j -= 1;
+            if ca == b'_' && j < 0 {
+                return true;
+            }
+            cb = at(b, j);
+            if (cb == b'_' && i < 0) || (ca == b'_' && cb == b'_') {
+                return true;
+            }
+            if i < 0 || j < 0 {
+                break;
+            }
+        }
+    }
+    i == j
 }
 
 impl Motion {
@@ -492,14 +533,20 @@ impl Motion {
                 (0..count).map(|t| track(d, list + 16 * t)).collect()
             })
             .collect();
-        Motion { frames, nodes }
+        let names = (0..n).map(|i| name_at(d, u32_at(d, 0x1C) as usize + 32 * i)).collect();
+        Motion { frames, nodes, names }
     }
 
-    /// Per-node values at a frame (FUN_000e6260): rotations nlerp, translation and scale lerp.
-    pub fn sample(&self, frame: f32) -> Vec<NodePose> {
-        self.nodes
+    /// Each model node's values at a frame (FUN_000e6260): rotations nlerp, translation and scale lerp. A model
+    /// node takes the first motion node whose name matches (FUN_000e4f28, `names_match`), else its bind values.
+    pub fn sample(&self, model_names: &[Vec<u8>], frame: f32) -> Vec<NodePose> {
+        model_names
             .iter()
-            .map(|tracks| {
+            .map(|name| self.names.iter().position(|m| names_match(name, m)))
+            .map(|k| {
+                let Some(tracks) = k.and_then(|k| self.nodes.get(k)) else {
+                    return NodePose::default();
+                };
                 let mut p = NodePose::default();
                 for (kind, tt, vv) in tracks {
                     let (a, b, f) = find(tt, frame);
@@ -915,6 +962,22 @@ pub fn cam_placement_matrix(p: &Placement, cam: &CameraState) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_names() {
+        // FUN_000e56fc: only the part after the last '_' must agree, and both must reach their '_' together
+        assert!(names_match(b"XKYM_C00_EYE", b"KYM_EYE"));
+        assert!(names_match(b"HTG_HAIRB01", b"HTG_HAIRB01"));
+        assert!(names_match(b"", b""));
+        assert!(!names_match(b"KYM_RARM2", b"KYM_LARM2"));
+        assert!(!names_match(b"HTG_HAIRB", b"HTG_HAIRB01"));
+        assert!(!names_match(b"KYM_WAIST", b""));
+        // one name ending where the other has its '_', either way round
+        assert!(names_match(b"EYE", b"KYM_EYE"));
+        assert!(names_match(b"KYM_EYE", b"EYE"));
+        assert!(names_match(b"A", b"A"));
+        assert!(!names_match(b"KYM_", b"XKYM_"));
+    }
 
     #[test]
     fn camera_attached_placement() {
