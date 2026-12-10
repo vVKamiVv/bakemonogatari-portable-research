@@ -57,7 +57,20 @@ scene id, 18 s32 each (`FUN_00066080`/`FUN_000660a4`, or `FUN_00066248`/`FUN_000
 db+0x124; read from the code): word 0 is the scene index, words 1–16 a stage's own scene (stage s at word s + 1,
 used in place of word 0 when it is 1 or more), and word 17 the row of `scene_reaction_table_<chr>.bin` that gives
 side 1's scene (`FUN_00066270`). Its table for a role is at `*(0x177B38) + role · 0x3C + 0xC4`. The engine takes
-the stage's word (`formats::scene_table`) and does not play side 1's scene.
+the stage's word (`formats::scene_table`).
+
+**Reaction tables** `rom/database/scene_reaction_table_<chr>.bin`: u32 count, then one 0x330-byte row per reaction
+row: 12 columns of 0x44 bytes, one per listener in the battle character order (KYM, HTG, MYO, NAD, TUB, KAN, BLK,
+MEM, SNB, –, KRN, TUK), each 17 s32 like a scene table row: word 0 a scene, words 1–16 a stage's own (used when 1
+or more); −1 = none. `_cmn` has one 0x44-byte column per row. `FUN_00066270` builds a row {scene, reaction} per role:
+the reaction is the speaker's table (the common one for a common scene) at row word 17 and the listener's column.
+Side 1, the listener, then runs that scene of its own `SCENE_<chr>.amb` (or `SCENE_CMN.amb` for a common one) on the
+same frame counter; the scene's length and voice wait come from side 0's list (`FUN_00056648`, `FUN_0004df48`;
+read from the code, 2026-12-09). Only two rows have entries in the 12 tables (read from the files): common row 7 →
+CMN 108, which every character's line 22 (common scene 107) uses, and MYO's row 8 (scene 56, line 77) → a scene
+55–71 by listener (KYM 62, HTG 71, NAD 61, TUB 60, KAN 60, BLK 56, the rest 55). MYO's scene 56 shows the listener again on its frame 114, the same
+frame KYM's scene 62 turns the camera to the listener's face. The engine plays the listener's scene since
+2026-12-09 (`scene::Player::listener`); not compared with a game frame.
 
 ## From a line to a scene
 
@@ -82,8 +95,8 @@ scene; by the layout above 118 is stage 0's (NSP) own scene.
   scene id 1 → `scene_table_tub` row 1 → scene 52, movie 3 = `w02_tub_mouth.pmf`. Its text,
   「何でもは知らないわよ　知ってることだけ」, is the subtitle on the game's screen.
 - **Talk database in RAM:** all 11 slots equal their line files byte for byte.
-- **Scene table in RAM:** Hanekawa's table (role 1) holds `{51, −1}, {52, −1}, {53, −1}, …`, the first two
-  words of each row of `scene_table_tub.bin` (the scene and stage 0's word).
+- **Scene table in RAM:** Hanekawa's table (role 1) holds `{51, −1}, {52, −1}, {53, −1}, …`, matching the
+  `{scene, reaction}` rows built by `FUN_00066270` for CLS (all −1: TUB's reaction table has no entries).
 - Voices, from the files: 3,981 of the 4,255 lines have one, and 3,970 of those are in the speaker's own
   `rom/sound/voice/<chr>/` folder. The others are KYM lines 43–52 and TUB line 43 (`<CHR>_R_SPRO_001.adx` of
   HTG, MYO, KAN, NAD and BLK). SNB's 55 lines have no voice. Which file plays was not yet checked live
@@ -92,4 +105,4 @@ scene; by the layout above 118 is stage 0's (NSP) own scene.
 ## Not yet known
 
 - How a battle picks the lines (decks, hands, the reply line): see [battle-flow.md](battle-flow.md).
-- `scene_reaction_table_<chr>.bin`'s layout (side 1's scene, `FUN_00066270`), and the other line fields.
+- The other line fields.

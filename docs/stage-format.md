@@ -51,7 +51,7 @@ Each entry is `u32 count` + count placements of 68 bytes (17 words). 23 of the 6
 |---|---|---|
 | 0 | s32 | part (index in the part list) |
 | 1 | s32 | shown (0 = hidden; another function shows or hides all parts that have this set) |
-| 2 | s32 | mode: 0 normal; 1 and 2 orient camera-attached parts differently (2 keeps word 9's height); they apply only to parts attached to the camera (word 3 ≠ 0; read from the code). Details unclear |
+| 2 | s32 | mode, for parts attached to the camera (word 3 ≠ 0): 0 placed in the world; 1 placed at an offset along the camera's axes; 2 the same with word 9 as the height (see below; read from the code) |
 | 3 | s32 | 0 = placed in the world; ≠ 0 = attached to the camera, words 8–10 are offsets along the camera's axes (skies, far backdrops) |
 | 4 | s32 | always 0 |
 | 5–7 | f32 | scale x, y, z |
@@ -61,7 +61,15 @@ Each entry is `u32 count` + count placements of 68 bytes (17 words). 23 of the 6
 | 15–16 | f32 | texture scroll per frame in u and v (wraps at 1; e.g. 0.001 for a sky) |
 
 Scale and rotation are read from this data every frame. Position, shown and mode are copied into the part when
-the layout is applied. The current layout number is at stage+0x5998, the stage number at stage+0x5994
+the layout is applied.
+
+A part's matrix is T(position) · R · S with R = Rz · Ry · Rx (`FUN_000e4c48`). A camera-attached part in mode 1 or 2
+is placed each frame at P = eye + w10 · F + w9 · U + w8 · Rt, where F is the camera's forward axis and U and Rt its
+up and right axes turned by the camera's roll about world Z (`FUN_0002cb64`, `FUN_0000bc08`); mode 2 then sets
+P.y = w9. Its matrix is then R · T(P) · S, so it moves with the camera and its rotation does not follow the camera.
+A layout's parts are drawn in file order, camera-attached ones mixed with the rest (read from the code, 2026-12-09).
+The engine places them so since 2026-12-09 (`formats::cam_placement_matrix`; test 85 rendered NSP, CTY, HOS and
+NSN with their skies). It does not add the world parts' extra stage yaw (stage +0x5A08, `FUN_0002c7a8`). The current layout number is at stage+0x5998, the stage number at stage+0x5994
 (stage = player+0x48).
 
 ## Camera ranges (`stage_data_<stage>.bin`), 1 record of 40 bytes
@@ -110,9 +118,9 @@ In the tutorial (stage 1, CLS, PPSSPP, 2026-12-02):
 
 ## Not yet known
 
-- How modes 1 and 2 (word 2) orient a camera-attached part, in detail. Camera-attached placements are in 15 of the 16
-  stages' layouts, all but HAV: mode 1 in all 15 (NSN 42, NSM 38, NSP 35, HOS 34, CTY 24, BRD 14, and 1–3 in the
-  rest), mode 2 in NSP, NSM and NSN (16 each), mode 0 in CTY, NSM, NSN, NSP and SGT (1–6 each; test 82). The engine
-  skips them (`layout_parts` in `engine/src/main.rs`), so skies and far backdrops are missing.
-- What HAV shows for `RANDOM_MOTION`'s preset 71.
+- Camera-attached placements are in 15 of the 16 stages' layouts, all but HAV: mode 1 in all 15 (NSN 42, NSM 38,
+  NSP 35, HOS 34, CTY 24, BRD 14, and 1–3 in the rest), mode 2 in NSP, NSM and NSN (16 each), mode 0 in CTY, NSM,
+  NSN, NSP and SGT (1–6 each; test 82). Not yet compared with a game frame.
+- What HAV shows for `RANDOM_MOTION`'s preset 71: it is 3,128 bytes into a 512-byte heap block, past the 488-byte
+  file (read from the code), so it depends on what the heap holds there.
 - Models and textures: [model-format.md](model-format.md); camera files: [camera-format.md](camera-format.md).

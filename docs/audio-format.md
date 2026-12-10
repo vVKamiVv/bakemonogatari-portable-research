@@ -104,7 +104,7 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   | 0x16 | `FUN_00073fd4` | a shown gauge reaching 1000 | 2 | played |
   | 0x1C | `FUN_00070e94` | the round's title and 開始, each on its second frame | 2 | played |
   | 0x17 | `FUN_0003c5dc` | a combo line starting with a next line queued, the first line too (both sides; seen live in test 55) | 0 | played, at the line's start |
-  | 0x1A | `FUN_00071fdc` | 割込, a cut-in ([battle-flow.md](battle-flow.md)) | 1 | with the cut-in card's scene start, about a frame after the game's cut frame (read from the code; the tone seen live in test 57) |
+  | 0x1A | `FUN_00071fdc` | 割込, a cut-in ([battle-flow.md](battle-flow.md)) | 1 | played, on frame 46 of the cut card (6 frames before the cut on frame 52; live in tests 57 and 85) |
   | 3 | `FUN_0007484c` | the player's card choice starts; stopped when it ends (a 5.2 s sample, not a loop: its 4,063 frames' flag bytes are 0, then 1, end with the repeat bit clear, then one padding frame 7; no frame has 3, loop end; read from `es_s_btl.pbd`) | 14 | in the window (test 54) |
   | 0, 1, 2, 0x13, 0xF, 0x17 | `FUN_0003f5e8` | the player's card choice: ✕ or an empty slot 0; a card of strength 300 or more 0xF (int(strength × against% / 100), before the type factor; test 61), else by matchup win 2, lose 0x13, even 1; □ starting a combo 0x17 | 14 | in the window, except ✕'s (the engine has no ✕) (test 54) |
   | bank 1 id 0; bank 0 id 0x11 | `FUN_00078278` | the hand's cursor moving; L opening the spread view | 0 (no cursor keys sent) | the cursor's in the window (test 54); no spread view |
@@ -137,9 +137,14 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   live with category 29 (BGM), 31 (`S_HTG_O_000`–`002` at the title), 35 and 30 (system voices) and 0 (voice
   list index 4013).
 - **Talk-line voices:** `VOICE_START` (0x0F) un-pauses the voice the preload pass queued
-  ([scene-opcodes.md](scene-opcodes.md#sound)). No call to `FUN_00010be4` was seen during battle lines, so
-  how a line's voice (+0x6E) reaches its file is not yet checked live. The engine plays category 0 entry +0x6E.
-  Nearly all voiced lines use the speaker's own folder ([talk-lines.md](talk-lines.md#checked)).
+  ([scene-opcodes.md](scene-opcodes.md#sound)). The battle's voices are loaded before the match
+  (`FUN_00031a94` → `FUN_00033d28`, category 0 through `FUN_0000dec8`) and a scene's voice plays from memory
+  (`FUN_000342fc` on stream 2 + role: a loaded one through vtable +0x44, `FUN_00010c50`, else +0x3C,
+  `FUN_00010be4`), which is why no `FUN_00010be4` call was seen during battle lines (test 53). Voice entries
+  3749–3758 and 3998–4007 are left out of the preload and stream: KYM's lines 43–52 and TUB's line 43 play
+  `<CHR>_R_SPRO_001.adx`, 44.1 kHz stereo soundtracks to their `.pmf` movies (CMN scene 136) (read from the code,
+  2026-12-09). The engine plays category 0 entry +0x6E. Nearly all voiced lines use the speaker's own folder
+  ([talk-lines.md](talk-lines.md#checked)).
 
 ## Levels
 
@@ -152,7 +157,7 @@ steps of 20 (0x14), up to 100.
 
 **Streams.** `FUN_000eb398(volume, stream)` multiplies the volume by a master level (the float at module address
 0x203368, 1.0) and turns it into ADX's units of 0.1 dB: 200 · log10(v), or −999 when v ≤ 0.0001. It passes that to
-`adxt_SetOutVol` (`FUN_000fc86c`). Streams 0 and 1 take the BGM option, 2 and 3 the voice option: the code around
+`adxt_SetOutVol` (`FUN_000fc86c`). Streams 0 and 1 take the BGM option (BGM, ambience, movies' sound and `B_KYM_370`), 2 and 3 the voice option (talk and system voices): the code around
 `FUN_00032d6c` reads +0x11D4 for a stream below 2 and +0x11D8 otherwise, and the start-up calls `FUN_00033068`
 with save word 0x475 for stream 0 and 0x476 for streams 2 and 3. So at the default options the BGM and the voices
 play at 0 dB.
@@ -205,7 +210,7 @@ With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) besid
 - the `SE_PLAY` tones, from the common bank (`es_s_btl`) or the command side's character bank;
 - with `--battle`, side 0's button prompt tones, from `es_s_btl` ([battle-screen.md](battle-screen.md));
 - with `--battle`, the battle screen's tones marked "played" in the table above (`hud::Shown`): the bar push, the
-  gauges, the round title and a combo's next line (test 53);
+  gauges, the round title, a combo's next line and 割込 (tests 53, 55 and 85);
 - with `--battle`, the battle's BGM from frame 0, looped.
 
 `--window` plays the same sounds on the default sound device (`audio::Output`), each as the window draws its
@@ -259,7 +264,7 @@ for a single scene).
   read, [battle-flow.md](battle-flow.md#the-intro)); not heard live. Story battles play a movie's sound on the same
   stream before their rounds ([menus.md](menus.md#story-movies)).
 - The BGM of modes other than 2 (`FUN_00033a28`'s word).
-- How a talk line's voice reaches the stream, live.
+- Which voice file a talk line plays, live (preloaded vs streamed is read from the code, not fitted to a recording; especially KYM's lines 43–52 and TUB's line 43).
 - The tones' words other than 0, 8 and 9 (ADSR, key range).
 - Why some character tones queued by hand do not show in the recording (test 52: 45 of 117).
 - Where the code plays a mono stream at −3 dB a side.

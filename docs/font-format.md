@@ -67,7 +67,7 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   row and centred on the anchor; row k's top is k · (size + 2 + 8s) below the block's. A row's width is the sum of
   its glyphs' advances × s. The button bar's labels take the same width, with no pad; the bar's + 2 is the gap to
   the icon ([menus.md](menus.md#the-button-bar)). The engine places them so since test 81 (`text_block` in
-  `main.rs`); not compared again with captures.
+  `main.rs`); test 84 compared the main menu, story list and dialogs with game captures.
 - **Outline**: the text drawn in black one screen pixel left, right, up and down of it, blended under the white
   text (read from the code). The engine draws it so since test 81 (`Hud::text`); not compared with a game frame.
 - **Subtitle** ([battle-screen.md](battle-screen.md)): centred on x 240. The line box's bottom is at y 268, so the
@@ -120,9 +120,13 @@ characters itself.
   (13 / 20), not 13 / 24 as `FUN_00021628`'s rule gives (see [testing.md](testing.md), test 32). Where the card
   text's scale comes from is not yet known.
 
-`Font::column` in `engine/src/pgf.rs` sets a column this way. How the game sets a card text with line breaks is
-not yet known; the engine sets one column per row, right to left, centred on the node, 31.2 font pixels apart (20.3
-screen pixels at 0.65; the subtitle's row pitch, `LINE_PITCH` in `main.rs`; not yet checked in the game).
+`Font::column` in `engine/src/pgf.rs` sets a column this way. A hand card's text is set in one column whatever its
+line breaks: `FUN_00074740` sets the text object's +0x450, and in that mode `FUN_00022320` drops every line break
+(and `<…>` tags when +0x3B4 is set), and from 14 characters keeps the first 13 and adds "…" (23 for horizontal
+text) (read from the code, 2026-12-09). The engine drops line breaks and cuts at 13 + "…" (`hud::card_column`; `<…>`
+tags are not stripped, and none is known in a card's text); not compared with a card that has a line break in a game
+frame. The general vertical layout (`FUN_00024088`; read from the code) sets columns right to left, each the glyph
+size T wide, T + gap + 8 · T / cell apart (gap 2 by default).
 
 The table and glyph layout follows PPSSPP's PGF reader (`Core/Font/PGF.cpp`), checked against this file. The
 engine's reader is written from that description.

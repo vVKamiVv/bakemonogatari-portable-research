@@ -97,7 +97,7 @@ its flash; 3 the cursor bar; 4 the choices はじめから, つづきから and 
 
 In state 3, ↑ and ↓ move the cursor over the three choices and wrap (`FUN_000a77d8`, `FUN_000a7830`), with tone 0.
 The cursor bar (anim 3) is drawn on node 7 + the cursor of anim 4 (`FUN_000a7b4c`). The cursor starts on つづきから
-when a save is found (`FUN_000a7344`, +0x88). Tones are `FUN_00006c4c(DAT_00174fb8, 0, id)`: bank 0, `es_s_sys`.
+when a save is found (`FUN_000a7344`, +0x88; checked live, test 84). Tones are `FUN_00006c4c(DAT_00174fb8, 0, id)`: bank 0, `es_s_sys`.
 START is the button table's slot +0x1AC ([below](#the-main-menu-page-2)); on the title the ○ slot holds code 5 and
 the ✕ slot is empty (read).
 
@@ -139,9 +139,9 @@ A page's buttons are slots of its vtable, 8 bytes apart, through the button-to-s
 →, +0x16C ↓, +0x174 ←, +0x17C △, +0x194 □, +0x19C L, +0x1A4 R, +0x1AC START, +0x1B4 ○, +0x1BC ✕. L is input code 14
 and R 15 ([battle-flow.md](battle-flow.md#specials)).
 
-Input reaches the pages' handlers 2 frames after the press, one press a frame. `DAT_0023f09c` holds the fresh
-presses and `DAT_0023f0a4` the presses plus repeats: a held arrow repeats on frames 6, 9, 12… of the hold; other
-buttons do not repeat, and a held button does nothing on the other frames (read). The menus run at 30 Hz, one update
+Input reaches the pages' handlers 2 frames after the press, one press a frame (read). `DAT_0023f09c` holds the fresh
+presses and `DAT_0023f0a4` the presses plus repeats: a held arrow repeats on frames 6, 9, 12… of the hold (checked
+live, test 84); other buttons do not repeat, and a held button does nothing on the other frames (read). The menus run at 30 Hz, one update
 every second vblank (read).
 
 Input (`FUN_00097800`, events through `FUN_0009424c`): ← adds one to the cursor and → takes one, both wrapping (the
@@ -192,7 +192,7 @@ and いいえ (13); with those two rows the page sets +0x90, which turns いい�
 |---|---|
 | File | ID14057 (`FUN_0008a2ec`): anim 0 the box, 1 the "!" icon, 5 the cursor bar; anims 8–38 are text anchors |
 | Texts | rows 0–2 on anims 8, 9, 10, segments 13, 14, 15 (`FUN_0008e120`); size 16, alignment 2 (`FUN_0008d684`); a grey row is 0x808080; each text fades with its anchor node's alpha: 0 to 1 over frames 0–5 of the open table, back to 0 over 110–119 of the close table (read; test 81 printed it from ID14057) |
-| Open | tone 3 (`FUN_0008cff4`), then table 0x178970 (`FUN_0008ae14`): 29 rows of 20 bytes {anim, mode, from, to, ?} (`FUN_00093958`), frames 0–10, the anchors in mode 5 (played, not drawn); the "!" icon's row has mode 4 when the template's icon word is set, else 1 |
+| Open | table 0x178970 (`FUN_0008ae14`): 29 rows of 20 bytes {anim, mode, from, to, ?} (`FUN_00093958`), frames 0–10, the anchors in mode 5 (played, not drawn); the "!" icon's row has mode 4 when the template's icon word is set, else 1. When the message is ready (state 1 → 2, `FUN_0008cff4`), tone 3 plays (checked live, test 84: about 0.5 s after opening) |
 | Cursor | starts on row 2 (いいえ, the template's cursor 1); ↑/↓ wrap with tone 0 (`FUN_0008ab50`, `FUN_0008abcc`); the bar (anim 5) moves down to anim 9 + cursor's segment 14 + cursor (`FUN_0008d524`) |
 | ○ | `FUN_0008ac50`: the row's tone (4 for the story's はい), else tone 1; いいえ (with +0x90) tone 2 |
 | ✕ | `FUN_0008ad68`: cancelled, tone 2 |
@@ -254,8 +254,13 @@ titles' hold (table 0x156200) applies on the frame after the intro ends (read).
 
 **Which stories are open** (read): a new game opens stories 0 and 1 (ID08353 entries 0–5 hold the conditions 0, 0,
 78, 86, 94, 102), with story 1 marked new; save +0x6078 bit n opens story n and 0x1221 + n marks it new. Chapter n's
-first win of its battle 3 opens story n + 1. A story's rank is the sum of its mapped scores / 4 (`FUN_000c4074`;
-the progress `FUN_000c3f74`, `FUN_000c3f38`); the score mapping and when a "new" mark clears are not yet read.
+first win of its battle 3 opens story n + 1. A story's rank (read from the code, 2026-12-09): `FUN_000c3f74(ch, b,
+r)` stores battle b's rank r, clears the later ones and sets the progress to b + 1; when the chapter is 0 or the
+progress passes 3 the best rank becomes the higher of it and `FUN_000c4074`. That gives 5 for chapter 0, battle 0's
+rank while the progress is under 4, and otherwise the sum of 4 · (r − 1) for ranks 2–5 over the 4 battles / 4,
+mapped ≤ 7 → 2, 8–11 → 3, 12–15 → 4, 16 → 5. `FUN_000c3f38` clears the 4 ranks and the progress (after page 24 and
+page 0x10); the best rank stays. The "new" mark (0x1221 + n) clears only on はい in the start dialog of a story with
+no progress (`FUN_00019474` → `FUN_000c6e98(n, 0)`); 続きから and 最初から leave it.
 
 ## Story movies
 
@@ -335,10 +340,33 @@ sequence:
 - Row 2: the story list (11), or the extra list (13) after an extra battle.
 - Row 3: the main menu (4).
 
-After a match the game shows its result pages (read): page 0xF (the time, the award and the rank), 0x10 (the story's
-result), page 24 after the tutorial, and 0x12 (the clear card, with voices), then the titles and the save. Their
-layout and numbers are not yet read; the engine shows its own 勝利 / 敗北 instead. A match's end also plays BGM entry
-0x1A after a win or 0x1B after a loss (`FUN_00041534`; [audio-format.md](audio-format.md#how-the-game-plays-sound)).
+After a match the game shows its result pages (read from the code, 2026-12-09; table 0x1923D0). Page 0xF comes
+first in every match, after "Now Loading" and a 0.2 s fade in. Then: a story loss, or a win in battles 0–2, the
+list; a tutorial win page 24 over 0xF, then page 0x12; a chapter's battle-3 win page 0x10, then 0x12; an extra win
+0x12 (chapter 5's and extra 3's after movie 1). After 0x12 the game fades out and in, saves (`FUN_00097354`), fades
+out and goes on (`FUN_00047df8`). The engine shows its own 勝利 / 敗北 instead.
+
+- **Page 0xF** (`FUN_000a2bac`; files ID14137, ID14141, ID14139 and the chapter's file): the player's choice time
+  (battle +0x80, frames in state 1, added up over the rounds; shown / 30 s, at most 5999), the award bits and the
+  rank. Each step waits 31 updates: the awards (group 1 texts 270+, 割り込みに成功！ …) play in one by one with tone
+  0x23; the time counts up over 30 frames with tone 0x24 on each seconds change; then the verdict (rank 2–5 or a
+  loss, each its anim, navigator voice and tone 0x26–0x2A); then the stamp (ID14139, frames 0–75: 否 for a loss,
+  else the rank, adding 2 / 3 / 5 / 10 to save +0x707C). ○ ends it with tone 1, or cuts a wait short.
+- **The rank** (`FUN_0002f3f8`): 5 in the tutorial, 1 for a loss; else time points (under 150 frames 1000, then 100
+  less per 150 frames, 900 or more 0), plus bonuses for the award bits (50, 50, 300, 400, 1000, 500) and the top
+  combo (2 → 100, +50 a step, 10–15 → 500); 1300 or more → 5, 700 → 4, 300 → 3, else 2. The award bits are set
+  per round for its winner (`FUN_0002f24c`).
+- **Page 0x10** (`FUN_000a3728`): the chapter's 4 battle ranks as stamps and the story rank's verdict, with
+  `B_KYM_370.adx` on stream 0; sprites only.
+- **Page 24** (`FUN_0008c310`, the dialog manager, kind 10, ID14179 over ID14057): the title card 会話劇指南 拾, then
+  pages of group 2 texts 52–55; ○ next, ✕ back (tone 5).
+- **Page 0x12** (`FUN_000a1f20`, ID14083): timed, 91 updates a step: anim 0 with `B_KRN_016`, anim 1 with
+  `B_TUK_009`, then the chapter's or extra's card with its `S_KRTK_O_1001`+ voice; input does nothing.
+- **The fade** (`FUN_00097270(0.2, 1)`, drawn by `FUN_00005c8c`): a black 480 × 272 quad, alpha trunc(255 · level), at
+  draw priority 0x11; the level moves 1 / 6 an update, and the caller waits for it to reach 1.
+
+A match's end also plays BGM entry 0x1A after a win or 0x1B after a loss (`FUN_00041534`;
+[audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
 Sequence 21 ("SEQ NEXT BATTLE", update `FUN_000170f8`; read): in a story (setup +0x20 = −1) it adds 1 to the battle
 (+0x24), copies that battle's setup from the EBOOT and the decks, then starts sequence 5
@@ -352,8 +380,8 @@ menu page (`menu::MainMenu`), the story list (`menu::StoryMenu`), the dialog (`m
 4 rows) and the button bar's layout (`menu::bar_layout`); the window code in `engine/src/main.rs` (`TitleScreen`,
 `MainScreen`, `StoryScreen`, `After`, `dialog_draws`, `bar_draws`) draws them. The
 window's start (`--menu`, or no option) opens the title first: Enter is START, ↑/↓ choose, Z is ○, Esc ends the
-program. はじめから plays the tutorial's match (`--battle 0:0`; the game's new game also has the tutorial's story
-scene and dialogs, not there yet); つづきから and データインストール open the main menu (port-only: the game loads the
+program. はじめから plays the tutorial's match (`--battle 0:0`; the game's sequence 24 goes straight to the tutorial
+battle and then shows page 24's result, not there yet); つづきから and データインストール open the main menu (port-only: the game loads the
 save first, and the engine has no saves). The title never goes to the logo when left alone. The main menu
 (`menu::MainMenu`) plays the game's tables from the EBOOT: ←/→ choose, Z is ○, V is ✕, Esc ends the program.
 シングルモード opens its column; ストーリーモード opens the story list, and フリー対戦モード goes to the engine's
@@ -367,28 +395,34 @@ on the last two it asks as ○ does). 次へ plays the story's next battle (`--b
 same (port-only: the deck editor is not there yet). The last two rows ask first, then open the story list on that
 story or the main menu. A win in the tutorial or in a chapter's last battle goes to the main menu. Esc during a
 story's match goes back to the story list (port-only). The engine's 勝利 / 敗北 stands in for the game's result
-screens, and the game's fade into the next sequence (`FUN_00097270`) is not done. The dialog (`menu::Dialog`,
-`dialog_draws`): ↑/↓ choose, Z is ○, V is ✕; its texts fade with their anchors. The stories open as in a new game,
+screens. The list fades to black over 6 updates before the next sequence, as `FUN_00097270(0.2, 1)` does; the
+game's fade back in, save and second fade are skipped (no saves). The dialog (`menu::Dialog`,
+`dialog_draws`): ↑/↓ choose, Z is ○, V is ✕; its texts fade with their anchors, and it plays tone 3 when it finishes
+opening (test 84). The stories open as in a new game,
 the tutorial and ひたぎクラブ, the second marked new, and a chapter's first win of its battle 3 opens the next, marked
 new (`menu::Progress`; shortcut: kept in memory for the session, as the engine has no saves). The cursor skips the
-closed stories. The engine clears a story's new mark when the story is played (port-only: when the game clears it
-is not yet known); no story has a rank stamp. Every page plays its `es_s_sys` tones (not yet heard: tests 74–76 ran
-silent), and the main menu and the story list play BGM entry 1. The main menu and the story list draw the button
+closed stories. The engine clears a story's new mark when the story is started from はい, as the game does; no
+story has a rank stamp. Every page plays its `es_s_sys` tones, the same ids the game played in test 84, and the main
+menu and the story list play BGM entry 1. The main menu and the story list draw the button
 bar, its labels as wide as their advances. Centred texts (the descriptions, the dialog's) follow the code's rule
-(`text_block`, [font-format.md](font-format.md#drawing)); not compared again with tests 74–76's captures. The main
-menu's "new" marks, the wallpaper, the first-visit dialogs, the navigator's voices and the dialog's voice 0x3A are
-not drawn or played.
+(`text_block`, [font-format.md](font-format.md#drawing)); test 84 compared them with captures. The main
+menu's "new" marks and scrolling skyline, the wallpaper, the first-visit dialogs, the navigator's voices and the
+dialog's voice 0x3A are not drawn or played.
 
 The engine steps the pages 30 times a second, as the game's menus run. A held arrow repeats on frames 6, 9, 12…
-after its press, timed by the clock (not in the match's card choice: whether the game's repeats is not yet known).
+after its press, timed by the clock, as the game's cursor stepped in test 84 (not in the match's card choice:
+whether the game's repeats is not yet known).
 The engine acts on a key when it comes, without the game's 2-frame delay. The title's flash and the story list's
 titles' hold follow the timing read above.
 
-Checked in a window (test 74), for what is drawn: the title's "press START button" screen matches a capture of the
-game's within about 1 level, the idle main menu within 2–3 and the opened シングルモード within 2–5. The title's
-choices, the cursor bars' places and the animations in motion were not compared. Test 75: the idle story list on the
-tutorial matches a capture within about 2 levels above the band (the capture's save had only two stories open, so
-the other four titles differ), its description and skyline within a few pixels, and both bars' labels and icons
-within about a pixel. Moving, leaving and the other stories were not compared. Test 76: the story's dialog over the
-list matches a capture within about 4 levels over the box, its message about 3 pixels high; the flows (the quit
-dialog's いいえ, the story's ✕ and はい) ran as read.
+Checked in a window (tests 74–76 and 84), for what is drawn: test 74 matched the title's "press START button" screen
+within about 1 level, the idle main menu within 2–3 and the opened シングルモード within 2–5. Test 75 matched the idle
+story list on the tutorial within about 2 levels above the band, its description and skyline within a few pixels, and
+both bars' labels and icons within about a pixel. Test 76 matched the story's dialog over the list within about 4
+levels over the box and ran the flows (the quit dialog's いいえ, the story's ✕ and はい) as read. Test 84 compared
+more screens, the tones and arrow repeat directly against the running game: the title with each choice within 1.0–1.2
+levels (mean), all 8 main menu items within 4.4–7.1 (the differences are the game's "new" marks and scrolling skyline
+in rows 160–240), the story list within 2.6, and the dialogs (the story dialog on いいえ and はい, and the main menu's
+quit dialog) within 3.1–4.4 (each differing in an unidentified 8-pixel band at rows 104 or 144); the tones matched,
+and a held arrow stepped on frames 0, 6, 9, 12…. Not compared: the animations in motion (opening, closing, moving,
+leaving) and the other stories' captures.

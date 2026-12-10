@@ -175,15 +175,28 @@ impl Data {
     fn scene(&self, sc: &str) -> Vec<scene::Cmd> {
         let (chr, n) = sc.split_once(':').expect("--scene CHR:N");
         let amb = self.named(&format!("rom/database/SCENE_{}.amb", chr.to_uppercase()));
-        scene::commands(amb_entries(&amb)[n.parse::<usize>().expect("scene number")])
+        let n = n.parse::<usize>().expect("scene number");
+        amb_entries(&amb).get(n).map_or_else(
+            || {
+                eprintln!("scene {sc}: no such entry, none played");
+                vec![]
+            },
+            |s| scene::commands(s),
+        )
     }
 
     /// --line CHR:N: what talk line N of the character plays (FUN_00031a94 -> FUN_000569d8): the scene from the
     /// character's scene table, or the common one when +0x74 < 0, and the lip-sync line and mouth row. Prints it.
     /// shortcut: FUN_000569d8's random swaps of a few common scenes (51/52, 119/128, 130/131) are not reproduced
     /// Returns the scene (on `stage`), the lip-sync line, the RANDOM_MOTION rows, the voice and the movie.
-    /// shortcut: side 1's scene (the reaction tables, FUN_00066270) is not played
-    fn talk_line(&self, arg: &str, stage: usize) -> (String, Option<String>, [i32; 2], Option<u32>, Option<u32>) {
+    /// With the listener's character, also the listener's scene (`FUN_00066270`), if the line has one.
+    #[allow(clippy::type_complexity)]
+    fn talk_line(
+        &self,
+        arg: &str,
+        stage: usize,
+        listener: Option<&str>,
+    ) -> (String, Option<String>, [i32; 2], Option<u32>, Option<u32>, Option<String>) {
         let (chr, n) = arg.split_once(':').expect("--line CHR:N");
         let chr = chr.to_uppercase();
         let b = BATTLE
@@ -197,11 +210,33 @@ impl Data {
         } else {
             ("CMN", line.common)
         };
-        let rows = scene_table(
-            &self.named(&format!("rom/database/scene_table_{}.bin", table.to_lowercase())),
-            stage,
-        );
-        let s0 = rows[usize::try_from(id).expect("line has no scene")];
+        let table_file = self.named(&format!("rom/database/scene_table_{}.bin", table.to_lowercase()));
+        let rows = scene_table(&table_file, stage);
+        let id = usize::try_from(id).expect("line has no scene");
+        let s0 = rows[id];
+        // the scene row's word 17 picks a row of the speaker's reaction table (the common table's, one column, for a
+        // common scene), the listener's column in it a scene of the listener's own table (the stage's word if >= 1,
+        // else word 0; -1 = none). 12 lines have one: every character's line 22 (common row 7: CMN 108) and MYO's
+        // line 77 (read from the code and the files)
+        let reaction = listener.and_then(|l| {
+            if 4 + 72 * id + 72 > table_file.len() {
+                return None;
+            }
+            let w17 = usize::try_from(i32_at(&table_file, 4 + 72 * id + 68)).ok()?;
+            let file = format!("rom/database/scene_reaction_table_{}.bin", table.to_lowercase());
+            let d = self.named(&file);
+            let (o, owner) = if table == "CMN" {
+                (4 + 0x44 * w17, "CMN")
+            } else {
+                (4 + 0x330 * w17 + 0x44 * BATTLE.iter().position(|c| *c == l && !c.is_empty())?, l)
+            };
+            if o + 0x44 > d.len() {
+                return None;
+            }
+            let own = if stage < 16 { i32_at(&d, o + 4 * (stage + 1)) } else { 0 };
+            let v = if own >= 1 { own } else { i32_at(&d, o) };
+            (v >= 0).then(|| format!("{owner}:{v}"))
+        });
         let text = strings(&self.file(TALK_TEXT[b]));
         let voice = usize::try_from(line.voice)
             .ok()
@@ -218,11 +253,12 @@ impl Data {
         };
         println!(
             "{chr} line {n}: {}
-  scene {table}:{s0} (id {id}), voice {} ({}), lip-sync {} row {}, movie {} ({})",
+  scene {table}:{s0} (id {id}), listener's {}, voice {} ({}), lip-sync {} row {}, movie {} ({})",
             usize::try_from(line.text - 1)
                 .ok()
                 .and_then(|t| text.get(t))
                 .map_or("", |t| t.as_str()),
+            reaction.as_deref().unwrap_or("-"),
             line.voice,
             voice.map_or("-".into(), name),
             line.lip,
@@ -237,6 +273,7 @@ impl Data {
             line.random_rows.map(i32::from),
             voice,
             movie,
+            reaction,
         )
     }
 
@@ -256,7 +293,7 @@ impl Data {
         arg: &str,
         seed: u32,
         me: &mut dyn battle::Me,
-        show: &mut dyn FnMut(usize, usize, hud::Meters, Option<hud::Banner>, Option<battle::Input>, Option<u32>),
+        show: &mut dyn FnMut(usize, usize, hud::Meters, Option<hud::Banner>, Option<battle::Input>, Option<(u32, bool)>),
     ) -> (battle::Setup, [usize; 2]) {
         let meters = |b: &battle::Battle| hud::Meters {
             bar: b.bar,
@@ -381,7 +418,7 @@ impl Data {
                 if let Some(slot) = cut_next.take() {
                     // states 0 -> 2 -> 5: side 1's cut-in card in its own hand slot's scene, its push landing at
                     // frame 30; the reply only after a push of 300 or more. Side 0 attacks next.
-                    // 割込 (prompt anim 49) is not drawn; its tone plays (hud::Shown).
+                    // 割込 (prompt anim 49) and its tone show over the cut card's end (hud::Shown::cut_at).
                     let card = hands[1].play(slot).unwrap();
                     let l = line_of(1, card);
                     // FUN_0003f5e8: □ on a cut-in card that has a combo's next line also starts the combo (+0x330)
@@ -477,7 +514,7 @@ impl Data {
                         // the scene 2 frames later, as side 0's decided presses do (hud::Prompt::ends; test 73)
                         let cpu = (side == 1).then(|| roll(&mut rng, ai.press[press - 1]));
                         let cut = cpu.filter(|&h| h && !p.wide()).map(|_| (p.frame + 2) as u32);
-                        show(side, press - 1, meters(b), None, input.clone(), cut);
+                        show(side, press - 1, meters(b), None, input.clone(), cut.map(|f| (f, false)));
                         let hit = match &input {
                             Some(i) => me.landed(i),
                             None => cpu.unwrap_or(false),
@@ -567,7 +604,7 @@ impl Data {
                                 hands[side].next_line(l, b.gauge[side], &done, |c| line_of(side, c))
                             }
                         };
-                        // shortcut: a cut line's sequence is not drawn (the cut-in cancels it at frame 48)
+                        // shortcut: a cut line's sequence is not drawn (the cut-in cancels it, battle::CUT)
                         let buttons = next
                             .filter(|_| cut_next.is_none())
                             .map(|_| battle::sequence(l.class, &mut rng));
@@ -584,7 +621,7 @@ impl Data {
                                 ..banner(side, l, f, s.chr[side ^ 1], done.len() + 1, next.is_some())
                             }),
                             input.clone(),
-                            cut_next.map(|_| battle::CUT),
+                            cut_next.map(|_| (battle::CUT, true)),
                         );
                         cut_in = false;
                         let (Some(p), Some(buttons)) = (next, buttons) else {
@@ -634,7 +671,8 @@ impl Data {
                     hands[side].refill(&mut rng);
                     let gauge = b.gauge;
                     let l = line_of(side, card);
-                    // a CPU defender decides 45 frames into side 0's card; an interrupt cuts it at frame 48
+                    // a CPU defender decides 45 frames into side 0's card; an interrupt cuts it at frame 52, and a
+                    // cut-in (choice 3) shows 割込 first
                     let cut = match side {
                         0 => interrupt(&b, l, false, &mut rng, &hands[1]),
                         _ => None,
@@ -654,7 +692,7 @@ impl Data {
                         },
                         Some(banner(side, l, f, s.chr[side ^ 1], 0, false)),
                         None,
-                        cut.map(|_| battle::CUT),
+                        cut.map(|c| (battle::CUT, matches!(c, battle::Cut::CutIn(_)))),
                     );
                     // slot 9: the defender's reply, its last system line (KYM 53, TUB 44), only after a push of 300 or
                     // more (Battle::replies) and not after a cut card; the attacker's gauge then rises with the next scene
@@ -834,22 +872,21 @@ fn vertices(
         .collect()
 }
 
-/// The stage parts of a layout, posed and placed.
-fn layout_parts(stage: &Stage, models: &[Model], layout: usize) -> Vec<Part> {
+/// The stage parts of a layout, posed and placed: the world parts, or with `cam` the camera-attached ones (skies, far
+/// backdrops; in 15 of the 16 stages, test 82), placed at that camera.
+/// Each part comes with its placement's index: the game draws a layout's parts in file order (FUN_0002cb64).
+fn layout_parts(stage: &Stage, models: &[Model], layout: usize, cam: Option<&CameraState>) -> Vec<(usize, Part)> {
     let mut parts = Vec::new();
-    for p in &stage.layouts[layout] {
-        if !p.shown || p.cam_attached {
-            // shortcut: camera-attached parts (skies, far backdrops; in 15 of the 16 stages, test 82) are skipped,
-            // until modes 1 and 2 are read
+    for (k, p) in stage.layouts[layout].iter().enumerate() {
+        if !p.shown || p.cam_attached != cam.is_some() {
             continue;
         }
-        parts.extend(vertices(
-            &models[stage.part_models[p.part]],
-            placement_matrix(p),
-            &[],
-            None,
-            &[],
-        ));
+        let m = cam.map_or_else(|| placement_matrix(p), |c| formats::cam_placement_matrix(p, c));
+        // a part or model index past the lists (a malformed file) is skipped
+        let Some(model) = stage.part_models.get(p.part).and_then(|&i| models.get(i)) else {
+            continue;
+        };
+        parts.extend(vertices(model, m, &[], None, &[]).into_iter().map(|v| (k, v)));
     }
     parts
 }
@@ -862,6 +899,8 @@ struct Args {
     chars: Vec<String>,
     camera: Option<String>,
     scene: Option<String>,
+    /// --line: the listener's scene, if the line has one
+    listener: Option<String>,
     role: usize,
     lip: Option<String>,
     line: Option<String>,
@@ -914,6 +953,7 @@ fn args() -> Args {
         random_rows: [-1, -1],
         voice: None,
         line_movie: None,
+        listener: None,
         frames: None,
         start: 0.0,
         out: "frames".into(),
@@ -1043,7 +1083,11 @@ struct Scene {
     stage: Stage,
     stage_models: Vec<Model>,
     /// stage parts per layout, built when a preset first uses the layout
-    layouts: HashMap<usize, Vec<Part>>,
+    layouts: HashMap<usize, Vec<(usize, Part)>>,
+    /// the layout's camera-attached parts, placed again each frame
+    cam_parts: Vec<(usize, Part)>,
+    /// the layout and frame `cam_parts` were placed for
+    cam_at: Option<(usize, i32)>,
     layout: Option<usize>,
     player: scene::Player,
     motions: HashMap<u32, Motion>,
@@ -1179,6 +1223,7 @@ impl Scene {
             .collect();
         let mut player = scene::Player {
             cmds,
+            listener: a.listener.as_ref().map_or(vec![], |l| data.scene(l)),
             side: 0,
             roles: [a.role, 1 - a.role],
             casts,
@@ -1216,6 +1261,7 @@ impl Scene {
                 int_table(&data.file(SPRITE_STAGE_TABLE), 16),
             ],
             stage: s,
+            mashes: 0,
         };
 
         // camera: --camera FILE:SHOT[:anchor], else the preset's stage camera
@@ -1243,6 +1289,8 @@ impl Scene {
             stage,
             stage_models,
             layouts: HashMap::new(),
+            cam_parts: vec![],
+            cam_at: None,
             layout: a.layout,
             player,
             motions: HashMap::new(),
@@ -1278,6 +1326,21 @@ impl Scene {
                 (ama, texs.iter().map(|(&k, v)| (k, (v.0, v.1))).collect())
             });
             let (set, t) = (SPRITE_SET + s.res, s.time(f));
+            if s.meter {
+                // the meter (0x60B4C -> FUN_00060bec), its anims still images placed by the file: resource 134 (KRN's
+                // cho_krn04_white) shows anim min(mashes / 3, 6) alone, none under 3; any other shows anims 0 to
+                // min(mashes / 6, 4) - 1 (KYM's cho_kym05_sawaru). Read from the code; in 2 of 246 class B commands
+                let n = self.player.mashes as usize;
+                let anims: Vec<usize> = if s.res == 134 {
+                    (1..=(n / 3).min(6)).last().into_iter().collect()
+                } else {
+                    (0..(n / 6).min(4)).collect()
+                };
+                for anim in anims {
+                    sprite_draws(ama, sizes, set, anim, 0.0, s.layer, [0.0; 2], &mut out);
+                }
+                continue;
+            }
             sprite_draws(ama, sizes, set, s.anim, t, s.layer, [0.0; 2], &mut out);
         }
         // the scene's movie at its own rate from MOVIE_START, over the whole screen at the movie player's priority
@@ -1338,8 +1401,14 @@ impl Scene {
         }
         let l = self.current_layout();
         if !self.layouts.contains_key(&l) {
-            let parts = layout_parts(&self.stage, &self.stage_models, l);
+            let parts = layout_parts(&self.stage, &self.stage_models, l, None);
             self.layouts.insert(l, parts);
+        }
+        // placed again only when the frame or the layout changes; the window redraws faster than the scene steps
+        if self.player.stage_visible && self.cam_at != Some((l, self.now)) {
+            let cam = self.camera(self.now);
+            self.cam_parts = layout_parts(&self.stage, &self.stage_models, l, Some(&cam));
+            self.cam_at = Some((l, self.now));
         }
     }
 
@@ -1397,9 +1466,15 @@ impl Scene {
     ) -> render::Frame<'a> {
         let p = &self.stage.presets[self.player.preset];
         // MOVIE_START and STAGE_PARTS_VISIBLE hide the layout's parts (FUN_0002c4b0)
-        let parts = if self.player.stage_visible { &self.layouts[&self.current_layout()][..] } else { &[] };
+        // the world parts and the camera-attached ones, in the layout's file order
+        let mut parts: Vec<&(usize, Part)> = vec![];
+        if self.player.stage_visible {
+            parts.extend(self.layouts[&self.current_layout()].iter().chain(&self.cam_parts));
+            parts.sort_by_key(|p| p.0);
+        }
         let mut items: Vec<render::Item> = parts
-            .iter()
+            .into_iter()
+            .map(|(_, p)| p)
             .map(|(v, t, fl, bl)| render::Item {
                 verts: v,
                 texture: (*t >= 0).then_some((0, *t)),
@@ -1571,8 +1646,8 @@ const TEXT_SET: usize = 200_000;
 /// of the font's pixels (fitted to a game frame: 0.83).
 const SUBTITLE_SIZE: f32 = 20.0;
 const SUBTITLE_AT: [f32; 2] = [240.0, 268.0];
-/// From one row (or column) of a text to the next, in font pixels: 26 screen pixels at the subtitle's size, fitted to
-/// a game frame of a two-row subtitle. shortcut: the card text's columns use it too, not yet checked in the game
+/// From one row of a text to the next, in font pixels: 26 screen pixels at the subtitle's size, fitted to a game
+/// frame of a two-row subtitle
 const LINE_PITCH: f32 = 31.2;
 /// The front card's text (FUN_00075444), written vertically. The game sets size 13; a game frame fits 0.65 of the
 /// font's pixels (13 / 20, not 13 / 24 as the subtitle), so 15.6 on the subtitle's size / 24 scale.
@@ -1674,13 +1749,8 @@ impl Hud {
                 continue;
             }
             if it.file == hud::CARD_TEXT {
-                let pitch = LINE_PITCH * CARD_TEXT_SIZE / 24.0;
-                let cols: Vec<&str> = card.split('\n').collect();
-                let right = it.at[0] + (cols.len() - 1) as f32 * pitch / 2.0;
-                for (k, col) in cols.into_iter().enumerate() {
-                    let at = [right - k as f32 * pitch, it.at[1]];
-                    self.text(data, r, col, true, CARD_TEXT_SIZE, at, &mut out);
-                }
+                let col = hud::card_column(card);
+                self.text(data, r, &col, true, CARD_TEXT_SIZE, it.at, &mut out);
                 continue;
             }
             self.load(data, r, it.file);
@@ -1763,8 +1833,10 @@ fn main() {
     }
     if let Some(l) = a.line.clone() {
         (a.scene, a.lip) = {
-            let (scene, lip, rows, voice, movie) = data.talk_line(&l, a.stage);
-            (a.random_rows, a.voice, a.line_movie) = (rows, voice, movie);
+            // a --char may carry a model after a colon (KYM:M00)
+            let other = a.chars.get(1).and_then(|c| c.split(':').next()).map(str::to_uppercase);
+            let (scene, lip, rows, voice, movie, listener) = data.talk_line(&l, a.stage, other.as_deref());
+            (a.random_rows, a.voice, a.line_movie, a.listener) = (rows, voice, movie, listener);
             (Some(scene), lip)
         };
     }
@@ -1875,7 +1947,7 @@ type BattleScene = (
     hud::Meters,
     Option<hud::Banner>,
     Option<battle::Input>,
-    Option<u32>,
+    Option<(u32, bool)>,
 );
 
 /// --battle with --out: the match's scenes one after another in one frame sequence, as the battle shows them: the
@@ -1884,8 +1956,8 @@ type BattleScene = (
 /// carry over from one scene to the next, as the common scenes expect (CMN 131 only picks a random motion).
 /// --frames caps the total.
 /// Side 0's button prompts are drawn as the engine's own side 0 lands them (hud::Prompt::landed).
-/// shortcut: the battle end's lines are not drawn (which line each character uses there is not known), nor the
-/// listener's own scene (the scene table's side-1 column); models are the base ones, not the
+/// shortcut: the battle end's lines are not drawn (which line each character uses there is not known); models are
+/// the base ones, not the
 /// setup's words 4 and 5; each scene's random numbers (player+0x38/+0x3C) come from --seed, not the game's
 fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleScene]) {
     let (device, queue) = gpu();
@@ -1910,10 +1982,13 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         }
         let (subtitle, page) = data.line_text(s.chr[side], line);
         let starts = line == ROUND_START_LINE;
+        let special = side == 0 && matches!(input, Some(battle::Input::Press(_)));
         screen.set(meters, starts, banner.as_ref());
+        screen.special(special);
+        screen.cut_at(cut.filter(|c| c.1).map(|c| c.0));
         round += starts as usize;
         let held = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line)
-            .min(cut.unwrap_or(u32::MAX));
+            .min(cut.map_or(u32::MAX, |c| c.0));
         // a race's widget starts at its scene's end (FUN_00036064)
         let input = input.map(|i| i.starting_at(held));
         // a race's scene lasts until its result has shown, held on its last frame
@@ -1943,6 +2018,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
                 banner: banner.map(|b| (b, i as f32)),
                 prompt: input.clone().map(|p| (hud::Prompt::landed(p), i as f32)),
                 carried: carried.clone().map(|(p, f)| (p, f + i as f32)),
+                fx: screen.fx(),
                 t,
             };
             let shown = hud::subtitle_page(&subtitle, i as f32, page);
@@ -1995,13 +2071,15 @@ fn start_line(
     line: usize,
 ) -> u32 {
     let me = BATTLE[s.chr[side]];
-    let (scene, lip, rows, voice, movie) = data.talk_line(&format!("{me}:{line}"), s.stage);
+    let other = BATTLE[s.chr[side ^ 1]];
+    let (scene, lip, rows, voice, movie, listener) = data.talk_line(&format!("{me}:{line}"), s.stage, Some(other));
     let cmds = data.scene(&scene);
+    let listener = listener.map_or(vec![], |l| data.scene(&l));
     if side != *speaker {
         sc.swap();
         *speaker = side;
     }
-    sc.player.next_scene(cmds, sc.now + 1);
+    sc.player.next_scene(cmds, listener, sc.now + 1);
     sc.player.roles = [side, side ^ 1];
     sc.player.lip = lip.as_ref().map(|l| data.lip(me, l));
     sc.player.rand = [rng.next(), rng.next()];
@@ -2009,7 +2087,8 @@ fn start_line(
     sc.player.voice = voice;
     // a new scene opens its movie afresh, even one started on the same frame
     (sc.player.movie, sc.movie) = (movie, None);
-    sc.now = -1;
+    // a new scene: its frames and camera start afresh, so the camera parts are placed again
+    (sc.now, sc.cam_at) = (-1, None);
     sc.player.step(-1, &|id| data.file(id));
     (sc.player.length() + 1).max(1) as u32
 }
@@ -2036,7 +2115,7 @@ mod window {
             hud::Meters,
             Option<hud::Banner>,
             Option<battle::Input>,
-            Option<u32>,
+            Option<(u32, bool)>,
         ),
         /// side 0's turn starts: the bar and gauges as they stand (the last card's gauge has risen)
         Meters(hud::Meters),
@@ -2152,7 +2231,10 @@ mod window {
                     Ok(Ev::Show(side, line, meters, banner, input, cut)) => {
                         (self.sent, self.played) = (false, 0);
                         let starts = line == ROUND_START_LINE;
+                        let special = side == 0 && matches!(input, Some(battle::Input::Press(_)));
                         self.screen.set(meters, starts, banner.as_ref());
+                        self.screen.special(special);
+                        self.screen.cut_at(cut.filter(|c| c.1).map(|c| c.0));
                         self.rounds += starts as usize;
                         (self.starts, self.banner) = (starts, banner);
                         self.subtitle = data.line_text(self.setup.chr[side], line);
@@ -2161,7 +2243,7 @@ mod window {
                         sc.now = self.len - 1;
                         let (s, rng, speaker) = (&self.setup, &mut self.rng, &mut self.speaker);
                         self.len = start_line(sc, data, s, rng, speaker, side, line)
-                            .min(cut.unwrap_or(u32::MAX)) as i32;
+                            .min(cut.map_or(u32::MAX, |c| c.0)) as i32;
                         // a race's widget starts at its scene's end (FUN_00036064)
                         self.carried = self.prompt.take().map(|p| (p, f as f32));
                         self.prompt = input.map(|i| hud::Prompt::new(i.starting_at(self.len as u32)));
@@ -2242,6 +2324,7 @@ mod window {
                 banner: self.banner.map(|b| (b, line_t)),
                 prompt: self.prompt.clone().map(|p| (p, line_t)),
                 carried: self.carried.clone().map(|(p, f)| (p, f + line_t)),
+                fx: self.screen.fx(),
                 t: self.shown.elapsed().as_secs_f32() * 30.0,
             };
             let shown = hud::subtitle_page(&self.subtitle.0, line_t, self.subtitle.1);
@@ -2624,6 +2707,18 @@ mod window {
         vec![message, label(12, "はい"), label(13, "いいえ")]
     }
 
+    /// The whole screen in one colour, over the page.
+    fn screen_fill(col: [f32; 4]) -> SpriteDraw {
+        let vert = |x: f32, y: f32| Vertex {
+            pos: [x / 240.0 - 1.0, 1.0 - y / 136.0, 0.0],
+            nrm: [0.0; 3],
+            uv: [0.0; 2],
+            col,
+        };
+        let q = [vert(0.0, 0.0), vert(0.0, 272.0), vert(480.0, 0.0), vert(480.0, 272.0)];
+        ([0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec(), None, false, HUD_LAYER, [0.0; 4])
+    }
+
     /// A dialog (`menu::Dialog`) over a page: the page whitened (0xC0FFFFFF over the whole screen,
     /// `FUN_0008a6dc`), the box's anims (the cursor bar moved down to its row) and its texts on their anchors.
     fn dialog_draws(
@@ -2634,14 +2729,7 @@ mod window {
         texts: &[String],
         out: &mut Vec<SpriteDraw>,
     ) {
-        let vert = |x: f32, y: f32| Vertex {
-            pos: [x / 240.0 - 1.0, 1.0 - y / 136.0, 0.0],
-            nrm: [0.0; 3],
-            uv: [0.0; 2],
-            col: [1.0, 1.0, 1.0, 192.0 / 255.0],
-        };
-        let q = [vert(0.0, 0.0), vert(0.0, 272.0), vert(480.0, 0.0), vert(480.0, 272.0)];
-        out.push(([0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec(), None, false, HUD_LAYER, [0.0; 4]));
+        out.push(screen_fill([1.0, 1.0, 1.0, 192.0 / 255.0]));
         let id = menu::DIALOG_FILE;
         hud.load(data, r, id);
         let (ama, sizes) = &hud.files[&id];
@@ -2878,7 +2966,8 @@ mod window {
         tones: Vec<i32>,
         start: Instant,
         steps: u32,
-        /// once decided
+        /// once decided: where to, and the fade to black's updates so far
+        fade: Option<(Next, u32)>,
         next: Option<Next>,
     }
 
@@ -2894,6 +2983,7 @@ mod window {
                 tones: vec![],
                 start: Instant::now(),
                 steps: 0,
+                fade: None,
                 next: None,
             };
             a.list(data);
@@ -2919,6 +3009,14 @@ mod window {
             let boxes = &hud.files[&menu::DIALOG_FILE].0;
             for _ in self.steps..now {
                 step_dialog(&mut self.dialog, boxes, &mut self.tones);
+                // FUN_00097270(0.2, 1): to black in 1 / (0.2 · 30) a step, then the next sequence
+                // shortcut: the game fades back in over the battle, saves, and fades out again first (no saves here)
+                if let Some((n, k)) = &mut self.fade {
+                    *k += 1;
+                    if *k == 6 {
+                        self.next = Some(*n);
+                    }
+                }
             }
             self.steps = self.steps.max(now);
             let cursor = self.dialog.as_ref().map_or(0, |d| d.0.cursor);
@@ -2933,17 +3031,21 @@ mod window {
                     self.row = Some(cursor);
                     println!("dialog");
                 }
-                (Some(_), None) => self.next = Some(decide(self.at, self.won, cursor)),
-                (Some(true), Some(row)) => self.next = Some(decide(self.at, self.won, row)),
+                (Some(_), None) => self.fade = Some((decide(self.at, self.won, cursor), 0)),
+                (Some(true), Some(row)) => self.fade = Some((decide(self.at, self.won, row), 0)),
                 (Some(false), Some(_)) => self.list(data),
                 (None, _) => {}
             }
-            let Some((d, texts)) = &self.dialog else {
-                return;
-            };
-            dialog_draws(hud, data, r, d, texts, out);
-            let buttons: &[(usize, usize)] = if self.row.is_some() { &menu::MAIN_BAR } else { &[(0, 0)] };
-            bar_draws(hud, data, r, &self.labels, buttons, out);
+            if let Some((d, texts)) = &self.dialog {
+                dialog_draws(hud, data, r, d, texts, out);
+                let buttons: &[(usize, usize)] = if self.row.is_some() { &menu::MAIN_BAR } else { &[(0, 0)] };
+                bar_draws(hud, data, r, &self.labels, buttons, out);
+            }
+            // the fade's black quad, alpha trunc(255 · level) (FUN_00005c8c, DAT_00174E00, draw priority 0x11), over
+            // the battle once the list has closed
+            if let Some((_, k)) = self.fade {
+                out.push(screen_fill([0.0, 0.0, 0.0, (255 * k.min(6) / 6) as f32 / 255.0]));
+            }
         }
     }
 
@@ -3323,6 +3425,8 @@ mod window {
                 return self.reload();
             }
             let Some(m) = &mut self.menu else {
+                // a lone --scene or --line: Esc closes the window
+                self.exit |= down && k == KeyCode::Escape;
                 return;
             };
             if !down {
@@ -3472,6 +3576,11 @@ mod window {
             }
             let px = win.inner_size();
             let posed = scene.posed(f);
+            // side 0's mashes in a wide window drive a class B meter: its presses after the first
+            scene.player.mashes = self.live.as_ref().and_then(|l| l.prompt.as_ref()).map_or(0, |p| {
+                let wide = matches!(&p.input, battle::Input::Press(press) if press.wide());
+                if wide { p.hits.len().saturating_sub(1) as u32 } else { 0 }
+            });
             let mut sprites = scene.sprites(self.data, r, f);
             if let Some(p) = &mut self.playing {
                 sprites = vec![p.draw(r)];

@@ -387,10 +387,10 @@ gets no gauge and no reply, and its push stops at 60 % (the bar's 30-frame move 
 sides, the interrupter's special or cut-in card plays, and the interrupted side attacks next. In the tutorial
 traces (test 55) TUB's special cut KYM's card 7 (line 61: 170 × 100 % × 1.2 = 204), and the bar moved +122,
 60 % of it (−980 → −858, and −940 → −818 in a second run). The engine follows this for a CPU defender (`battle::interrupt`,
-`Battle::cut`, `Battle::cut_in`; test 56): the cut scene plays 48 frames. A special decided during a combo plays
-after the combo and its reply; a cut-in cuts the combo's first line. Not modelled: side 0 interrupting, a CPU
-answering side 0's missed special press, and 割込's anim (its tone 0x1A plays as the cut-in card's scene starts,
-about a frame after the game's; test 57).
+`Battle::cut`, `Battle::cut_in`; test 56): the cut scene plays 52 frames (`battle::CUT`), and a cut-in shows 割込
+(anim 49 and tone 0x1A) from its frame 46, as the game did live (test 85; battle-screen.md). A special decided
+during a combo plays after the combo and its reply; a cut-in cuts the combo's first line. Not modelled: side 0
+interrupting, and a CPU answering side 0's missed special press.
 
 ## The player object
 

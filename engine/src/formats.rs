@@ -800,6 +800,8 @@ pub struct Placement {
     pub part: usize,
     pub shown: bool,
     pub cam_attached: bool,
+    /// word 2: how a camera-attached part follows the camera (`cam_placement_matrix`)
+    pub mode: i32,
     pub scale: Vec3,
     pub pos: Vec3,
     pub rot_deg: Vec3,
@@ -846,6 +848,7 @@ impl Stage {
                             part: i32_at(l, o) as usize,
                             shown: i32_at(l, o + 4) != 0,
                             cam_attached: i32_at(l, o + 12) != 0,
+                            mode: i32_at(l, o + 8),
                             scale: vec3_at(l, o + 20),
                             pos: vec3_at(l, o + 32),
                             rot_deg: vec3_at(l, o + 44),
@@ -876,16 +879,77 @@ impl Stage {
     }
 }
 
-/// A layout placement's transform: T(pos) * R(Y X Z, degrees) * S(scale).
+/// A layout placement's transform: T(pos) * Rz * Ry * Rx (degrees) * S(scale).
 pub fn placement_matrix(p: &Placement) -> Mat4 {
+    Mat4::from_translation(p.pos) * placement_rotation(p) * Mat4::from_scale(p.scale)
+}
+
+/// A placement's rotation, Rz · Ry · Rx (`FUN_000e4c48`, X turns first; both kinds of stage part, FUN_0002cb64).
+/// shortcut: world parts' stage yaw offset (stage +0x5A08, FUN_0002c7a8) is not added
+fn placement_rotation(p: &Placement) -> Mat4 {
     let r = p.rot_deg * (std::f32::consts::PI / 180.0);
-    let rot = Mat4::from_rotation_y(r.y) * Mat4::from_rotation_x(r.x) * Mat4::from_rotation_z(r.z);
-    Mat4::from_translation(p.pos) * rot * Mat4::from_scale(p.scale)
+    Mat4::from_rotation_z(r.z) * Mat4::from_rotation_y(r.y) * Mat4::from_rotation_x(r.x)
+}
+
+/// A camera-attached part (word 3 set) at camera `cam`, each frame (FUN_0002cb64). P = eye + z · forward + y · up +
+/// x · right, with the camera's up and right built from pitch and yaw, then turned by its roll about the world Z
+/// axis (FUN_0000bc08). Mode 0 does not follow: T(pos) · R · S. Mode 1: R · T(P) · S, the placement turned about
+/// the world origin by its own rotation, never by the camera's. Mode 2: as 1 with P's height the placement's y.
+/// shortcut: the M · v convention of FUN_0013f504 (vtfm4) is inferred, not run-checked
+pub fn cam_placement_matrix(p: &Placement, cam: &CameraState) -> Mat4 {
+    if p.mode == 0 {
+        return placement_matrix(p);
+    }
+    let f = (cam.target - cam.eye).normalize_or_zero();
+    let right = f.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = right.cross(f);
+    let (s, c) = cam.roll.sin_cos();
+    let roll = |v: Vec3| Vec3::new(c * v.x - s * v.y, s * v.x + c * v.y, v.z);
+    let mut at = cam.eye + p.pos.z * f + p.pos.y * roll(up) + p.pos.x * roll(right);
+    if p.mode == 2 {
+        at.y = p.pos.y;
+    }
+    placement_rotation(p) * Mat4::from_translation(at) * Mat4::from_scale(p.scale)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_attached_placement() {
+        // the camera at (0, 5, 0) looking down -Z: forward (0, 0, -1), right +X, up +Y
+        let cam = CameraState {
+            eye: Vec3::new(0.0, 5.0, 0.0),
+            target: Vec3::new(0.0, 5.0, -10.0),
+            roll: 0.0,
+            fov: 1.0,
+        };
+        let p = |mode| Placement {
+            part: 0,
+            shown: true,
+            cam_attached: true,
+            mode,
+            scale: Vec3::ONE,
+            pos: Vec3::new(1.0, 2.0, 3.0),
+            rot_deg: Vec3::ZERO,
+        };
+        let at = |mode| cam_placement_matrix(&p(mode), &cam).w_axis.truncate();
+        // mode 0 stays in the world; mode 1 is eye + 3 forward + 2 up + 1 right; mode 2 takes word 9 as its height
+        assert_eq!(at(0), Vec3::new(1.0, 2.0, 3.0));
+        assert!(at(1).abs_diff_eq(Vec3::new(1.0, 7.0, -3.0), 1e-5));
+        assert!(at(2).abs_diff_eq(Vec3::new(1.0, 2.0, -3.0), 1e-5));
+        // a camera with no direction still gives a finite matrix
+        let still = CameraState { target: cam.eye, ..cam };
+        assert!(cam_placement_matrix(&p(1), &still).is_finite());
+        // the rotation is Rz · Ry · Rx: x then y then z
+        let r = Placement {
+            rot_deg: Vec3::new(90.0, 90.0, 0.0),
+            ..p(0)
+        };
+        let v = placement_rotation(&r).transform_vector3(Vec3::Y);
+        assert!(v.abs_diff_eq(Vec3::X, 1e-5), "{v}");
+    }
 
     #[test]
     fn euler_quarter_turns() {

@@ -53,7 +53,41 @@ pub struct Shown {
     /// the scene's frames stepped, whether it starts a round, and its card's attacker and push
     frame: u32,
     round: bool,
-    push: Option<(usize, i32)>,
+    push: Option<(Banner, i32)>,
+    /// the scene frame an interrupt cuts the scene on (`cut_at`)
+    cut: Option<u32>,
+    fx: Fx,
+}
+
+/// What the battle screen's widgets play besides the meters, for `View`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fx {
+    /// the bar-tip icon's state (`Icon`)
+    pub icon: Icon,
+    /// per gauge, the anim the shown value's last threshold started (6 / 8 at 250 and 500, 7 / 9 at 1000) and
+    /// frames since (FUN_00073fd4)
+    pub gauge: [Option<(usize, f32)>; 2],
+    /// frames since 割込 (the prompt's anim 49) started
+    pub cut: Option<f32>,
+}
+
+/// The bar-tip icon's widget (FUN_0006eccc; its state at +0x10): what it plays and frames since it started, and
+/// frames since the player's gauge filled (anim 11 over the state's own, FUN_0006e754), if it has.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Icon {
+    pub state: u8,
+    pub t: f32,
+    pub full: Option<f32>,
+}
+
+impl Icon {
+    fn set(&mut self, state: u8) {
+        *self = Icon {
+            state,
+            t: 0.0,
+            full: None,
+        };
+    }
 }
 
 impl Shown {
@@ -62,11 +96,6 @@ impl Shown {
     /// shortcut: a gauge's tone plays when the scene sets it; the game plays a landed press's +125 with the hit
     /// (test 53)
     pub fn set(&mut self, m: Meters, jump: bool, banner: Option<&Banner>) {
-        // FUN_00071fdc: 割込 plays 0x1A on the cut frame, the cut card's last (read from the code); here with the
-        // cut-in card's first frame, about a frame later, and before the gauge's tones, as test 57 heard them
-        if banner.is_some_and(|b| b.cut_in) {
-            self.tones.push(0x1A);
-        }
         if jump {
             *self = Shown {
                 target: m,
@@ -77,13 +106,16 @@ impl Shown {
                 round: true,
                 // tones stepped but not yet taken still play
                 tones: std::mem::take(&mut self.tones),
+                // the next round's start resets the icon (FUN_00043398 case 3 -> FUN_0006e478)
                 ..Default::default()
             };
+            // its first step() counts the idle anim to frame 0
+            self.fx.icon.t = -1.0;
         } else {
             if m.bar != self.target.bar {
                 self.wait = 30;
                 // only a new move replaces the push: a reply scene keeps the card's push waiting
-                self.push = banner.map(|b| (b.side, m.bar - self.target.bar));
+                self.push = banner.map(|b| (*b, m.bar - self.target.bar));
             }
             // FUN_00073bb0: a gauge's new target plays 20 when it rises, 21 when it falls
             for k in 0..2 {
@@ -92,12 +124,36 @@ impl Shown {
                     self.tones.push(if d > 0 { 20 } else { 21 });
                 }
             }
-            (self.target, self.round, self.frame) = (m, false, 0);
+            // a cut belongs to the scene it was set with (cut_at follows set)
+            (self.target, self.round, self.frame, self.cut) = (m, false, 0, None);
         }
         // FUN_0003c5dc: a combo line with a next line queued plays 23 as it starts, either side (test 55)
         if banner.is_some_and(|b| b.next) {
             self.tones.push(23);
         }
+    }
+
+    /// Whether the scene just set is a line of side 0's special: the icon shows state 7 from its first line until
+    /// it ends (FUN_0003cdc0; FUN_0003ceec, FUN_0003d088).
+    /// shortcut: the special is told by its lines asking for timed presses; pushes inside it keep state 7
+    pub fn special(&mut self, on: bool) {
+        if on != (self.fx.icon.state == 7) {
+            self.fx.icon.set(if on { 7 } else { 0 });
+            // set before the scene's first step(), which counts it to frame 0
+            self.fx.icon.t = -1.0;
+        }
+    }
+
+    /// What the widgets play, for `View`.
+    pub fn fx(&self) -> Fx {
+        self.fx
+    }
+
+    /// The scene just set is cut by an interrupt on its frame `at`: 割込 shows 6 frames earlier, the CPU's choice
+    /// (FUN_0003f5e8 sets choice 3 at S + 47; FUN_00038634 -> FUN_00069f00 -> FUN_00071fdc plays anim 49 over
+    /// frames 0–35 and tone 0x1A), and the cut-in scene starts at S + 53 (read from the code).
+    pub fn cut_at(&mut self, at: Option<u32>) {
+        self.cut = at;
     }
 
     /// The tones played since the last call, in order.
@@ -107,6 +163,18 @@ impl Shown {
 
     /// One frame on.
     pub fn step(&mut self) {
+        let fx = &mut self.fx;
+        fx.icon.t += 1.0;
+        for f in [&mut fx.icon.full, &mut fx.cut].into_iter().flatten() {
+            *f += 1.0;
+        }
+        for g in fx.gauge.iter_mut().flatten() {
+            g.1 += 1.0;
+        }
+        if self.cut.is_some_and(|c| self.frame + 6 == c) {
+            self.tones.push(0x1A);
+            self.fx.cut = Some(0.0);
+        }
         // FUN_00070e94: the round's title and 開始 each play 28 on their second frame
         if self.round && (self.frame == 1 || self.frame == 31) {
             self.tones.push(28);
@@ -116,8 +184,21 @@ impl Shown {
             self.wait -= 1;
             if self.wait == 0 {
                 (self.start, self.change, self.left) = (self.bar, self.target.bar - self.bar, 30);
-                if let Some((attacker, push)) = self.push.take() {
-                    self.tones.extend(push_tones(push, attacker));
+                if let Some((b, push)) = self.push.take() {
+                    self.tones.extend(push_tones(push, b.side));
+                    // FUN_0003a2bc at the push's start: for side 0 state 1, its combo 8, its cut-in 10; against it
+                    // 2 under 300, else 3. A special's scenes carry no banner, so their push sets no state here
+                    // shortcut: a CPU special's push (FUN_0003a7e0, 301) does not set state 3
+                    let state = match push {
+                        1.. if b.side == 0 && b.cut_in => 10,
+                        1.. if b.side == 0 && b.combo > 0 => 8,
+                        1.. => 1,
+                        -299..=-1 => 2,
+                        _ => 3,
+                    };
+                    if push != 0 && self.fx.icon.state != 7 {
+                        self.fx.icon.set(state);
+                    }
                 }
             }
         } else if self.left > 0 {
@@ -134,14 +215,29 @@ impl Shown {
             self.blend = (self.blend + 0.2).min(1.0);
             let b = self.bar as f32 * self.blend + self.from as f32 * (1.0 - self.blend);
             self.meters.bar = b as i32;
+            // FUN_0006eef4 -> FUN_0006e5c0: the blend done, a push's state goes back to idle (not 4, 5 or 7)
+            if self.blend >= 1.0 && matches!(self.fx.icon.state, 1..=3 | 8 | 10) {
+                self.fx.icon.set(0);
+            }
+        }
+        // FUN_0003b210: the bar at ±1000 wins (4) or loses (5) the round, held until the next round
+        if self.meters.bar.abs() >= 1000 && !matches!(self.fx.icon.state, 4 | 5) {
+            self.fx.icon.set(if self.meters.bar > 0 { 4 } else { 5 });
         }
         for k in 0..2 {
             let g = &mut self.meters.gauge[k];
             let was = *g;
             *g += (self.target.gauge[k] - *g).clamp(-10, 10);
-            // FUN_00073fd4: a gauge reaching full plays 22
+            // FUN_00073fd4, on the shown value rising: past 250 or 500 anim 6 (the other side's 8) plays once,
+            // reaching full anim 7 (9) and tone 22, and the player's full gauge plays the icon's anim 11
             if was < 1000 && *g >= 1000 {
                 self.tones.push(22);
+                self.fx.gauge[k] = Some((7 + 2 * k, 0.0));
+                if k == 0 {
+                    self.fx.icon.full = Some(0.0);
+                }
+            } else if [250, 500].iter().any(|&l| was < l && *g >= l) {
+                self.fx.gauge[k] = Some((6 + 2 * k, 0.0));
             }
             if *g < 500 {
                 self.under[k] = *g;
@@ -390,6 +486,8 @@ pub struct View {
     /// the last scene's prompt, and frames since that scene started: its hit (16–20) and 成功 / 失敗 (47 / 48)
     /// play on over the next scene, as the prompt widget is the battle screen's, not the scene's
     pub carried: Option<(Prompt, f32)>,
+    /// what the widgets play besides the meters (`Shown::fx`)
+    pub fx: Fx,
     pub t: f32,
 }
 
@@ -444,6 +542,47 @@ fn looped(t: f32, s: f32, e: f32) -> f32 {
     s + t.rem_euclid(e - s).floor()
 }
 
+/// A hand card's text as the game sets it (FUN_00074740 sets obj +0x450, so FUN_00022320): its line breaks dropped,
+/// one column, and from 14 characters the first 13 and "…".
+/// shortcut: the `<…>` tags FUN_00022320 also drops when obj +0x3B4 is set are kept; none is known in a card's text
+pub fn card_column(card: &str) -> String {
+    let chars: Vec<char> = card.chars().filter(|&c| c != '\n').collect();
+    if chars.len() >= 14 {
+        chars[..13].iter().chain(['…'].iter()).collect()
+    } else {
+        chars.into_iter().collect()
+    }
+}
+
+/// The bar-tip icon's anims and frames in its state (FUN_0006eccc's states, each starting its anims at frame 0):
+/// idle 1; for side 0 2 with 6 once (state 1), 14 (8, a combo) or 13 (10, a cut-in); against it 3 with 7 once
+/// (2), and 8 once (3, a push of 300 or more); a won round 4 with 9 (4), a lost one 5 with 10 (5); a special 2 with
+/// 12 (7). A full gauge hides 6–14 and plays 11 once over frames 0–20 (FUN_0006e754, FUN_0006e3a4).
+/// `FUN_0006bb64` loops frames s..e−1; `FUN_0006ba64` plays s..e−1 once and holds e.
+pub fn icon_anims(i: &Icon) -> Vec<(usize, f32)> {
+    // -1 until the first step after a state set outside step()
+    let t = i.t.max(0.0);
+    let once = |e: f32| t.min(e);
+    let mut out = match i.state {
+        1 => vec![(2, looped(t, 0.0, 10.0)), (6, once(8.0))],
+        8 => vec![(2, looped(t, 0.0, 10.0)), (14, looped(t, 0.0, 25.0))],
+        10 => vec![(2, looped(t, 0.0, 10.0)), (13, looped(t, 0.0, 25.0))],
+        2 => vec![(3, looped(t, 0.0, 9.0)), (7, once(10.0))],
+        3 => vec![(3, looped(t, 0.0, 9.0)), (7, once(10.0)), (8, once(15.0))],
+        4 => vec![(4, looped(t, 0.0, 15.0)), (9, looped(t, 0.0, 30.0))],
+        5 => vec![(5, looped(t, 0.0, 30.0)), (10, looped(t, 0.0, 52.0))],
+        7 => vec![(2, looped(t, 0.0, 10.0)), (12, looped(t, 0.0, 25.0))],
+        _ => vec![(1, looped(t, 0.0, 15.0))],
+    };
+    if let Some(f) = i.full {
+        out.retain(|&(a, _)| a < 6);
+        if f <= 20.0 {
+            out.push((11, f));
+        }
+    }
+    out
+}
+
 /// The files `items` asks `anchor` about.
 pub fn anchors(v: &View) -> Vec<u32> {
     let cards = if v.hand.is_some() { CARDS } else { 0 };
@@ -474,6 +613,14 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
                 out.push(item(GAUGES, base + 1, f.min(180.0)));
             }
             _ => out.push(item(GAUGES, base + 2, looped(v.t, 20.0, 109.0))),
+        }
+        // FUN_00073fd4's threshold anims, once over their length (6 / 8: 17 frames, 7 / 9: 21), where the file puts
+        // them; hidden on the update after their end
+        if let Some((anim, t)) = v.fx.gauge[side] {
+            let len = if anim % 2 == 0 { 17.0 } else { 21.0 };
+            if t < len {
+                out.push(item(GAUGES, anim, t));
+            }
         }
         // labels: anim 10 the player's (frame 0 壹), anim 11 the other's (frame 2 敵, a CPU)
         match (side, g >= 1000) {
@@ -540,9 +687,14 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     // out). Side 1's: the type icon (anim 14 + 6 × type, frames 0–48), 属性 (54) with ○ / ✕ / △ (55–57) and 相性
     // (58) with above / below 100 (59 / 60), frames 0–54; at exactly 100 相性 is hidden. Side 0's are the same
     // parts on the left: icon 13 + 6 × type and anims 46–52 (FUN_0007689c / FUN_00077b08).
-    // shortcut: the game starts side 0's banner 10 frames after its choice ends, when the icon's fly-in (FUN_000751b8)
-    // is over; the engine starts it with the card's scene, which the game loads in between
-    if let Some((b, t)) = v.banner {
+    // Side 0's starts 10 frames after its choice ends, when the icon's fly-in (FUN_000751b8) is over: the card's
+    // scene starts 4 frames after the choice (its 2-frame sync, FUN_000c3140, then FUN_000319e8), so on scene frame
+    // 6 (read from the code; one link may make it 5)
+    let banner = v.banner.and_then(|(b, t)| match b.side {
+        0 => (t >= 6.0).then_some((b, t - 6.0)),
+        _ => Some((b, t)),
+    });
+    if let Some((b, t)) = banner {
         // FUN_0006ba64's end frame is exclusive. Side 0's icon flew in over frames 0-9 as the choice ended
         // (FUN_000751b8); its banner (FUN_0007689c) plays it on from frame 10 to 0x41.
         let (icon, start, end, base) = if b.side == 0 {
@@ -562,13 +714,16 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         }
     }
     // the bar-tip icon: anims 1.. drawn at anim 0's node, which the bar's frame moves (FUN_0006eccc)
+    // shortcut: the widget's shake offset (+0x18 / +0x1C) is not added
     let icon = ICONS[v.chr];
     if icon != 0 {
         let at = anchor(icon, 0, bar, None);
-        out.push(Item {
-            at,
-            ..item(icon, 1, looped(v.t, 0.0, 16.0))
-        });
+        for (anim, frame) in icon_anims(&v.fx.icon) {
+            out.push(Item {
+                at,
+                ..item(icon, anim, frame)
+            });
+        }
     }
     if let Some((p, t)) = &v.prompt {
         let mut items = prompt_items(p, *t);
@@ -576,6 +731,10 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         // the widget draws its anims in order
         items.sort_by_key(|i| i.anim);
         out.extend(items);
+    }
+    // 割込: anim 49, once over frames 0–35 where the file puts it, across the cut into the cut-in card's scene
+    if let Some(t) = v.fx.cut.filter(|&t| t < 36.0) {
+        out.push(item(PROMPT, 49, t));
     }
     if let Some((p, t)) = &v.carried {
         let mut carried = prompt_items(p, *t);
@@ -942,19 +1101,22 @@ mod tests {
         );
         assert_eq!(s.tones(), [23]);
         assert_eq!(steps(&mut s, 40), [(29, 13)]);
-        // side 1's cut-in card: 割込's 0x1A as it starts (test 57)
+        // a card cut on its frame 52: 割込's 0x1A on its frame 46, with anim 49 from frame 0
         s.set(
             Meters {
                 bar: -250,
                 gauge: [0, 0],
             },
             false,
-            Some(&Banner {
-                cut_in: true,
-                ..card(1, 0)
-            }),
+            Some(&card(0, 0)),
         );
-        assert_eq!(s.tones(), [0x1A]);
+        s.cut_at(Some(52));
+        s.tones();
+        let at: Vec<_> = steps(&mut s, 52)
+            .into_iter()
+            .filter(|t| t.1 == 0x1A)
+            .collect();
+        assert_eq!((at, s.fx().cut), (vec![(46, 0x1A)], Some(5.0)));
         assert_eq!(push_tones(0, 0), Vec::<i32>::new());
         assert_eq!(push_tones(299, 1), [13]);
         assert_eq!(push_tones(-299, 1), [17]);
@@ -1013,9 +1175,73 @@ mod tests {
     }
 
     #[test]
+    fn card_column_cuts_at_13() {
+        assert_eq!(card_column("あい\nうえ"), "あいうえ");
+        assert_eq!(card_column(&"字".repeat(13)), "字".repeat(13));
+        assert_eq!(card_column(&"字".repeat(14)), "字".repeat(13) + "…");
+    }
+
+    #[test]
+    fn icon_states() {
+        let card = |side, combo| Banner {
+            side,
+            kind: 0,
+            matchup: 2,
+            pct: 100,
+            combo,
+            next: false,
+            cut_in: false,
+        };
+        let m = |bar, g0| Meters {
+            bar,
+            gauge: [g0, 0],
+        };
+        let mut s = Shown::default();
+        s.set(m(0, 0), true, None);
+        assert_eq!(icon_anims(&s.fx.icon), [(1, 0.0)]);
+        // side 0's combo pushes 200: state 8 once the bar starts moving (30 frames), idle again once the widget's
+        // blend is done
+        s.set(m(200, 0), false, Some(&card(0, 1)));
+        let states = |s: &mut Shown, n| {
+            (0..n)
+                .map(|_| {
+                    s.step();
+                    s.fx.icon.state
+                })
+                .collect::<Vec<_>>()
+        };
+        let seen = states(&mut s, 80);
+        assert_eq!((seen[28], seen[29]), (0, 8));
+        assert_eq!(seen[79], 0);
+        // side 1 pushes 400 against side 0: state 3, its anims 3, 7 and 8 from frame 0
+        s.set(m(-200, 0), false, Some(&card(1, 0)));
+        let seen = states(&mut s, 30);
+        assert_eq!(seen[29], 3);
+        assert_eq!(icon_anims(&s.fx.icon), [(3, 0.0), (7, 0.0), (8, 0.0)]);
+        // the player's gauge filling: anim 11 over 0-20, 6-14 hidden, then hidden too
+        s.set(m(-200, 1000), false, None);
+        states(&mut s, 100);
+        assert_eq!(s.fx.icon.full, Some(0.0));
+        assert_eq!(icon_anims(&s.fx.icon)[1..], [(11, 0.0)]);
+        states(&mut s, 21);
+        assert!(icon_anims(&s.fx.icon).iter().all(|&(a, _)| a < 6));
+        assert_eq!(s.fx().gauge[0].map(|f| f.0), Some(7));
+        // a special: state 7 until a line outside it
+        s.special(true);
+        assert_eq!(s.fx.icon.state, 7);
+        s.special(false);
+        assert_eq!(s.fx.icon.state, 0);
+        // the bar at 1000 wins the round
+        s.set(m(1000, 1000), false, Some(&card(0, 0)));
+        states(&mut s, 120);
+        assert_eq!(s.fx.icon.state, 4);
+    }
+
+    #[test]
     fn carried_prompt() {
         use crate::battle::Press;
         let view = |carried| View {
+            fx: Default::default(),
             meters: Meters::default(),
             under: [0; 2],
             chr: 0,
@@ -1056,6 +1282,7 @@ mod tests {
     #[test]
     fn meters_pick_frames() {
         let view = |bar, gauge| View {
+            fx: Default::default(),
             meters: Meters { bar, gauge },
             under: [499; 2],
             chr: 0,
@@ -1083,6 +1310,7 @@ mod tests {
     #[test]
     fn card_text_sits_above_the_front_cards_node() {
         let v = View {
+            fx: Default::default(),
             meters: Meters::default(),
             under: [0; 2],
             chr: 9,
@@ -1115,6 +1343,7 @@ mod tests {
                 cut_in: false,
             };
             let v = View {
+                fx: Default::default(),
                 meters: Meters::default(),
                 under: [0; 2],
                 chr: 9,

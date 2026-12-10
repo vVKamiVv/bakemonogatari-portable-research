@@ -61,23 +61,31 @@ value, a fifth more each frame, starting again whenever the value changes. So th
 after the card and settles about 34 frames later. When battle +100 is set, the strip shakes by ±2 pixels for 10
 frames (read). In a tutorial (setup +0x28 set, `FUN_00036bbc`), `FUN_00037114` holds the moving bar at ±999, so the
 bar cannot end a tutorial. The engine plays the tutorial as a normal battle and does not hold it. `FUN_0003a2bc` also
-plays the push's tones, and the engine plays them when the bar starts moving (test 53;
+plays the push's tones, and the engine plays them when the bar starts moving (tests 53 and 85;
 [audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
 **Bar-tip icon** (the player side's icon file): its anim 0 is an invisible node whose frame is the bar's frame, so
 it moves along the bar ((60, 15) at frame 0, (240, 15) at 100, (420, 15) at 200). Anims 1–14 are drawn at that node
-(`FUN_0006eccc`; **checked**: the face sits on the bar's middle at bar 0). Which anim plays (read):
+(`FUN_0006eccc`; **checked**: the face sits on the bar's middle at bar 0). Its state is set at a push's start
+(`FUN_0003a2bc`), for the player's special (`FUN_0003cdc0`, `FUN_0003ceec`, `FUN_0003d088`) and at a round's end
+(`FUN_0003b210`), and each state plays these anims (read from the code, 2026-12-09):
 
-| State | Anims |
-|---|---|
-| idle | 1 |
-| bar pushed towards the player's side | 2 + 6; 14 for the player's combo, 13 for choice 3 |
-| pushed against it | 3 + 7, and 8 when the push is 300 or more |
-| the player's special running | 2 + 12 |
-| round won / lost | 4 + 9 / 5 + 10 |
-| the player's gauge becomes full | 11 |
+| State | When | Anims |
+|---|---|---|
+| 0 | idle | 1, looping 0–14 |
+| 1 | the player's push | 2 looping 0–9, 6 once (held on 8) |
+| 8 | the player's combo push | 2 looping, 14 looping 0–24 |
+| 10 | the player's cut-in push | 2 looping, 13 looping 0–24 |
+| 2 | pushed against, under 300 | 3 looping 0–8, 7 once (held on 10) |
+| 3 | pushed against, 300 or more | 3 looping, 7 once, 8 once (held on 15) |
+| 7 | the player's special | 2 looping, 12 looping 0–24 |
+| 4 / 5 | round won / lost | 4 looping 0–14 and 9 looping 0–29 / 5 looping 0–29 and 10 looping 0–51 |
 
-Each anim's timing is not yet read. The engine draws anim 1, looping frames 0–15, in every state.
+States 1, 2, 3, 8 and 10 go back to idle when the bar's move ends (`FUN_0006eef4` → `FUN_0006e5c0`); state 7 lasts
+until the special ends, and 4 and 5 until the next round starts (`FUN_00043398` case 3 → `FUN_0006e478`). The player's
+gauge becoming full (`FUN_0006e754`, `FUN_0006e3a4`) hides anims 6–14 until the next state change and plays anim 11
+once over frames 0–20. The engine follows this since 2026-12-09 (`hud::icon_anims`, without the widget's shake offset;
+a CPU special's push does not set state 3); not compared with a game frame.
 
 ## Gauges
 
@@ -102,9 +110,9 @@ The engine follows these rules ([audio-format.md](audio-format.md#how-the-game-p
 
 Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**:
 壹 and 敵 in the tutorial). With a full gauge the player's label is hidden and anim 12, a △ glow, loops frames
-0–9. Crossing 250 or 500 plays anim 6 / 8; reaching 1000 plays anim 7 / 9 and sound effect 0x16. Anims 14 / 15
-mark a side whose special is used up (player +0x28) (read). The engine does not draw anims 6–9; when each plays is
-not yet read.
+0–9. The shown value crossing 250 or 500 upwards plays anim 6 (the player's) or 8 over 17 frames; reaching 1000
+plays anim 7 or 9 over 21 frames and sound effect 0x16 (`FUN_00073fd4`). Anims 14 / 15 mark a side whose special is
+used up (player +0x28) (read from the code; the engine draws anims 6–9 since 2026-12-09, not 14 / 15).
 
 ## Hand cards (ID13711)
 
@@ -153,14 +161,15 @@ When the player's card is played, `FUN_00075f50` only stores the lines. The hand
   play's card scene sends event 5 (`FUN_0003c5dc`) and state 7 (`FUN_0007689c`) does the same.
 - State 0xB (`FUN_00075180`) waits for anim 46 to end.
 
-The type icons are held across scenes (read). Side 0's banner start, 10 frames after the choice ends, falls about
-frame 7 (±1) of the card's scene (read from the code); the engine does not apply it, as the ±1 is not settled.
+The type icons are held across scenes (read). Side 0's banner starts 10 frames after the choice ends (`FUN_000751b8`)
+and its card's scene starts 4 frames after the choice (a 2-frame sync, `FUN_000c3140`, then `FUN_000319e8`), so on
+frame 6 of the card's scene (read from the code, 2026-12-09; one link may make it 5), and the engine starts it there.
 
 In the game it shows, for example, 石 and 紙 with "属性: ✕" and "相性: ○" (**checked**: it appears after a card; its
 frames are not yet compared). **Checked** (test 36): side 1's parts sit where the `.ama` file puts them, as in a
 game frame. The engine draws the attacker's banner (side 0's or side 1's set) during its card or
-combo scene, from the scene's start: side 0's icon from frame 10, since the engine has no hand close. When the
-banners are hidden is not yet known.
+combo scene, side 1's from the scene's start and side 0's from its frame 6. When the banners are hidden is not yet
+known.
 
 ## Other widgets (read)
 
@@ -168,8 +177,8 @@ banners are hidden is not yet known.
   and 8, chapter and other battle, both −1) "×" with both player cards for 30 frames, then 壹/貳/參試合目 for 30
   frames, then 開始 for 30, each over the letterbox (anim 5) and with sound effect 0x1C on its second frame (heard
   live in test 53; the engine plays it). Other battles start at the round's title. These animations are shown, not played (`FUN_00070e94` only counts down), so each stays on its
-  frame 0, a full-screen colour card. **Checked** (test 34): shot 42 of test 30 is the olive 壹試合目 card with the
-  letterbox, as the engine draws it. The engine draws the title, then 開始, over the first 60 frames of each
+  frame 0, a full-screen colour card. **Checked** (tests 34 and 85): shot 42 of test 30 is the olive 壹試合目 card with
+  the letterbox, and test 85 matched the 貳試合目 card (mean 0.39 levels), as the engine draws them. The engine draws the title, then 開始, over the first 60 frames of each
   round's start line; it does not draw the free battle's "×".
 - **Combo counter** (`FUN_0006f438`, `FUN_0006f574`; the engine draws it): at each play of a combo (`FUN_0003ca84`,
   when player +0x330 is set) it shows the count, player +0x434 + 1, then adds one to +0x434. ID13707 anim 4 is 連;
@@ -206,9 +215,12 @@ banners are hidden is not yet known.
   the nodes hold still on frames 0–60 of each prompt anim and move only on the loss's frames 61–80, when the markers
   are hidden (read from ID13659, test 72). The race starts when its scene, the counter line, has ended
   (`FUN_00036064`). Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`;
-  [battle-flow.md](battle-flow.md), read from the code; the engine plays a CPU's cut-ins (test 56) and 割込's tone
-  0x1A, not the anim). Read from the code, the tone falls about frame 47 of the cut card and the cut-in card's scene
-  starts about frame 52; the engine plays the tone as the cut-in card's scene starts, as only the order is sure.
+  [battle-flow.md](battle-flow.md), read from the code). 割込's tone 0x1A and anim 49 (frames 0–35) start on the
+  cut card's scene frame 46, and the cut-in card's scene starts on its frame 52 (read from the code). **Checked**
+  live (test 85): the game called `FUN_00071fdc` and played 0x1A with the cut card's scene counter on 45, which is
+  shown frame 46, as the battle reads the counter before the scene steps (test 55). The engine plays both so
+  for a cut-in (choice 3) only; for a special interrupt (choice 4) it cuts the card on the same frame without 割込
+  (`battle::CUT`, `hud::Shown::cut_at`).
   - *Timed press* (`FUN_0007203c` with the key 0–6, the press's frame and the wide flag; update `FUN_000729bc`). A
     timer counts down from the press's frame. At 39 the button shows (`FUN_00072ea4`: key 0 △ anim 6, 1 ○ 4, 2 ✕ 5,
     3 □ 7, 4 L 8, 5 R 9, 6 L+R 10) with its backing (11 for a face button, 12 for L or R, 13 for L+R). At 22 the
@@ -260,6 +272,4 @@ banners are hidden is not yet known.
 - Where the card text's scale comes from (it fits 13 / 20; the menus' texts and the subtitle use size / 24,
   [font-format.md](font-format.md#drawing)), the subtitle's row spacing in the code, and which sound each effect
   number is.
-- Which of the bar-tip icon's anims 6, 13 and 14 plays when, and the timing of its anims and the gauges' anims
-  6–9.
 - When the banners are hidden.

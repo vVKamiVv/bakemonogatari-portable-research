@@ -789,7 +789,7 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    /// The yes/no dialog as it opens (`FUN_0008d214`, `FUN_0008ae14`), with tone 3.
+    /// The yes/no dialog as it opens (`FUN_0008d214`, `FUN_0008ae14`); tone 3 once it has opened.
     pub fn new(eboot: &[u8], yes_tone: i32) -> Dialog {
         Dialog::open(eboot, &YES_NO_TEXTS, 1, yes_tone)
     }
@@ -810,7 +810,7 @@ impl Dialog {
             texts,
             rows: if list { 4 } else { 2 },
             list,
-            tones: vec![3],
+            tones: vec![],
             yes_tone,
             close: rows(eboot, DIALOG_CLOSE.0, DIALOG_CLOSE.1, 20),
             chosen: None,
@@ -839,7 +839,12 @@ impl Dialog {
         }
         let done = self.anims.iter().enumerate().all(|(i, a)| a.done(len(i)));
         match self.state {
-            DialogState::Opening if done => self.state = DialogState::Choosing,
+            // tone 3 when the message reports ready (`FUN_0008cff4` state 1 -> 2), not on the open call: live 0.5 s
+            // after ✕ opened the main menu's quit dialog (test 84)
+            DialogState::Opening if done => {
+                self.state = DialogState::Choosing;
+                self.tones.push(3);
+            }
             DialogState::Closing if done => self.answer = self.chosen,
             _ => {}
         }
@@ -1122,8 +1127,10 @@ mod tests {
         assert_eq!((b.cursor, b.bar()), (1, (10, 15)));
         b.move_cursor(true);
         assert_eq!(b.cursor, 1);
+        // tone 3 comes with the message ready (Opening -> Choosing), not on the open call
         for _ in 0..10 {
             b.step(len);
+            assert_eq!(b.tones.contains(&3), b.state == DialogState::Choosing);
         }
         assert_eq!(b.state, DialogState::Choosing);
         // ↓ wraps to はい; ○ answers yes after the close table's 9 frames

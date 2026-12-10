@@ -218,6 +218,9 @@ pub struct Lip {
 
 pub struct Player {
     pub cmds: Vec<Cmd>,
+    /// side 1's commands: the listener's scene, if the line has one (`FUN_00066270`); it runs on the same frame
+    /// counter, and the length and the voice's wait come from side 0's list only (`FUN_0004df48`)
+    pub listener: Vec<Cmd>,
     /// the side whose command list this is
     pub side: usize,
     pub roles: [usize; 2],
@@ -259,6 +262,9 @@ pub struct Player {
     /// (row x stage)
     pub sprite_tables: [Vec<Vec<i32>>; 2],
     pub stage: usize,
+    /// side 0's extra presses in a wide window this scene (scene object +0x7E8, FUN_000561e0; 0 at each scene's
+    /// start, FUN_0004f328), set by the window from its prompt
+    pub mashes: u32,
 }
 
 /// A sprite task (class A FUN_00052e94, class B FUN_000530d4). `res` is a row of ID08246, which names the
@@ -274,6 +280,8 @@ pub struct Sprite {
     pub layer: i32,
     /// the first frame it is gone, if it has a duration
     pub until: Option<i32>,
+    /// class B with its a6 flag: a meter of side 0's mashes (`Player::mashes`) in place of its animation
+    pub meter: bool,
 }
 
 impl Sprite {
@@ -342,8 +350,8 @@ impl Player {
     /// slots and FUN_00027dd4 resets a costume part, and FUN_0004ef5c clears the camera anchor (+0x890) and the
     /// target lock (+0x8E0); positions, costumes and the shot's anchor carry over, and the layout stays the current
     /// preset's, not preset 0's
-    pub fn next_scene(&mut self, cmds: Vec<Cmd>, by: i32) {
-        self.cmds = cmds;
+    pub fn next_scene(&mut self, cmds: Vec<Cmd>, listener: Vec<Cmd>, by: i32) {
+        (self.cmds, self.listener) = (cmds, listener);
         for a in &mut self.actors {
             (a.visible, a.face, a.drive) = (true, [0; 4], [true; 4]);
             let mut p = a.play.as_mut();
@@ -360,6 +368,7 @@ impl Player {
         (self.voice_t0, self.random, self.movie_t0) = (None, None, None);
         self.sprites.clear();
         self.stage_visible = true;
+        self.mashes = 0;
     }
 
     pub fn start_camera(
@@ -430,9 +439,13 @@ impl Player {
 
     /// Runs scene frame f (-1 = the setup pass): its commands, then the running interpolations.
     pub fn step(&mut self, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
-        let due: Vec<Cmd> = self.cmds.iter().filter(|c| c.start == f).copied().collect();
-        for c in due {
-            self.run(c, f, load);
+        let due: Vec<(usize, Cmd)> = (self.cmds.iter().map(|c| (self.side, c)))
+            .chain(self.listener.iter().map(|c| (1, c)))
+            .filter(|(_, c)| c.start == f)
+            .map(|(s, c)| (s, *c))
+            .collect();
+        for (side, c) in due {
+            self.run(c, side, f, load);
         }
         self.sprites.retain(|s| s.until.is_none_or(|u| f < u));
         // the random-motion task (FUN_0005fc68): the next motion once the character's has ended
@@ -579,14 +592,14 @@ impl Player {
 
     /// FUN_0004f7e8: a point from an offset in world (frame 0), own (1) or other character's (2) space,
     /// mirrored for role 1 when asked. a = offset xyz, frame, mirror.
-    fn point(&self, a: &[f32]) -> Vec3 {
+    fn point(&self, side: usize, a: &[f32]) -> Vec3 {
         let m = match a[3] as i32 {
-            1 => self.actors[self.side].world,
-            2 => self.actors[self.side ^ 1].world,
+            1 => self.actors[side].world,
+            2 => self.actors[side ^ 1].world,
             _ => Mat4::IDENTITY,
         };
         let p = m.transform_point3(Vec3::new(a[0], a[1], a[2]));
-        if self.roles[self.side] == 1 && a[4] != 0.0 {
+        if self.roles[side] == 1 && a[4] != 0.0 {
             mirror(p, m)
         } else {
             p
@@ -605,8 +618,8 @@ impl Player {
         c
     }
 
-    fn run(&mut self, c: Cmd, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
-        let (side, a) = (self.side, c.a);
+    fn run(&mut self, c: Cmd, side: usize, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
+        let a = c.a;
         let role = self.roles[side];
         // role-1 alternative argument, used when >= 0
         let alt = |main: f32, alt: f32| if role == 1 && alt >= 0.0 { alt } else { main };
@@ -670,7 +683,7 @@ impl Player {
             // SPRITE_SHOW (0x36 class A, 0x37 class B): a0 background animation + 1 (resource 8, CMN/bg; 0 = none),
             // a1 resource, a2 animation, a3 start frame, a4 frames (-1 = no end), a5 layer. The character variant
             // (0x3E/0x3F) has a0 = side and the rest one later, with a row of ID08077 for a1; the stage variant
-            // (0x40/0x41) has a row of ID08080. shortcut: class B's a6 (a meter driven by player+0x7E8) is ignored
+            // (0x40/0x41) has a row of ID08080. Class B's a6 makes the sprite a meter (`Sprite::meter`)
             0x36 | 0x37 | 0x3E | 0x3F | 0x40 | 0x41 if side == 0 => {
                 let b = &a[matches!(c.op, 0x3E | 0x3F) as usize..];
                 let res = match c.op {
@@ -703,7 +716,11 @@ impl Player {
                     (b[0] >= 1.0).then_some((8, b[0] - 1.0, 0.0, false)),
                     res.filter(|&r| r >= 0).map(|r| (r, b[2], start, play)),
                 ];
-                for (res, anim, start, play) in shown.into_iter().flatten() {
+                let meter = play && b.get(6).is_some_and(|&m| m != 0.0);
+                for (k, s) in shown.into_iter().enumerate() {
+                    let Some((res, anim, start, play)) = s else {
+                        continue;
+                    };
                     self.sprites.push(Sprite {
                         res: res as usize,
                         anim: anim as usize,
@@ -712,6 +729,7 @@ impl Player {
                         play,
                         layer,
                         until,
+                        meter: meter && k == 1,
                     });
                 }
             }
@@ -745,7 +763,7 @@ impl Player {
             // CHAR_SET_POS_EX: a0 selector, a1-a3 offset, a4 frame, a5 mirror, a6 dur
             0x1E => {
                 let t = select(a[0] as i32, side, role);
-                let to = self.point(&a[1..6]);
+                let to = self.point(side, &a[1..6]);
                 let from = self.actors[t].world.w_axis.xyz();
                 self.task(Change::Pos(t, from, to), f, a[6]);
             }
@@ -775,7 +793,7 @@ impl Player {
             // CAMERA_EYE_REL / CAMERA_TARGET_REL: a0-a2 offset, a3 frame, a4 mirror, a5 dur
             0x21 | 0x24 => {
                 let cam = self.orbit(f);
-                let p = self.point(&a[0..5]);
+                let p = self.point(side, &a[0..5]);
                 let change = if c.op == 0x21 {
                     Change::Eye(cam.eye, p)
                 } else {

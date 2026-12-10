@@ -648,8 +648,9 @@ pub fn race_line(attacked: bool, won: bool) -> usize {
 }
 
 /// The frames of a card or first combo line cut by an interrupt: the CPU decides at frame 45, acts 2 frames later
-/// (FUN_000c2ec4's event delay), and state 0xF swaps the sides on frame 48 (test 55).
-pub const CUT: u32 = 48;
+/// (FUN_000c2ec4's event delay), state 0xF swaps the sides on frame 48 (test 55), and the cut-in's scene starts
+/// after a 2-frame sync, where the cut card's frame 52 would be (read from the code: S + 53 with frame 0 at S + 1).
+pub const CUT: u32 = 52;
 
 /// A CPU defender's interrupt.
 #[derive(Clone, Copy, Debug, PartialEq)]

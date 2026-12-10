@@ -129,8 +129,10 @@ they only differ in where the resource comes from. Both classes draw the same ki
 (layer arg −2→2, −1→3, 0→10, 1→11, 2→12, 3→14, others 10; `FUN_00060d70`). Layers −2 and −1 draw under the stage
 (priority 4) and the characters (5), layers 0–3 over them. With a0 ≥ 1 the handler also shows a background:
 resource 8 (`CMN/bg`), animation a0 − 1, frame 0. a4 is the duration (`FUN_0005ca78`). The difference: **class A shows the sprite frozen on frame a3;
-class B plays it from frame 0** (the background stays frozen in both), or with a6 = 1 shows a meter driven by a counter at player+0x7E8 (side 0's mash count;
-read). Class B shows frame 1 on its start frame and ends a frame after its duration
+class B plays it from frame 0** (the background stays frozen in both), or with a6 = 1 shows a meter driven by a counter at player+0x7E8 (side 0's mash count:
+the presses after the first in a wide window, `FUN_000561e0`, reset to 0 at each scene's start, `FUN_0004f328`; read). The meter (`FUN_00060bec`) shows still frames (frame 0): for resource 134 (KRN's
+`cho_krn04_white`) anim min(count / 3, 6) alone, nothing under 3; for any other (KYM's resource 49, `cho_kym05_sawaru`) anims 0 to min(count / 6, 4) − 1
+(read from the code, 2026-12-09; the engine draws it so, `scene::Sprite::meter`). Only KRN's scene 102 and KYM's scene 113 set a6 (test 82). Class B shows frame 1 on its start frame and ends a frame after its duration
 ([sprite-format.md](sprite-format.md#the-command)). In KYM scene 71 (the "變態" combo cut-in), 0x36 holds the sprite for 45 frames and 0x37 then plays
 it. In-game, changing that 0x36 into 0x37 made the sprite appear and move, where 0x36 showed a blank first
 frame. (Static analysis: high confidence; in-game: consistent, but not a clean A/B.)
@@ -217,7 +219,6 @@ All 35 opcodes that the scene files use have run in-game.
 ## Not yet verified
 
 - The effects of the "ran, not A/B-tested" opcodes above (bone cameras, particles, look-at, face tables).
-- How sprite class B's meter mode (a6 = 1) draws (its counter is side 0's mash count, player+0x7E8; read).
 - Face parts 3 and 4 of `FACE_SET` in-game (the code sets the left and right hand).
 
 `tools/scripts/scene_dump.py` prints scenes with these names.
