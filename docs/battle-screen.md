@@ -231,8 +231,10 @@ yet.
   - *Past 19*: the ones kanji is anim 15 + n % 10 and the white 拾 (25) shows for every count from 11, so 21–29
     look like 11–19. For 20, 30, … the "ones kanji" is anim 15, the small tens digit, which is then played over
     frames 0–19 after its frame is set, a glitch. The small digits give the count: anim 14 frame (n % 10) − 1 (10
-    for 0) and anim 15 frame (n / 10 % 10) − 1. At 100 and up the tens wrap. Whether a combo can pass 9 is not
-    yet known. The engine draws counts 1–19 only.
+    for 0) and anim 15 frame (n / 10 % 10) − 1. At 100 and up the tens wrap. A combo can go past 9: test 88 played
+    one of 16 lines live (KYM's deck rewritten with 25 lines of combo step 2 or more, the gauge held at 1000), and
+    the count showed a red 拾 over a small 10, then 拾壹 in white over 11, as read. The engine draws counts 1–19
+    only.
   - *Glow play-out*: at the combo's end `FUN_0006f3f0` plays anim 2 over frames 20–29 once, and hides the count at
     the same moment. Its alpha rises from 0.5 to about 1 over those frames (it does not fade out); the update that
     stops it hides it (`FUN_0006eef4`).
@@ -303,7 +305,11 @@ yet.
     and the same branch of `FUN_0003829c` that starts the combo line (`FUN_00037264`, `FUN_0003736c`,
     `FUN_0003c5dc`). That branch runs once both sides' step codes 0x19 and 0x1A have come in (`FUN_0003581c`,
     `FUN_000358cc`). The battle reads the scene counter before the scene steps, so that update shows the previous
-    scene's last frame. What sets the battle's +0xC to 1 for that branch is not yet known. Live (test 55), each right button played 0x18,
+    scene's last frame. The battle's +0xC, which that branch needs at 1, is set by `FUN_0003676c` on every battle
+    update before the state switch: at 0 it waits until every preloaded slot (2–38) has its scene ready
+    (`FUN_00031fd8`, `FUN_00055ce8`), posts events 0x11 / 0x12 for side 0 / 1 (`FUN_000356f8`), and stores 1 once
+    `FUN_000357a8` sees both; the slot-play helpers store 2, and at 2 `FUN_0003676c` calls `FUN_00037a84` and stores 0 (read from the code; test 88 caught 38
+    stores of 1, in states 1, 3, 7, 9 and 10–14). Live (test 55), each right button played 0x18,
     a wrong one 0x19, and 成功 / 失敗 0x2E / 0x2F followed.
   - The sound effects are tones of the common bank (bank 1, `es_s_btl`): each of these functions plays them with
     `FUN_00006c4c(DAT_00174fb8, 1, id)` (read from the code). The engine plays them with the prompt
@@ -397,8 +403,5 @@ yet.
 - Whether the subtitle's rows sit 26 pixels apart and centred (fitted, test 33) or 28.7 apart and left-aligned in a
   centred block (read from the code). Check: in test 30's shot 6, whether the two rows share their left edge or
   their centre; or read the items' positions live at 0x00024B28 in `FUN_00024088`.
-- What sets the battle's +0xC to 1 before `FUN_0003829c` starts a combo line and its sequence. Check: a breakpoint
-  on the store, logging the scene counter.
-- Whether a combo can reach 10 plays.
 - The rock-paper-scissors widget against the game: test 87 played a free battle from フリー対戦モード, but the
   widget was not captured.

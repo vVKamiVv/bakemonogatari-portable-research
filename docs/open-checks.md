@@ -68,44 +68,26 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 
 ## Battle rules
 
-- **Before the first round.** Which phase runs before the rounds (a story or extra battle's movie, a free battle's
-  intro of three talk lines with the stage's ambience) is read from the code
-  ([battle-flow.md](battle-flow.md#before-the-first-round)); フリー対戦モード starts a free battle in the test
-  PPSSPP, and test 87 saw its intro (`FUN_00042ce0`) start the stage's ambience, but did not log its phases or
-  events. The engine has no free battles, and plays a story battle's movie before its match in the window
-  ([menus.md](menus.md#story-movies)), not in `--battle --out`. Check: start a free battle and a story battle in the
-  test PPSSPP and log `FUN_00037eac` and `FUN_0007a784`.
-- **A CPU's press scene ending early.** Test 73 saw side 0's press scenes end 2 frames after a key decided the
-  press. The engine also ends a CPU's press scene 2 frames after a landed narrow press's frame, and plays it whole
-  after a CPU's miss (a failed roll leaves the widget undecided, `FUN_00030efc`); the CPU's side is read from the
-  code only (read twice). Check: in the test PPSSPP, break on `FUN_00030efc` for the CPU's press widget during its
-  special and log when the next press's widget starts.
-- **The cut-in card's gauge threshold.** A card is playable as a cut-in only with line +0x1F set and a gauge at or
-  above its +0x1A (`FUN_0004b3b0`, read from the code twice). Test 57's live cut-in (TUB's line 52, +0x1A = 750) came
-  at a gauge of 783, which fits, but a CPU holding a cut-in card below its threshold was not watched. Check: in the
-  test PPSSPP, hold TUB's gauge under 750 with line 52 in its hand and log its choices through KYM's cards.
-- **L and R, live.** The button-to-slot table gives L code 14 (slot +0x19C) and R code 15 (+0x1A4), read from the
-  code; not pressed live. Check: in the test PPSSPP, hold L alone during a press and read the code `FUN_00030efc`
-  gets.
-- **Side 0's line after a race.** The line for the race's outcome (slots 31–34) is read from the code
-  (`FUN_00036b3c`, `FUN_00036abc`) and drawn by the engine (test 71); test 72 saw the special go on to press 2
-  after each won race, but which line played was not logged. Check: test 72's set-up with a breakpoint on
-  `FUN_00036b3c` logging the slot.
-- **Side 0's interrupt, live.** Side 0's △ (a special) and □ (a cut-in) in mode 4, and a CPU's special answering
-  side 0's missed special press, are read from the code (2026-12-10,
-  [battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)); the engine does neither yet. Not yet known: whether side 0's press acts 2
-  frames late as the CPU's does, and what a choice made during the reply (states 6 and 7) does in state 0xF. Check:
-  press △ and □ at known frames in mode 4 and during a reply, and trace the states.
-- **What starts a combo line's branch.** A sequence's prompt starts in the same update as its combo line
-  (`FUN_0003829c`), once the battle's +0xC is 1; which store sets it is not yet known (read 2026-12-10). Check: a
-  breakpoint on that store, logging the scene counter.
-- **Setup word 12.** It is 1 only in chapter 3's setups and goes to the scene lookup `FUN_000569d8`; what it changes
-  is not yet known. Check: clear it in RAM before a chapter 3 battle and compare the scenes.
-- **System lines with no reader.** Lines 15–17 and 22, and line 43 of every character but KYM, are read by nothing
-  found in the code (2026-12-10, [battle-flow.md](battle-flow.md)). Check: a read watch on those lines through a full
-  match.
-- **Whether a combo can reach 10 plays.** The combo counter's glitch past 19 and the "拾" digit are read from the code
-  ([battle-screen.md](battle-screen.md)); no live combo has gone past 3. Check: not yet planned.
+Test 88 settled L and R, the race line for a won attack, a CPU's landed press, the cut-in threshold, side 0's
+interrupt timing, what sets battle +0xC, setup word 12, the system lines with no reader and a combo past 9
+([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen.md)). Left:
+
+- **The free battle's events by number.** Test 88 logged a free battle's slot plays and ambience starts, which fit
+  the intro read from the code, but breakpoints on `FUN_00037eac`, `FUN_00031a94` and `FUN_00042390` did not fire
+  in that run, so events 0–4 and the steps are still from the code. The engine has no free battles. Check: break
+  inside those functions rather than on their first instruction.
+- **A CPU press that misses.** The engine plays a CPU's press scene whole after a miss (a failed roll leaves the
+  widget undecided, `FUN_00030efc`); test 88's TUB landed every press. Check: lower TUB's press odds (AI record
+  +8 / +0xA / +0xC) and watch the scene's end.
+- **A race the defender wins.** Side 0's line after a lost attack or a won defence (`FUN_00036abc`, lines 39, 40,
+  42) was not seen live; test 88's three races were won by side 0 attacking. Check: hold the race keys back, or
+  start the race as the defender.
+- **The CPU's interrupt frame.** `FUN_0003e3a4` decides once its 45-update countdown (+0x5B0) runs out, but test
+  88 logged the roll at scene frame 43 of the attacker's card (as the battle reads the counter), the choice at 45
+  and state 0xF at 46. Check: log +0x5B0 and the scene frame from the update mode 4 is set.
+- **A combo longer than 15 lines.** The result page names a round's longest combo only from 2 to 15 lines
+  (貮連撃 … 拾伍連撃) and the rank formula stops at 10–15 ([battle-flow.md](battle-flow.md)); test 88 played a
+  16-line combo, but its round's result page was not captured. Check: read the page after such a round.
 
 ## Battle screen
 
@@ -147,9 +129,8 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   coin count at save +0x707C ([battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)). Between rounds, test 85 saw the round's
   result card (壹試合目 勝利 with 敵) and then the PSP's own save dialog offering リプレイデータ (replay data); the
   replay is offered after every round, except in the tutorial or when nothing was recorded (read from the code,
-  2026-12-10). The engine shows its own 勝利 / 敗北 instead of all of these. Which stamp (良 可 秀 優) each of ID14139's
-  anims 2–5 draws is not yet known. Check: capture the pages in the test PPSSPP after a won story battle, and draw
-  ID14139's anims 2–5.
+  2026-12-10). The engine shows its own 勝利 / 敗北 instead of all of these. Anim 2 is 可 (test 88's win of the tutorial
+  match as a normal battle, rank 2 by its 2 coins); which stamp anims 3–5 draw is not yet known. Check: draw ID14139's anims 3–5.
 - **Rock-paper-scissors, live.** The widget (ID13705) is read from the code (2026-12-10,
   [battle-screen.md](battle-screen.md)); only a free battle loads it, and フリー対戦モード starts one (test 87).
   Check: start a free battle in the test PPSSPP and capture the widget.
@@ -313,9 +294,9 @@ list held were read from the code on 2026-12-10; what is left:
 - Cameras: the roll's sign on screen ([camera-format.md](camera-format.md#not-yet-known)).
 - Stages and models: the cull winding, the three direct-colour textures, what HAV shows for preset 71
   ([stage-format.md](stage-format.md#not-yet-known), [model-format.md](model-format.md#not-yet-known)).
-- Battle: setup word 12, the system lines with no reader, side 0's interrupt timing, the rank stamps' glyphs
+- Battle: the system lines with no reader, the rank stamps' glyphs for anims 3–5
   ([battle-flow.md](battle-flow.md#not-yet-known)).
-- Battle screen and font: the subtitle's row layout, what sets the battle's +0xC
+- Battle screen and font: the subtitle's row layout
   ([battle-screen.md](battle-screen.md#not-yet-known), [font-format.md](font-format.md)).
 - Talk lines: +0x7A's effect and +0x7C's screen ([talk-lines.md](talk-lines.md#not-yet-known)).
 - Particles: the first and last frames of an effect, the colour rounding, the unread fields

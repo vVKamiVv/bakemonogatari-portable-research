@@ -85,7 +85,8 @@ frame KYM's scene 62 turns the camera to the listener's face. The engine plays t
    lip-sync line, mouth row and movie.
 2. `FUN_00055b10` → `FUN_000569d8` turns the scene id into side 0's scene index through the scene table (by the
    stage) and side 1's through the reaction table (word 17, `FUN_00066270`; read). For common scenes it swaps a few
-   at random: 131 becomes 130 three times in ten; TUK's 51/52 and 119/128 depend on other state.
+   at random: 131 becomes 130 three times in ten. On stage 11 (CTY), CMN 119/128 go by the chapter and 51/52 by
+   setup word 12 (read from the code, test 88; [battle-flow.md](battle-flow.md#battle-setups)).
 3. `FUN_00056648` → `FUN_0004df48` start the scene. The scene request's fields go to player+0x50…0x6C: voice
    +0x54, lip-sync line +0x58, mouth row +0x5C, movie +0x60, and the line's +0x6A / +0x6C at +0x64 / +0x68
    (scene descriptor words 0xD / 0xE). `VOICE_START` (0x0F), `MOVIE_START` (0x3A) and `RANDOM_MOTION` (0x39)
