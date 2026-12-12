@@ -68,26 +68,28 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 
 ## Battle rules
 
-Test 88 settled L and R, the race line for a won attack, a CPU's landed press, the cut-in threshold, side 0's
-interrupt timing, what sets battle +0xC, setup word 12, the system lines with no reader and a combo past 9
-([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen.md)). Left:
+Test 88 settled these checks: L and R, the race line after a won attack, a CPU's landed press, the cut-in
+threshold, side 0's interrupt timing, what sets battle +0xC, setup word 12, the system lines with no reader, and a
+combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen.md)). Still open:
 
-- **The free battle's events by number.** Test 88 logged a free battle's slot plays and ambience starts, which fit
-  the intro read from the code, but breakpoints on `FUN_00037eac`, `FUN_00031a94` and `FUN_00042390` did not fire
-  in that run, so events 0–4 and the steps are still from the code. The engine has no free battles. Check: break
-  inside those functions rather than on their first instruction.
-- **A CPU press that misses.** The engine plays a CPU's press scene whole after a miss (a failed roll leaves the
-  widget undecided, `FUN_00030efc`); test 88's TUB landed every press. Check: lower TUB's press odds (AI record
-  +8 / +0xA / +0xC) and watch the scene's end.
-- **A race the defender wins.** Side 0's line after a lost attack or a won defence (`FUN_00036abc`, lines 39, 40,
-  42) was not seen live; test 88's three races were won by side 0 attacking. Check: hold the race keys back, or
-  start the race as the defender.
-- **The CPU's interrupt frame.** `FUN_0003e3a4` decides once its 45-update countdown (+0x5B0) runs out, but test
-  88 logged the roll at scene frame 43 of the attacker's card (as the battle reads the counter), the choice at 45
-  and state 0xF at 46. Check: log +0x5B0 and the scene frame from the update mode 4 is set.
-- **A combo longer than 15 lines.** The result page names a round's longest combo only from 2 to 15 lines
-  (貮連撃 … 拾伍連撃) and the rank formula stops at 10–15 ([battle-flow.md](battle-flow.md)); test 88 played a
-  16-line combo, but its round's result page was not captured. Check: read the page after such a round.
+- **The free battle's events by number.** Test 88 logged a free battle's slot plays and ambience starts, and they
+  fit the intro read from the code. Breakpoints on `FUN_00037eac`, `FUN_00031a94` and `FUN_00042390` did not fire
+  in that run, so events 0–4 and the intro's steps are still known from the code only. The engine has no free
+  battles. Check: break inside those functions rather than on their first instruction.
+- **A CPU press that misses.** After a CPU's miss the engine plays the press scene to its end, because a failed
+  roll leaves the widget undecided (`FUN_00030efc`, read from the code). In test 88, TUB landed every press. Check:
+  lower TUB's press odds (AI record +8 / +0xA / +0xC) and watch when the scene ends.
+- **A race the defender wins.** Side 0's line after a lost attack or a won defence (`FUN_00036abc`, line 42 or
+  39) was not seen live. In test 88, side 0 attacked and won all three races. Check: hold the race keys
+  back, or start the race as the defender.
+- **The CPU's interrupt frame.** `FUN_0003e3a4` decides when its 45-update countdown (+0x5B0) runs out. Test 88
+  logged, by the scene counter the battle reads, the roll at frame 43 of the attacker's card, the choice at 45 and
+  state 0xF at 46; why the roll comes 2 frames early is not yet known. Check: log +0x5B0 and the scene frame from
+  the update that sets mode 4.
+- **A combo longer than 15 lines.** The result page names a round's longest combo only for 2 to 15 lines
+  (貮連撃 … 拾伍連撃, [battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)), and the rank's combo bonus
+  covers 2 to 15 lines (10–15 → 500, [menus.md](menus.md#after-a-story-battle)). Test 88 played a 16-line combo,
+  but its round's result page was not captured. Check: read the page after such a round.
 
 ## Battle screen
 
@@ -129,8 +131,9 @@ interrupt timing, what sets battle +0xC, setup word 12, the system lines with no
   coin count at save +0x707C ([battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)). Between rounds, test 85 saw the round's
   result card (壹試合目 勝利 with 敵) and then the PSP's own save dialog offering リプレイデータ (replay data); the
   replay is offered after every round, except in the tutorial or when nothing was recorded (read from the code,
-  2026-12-10). The engine shows its own 勝利 / 敗北 instead of all of these. Anim 2 is 可 (test 88's win of the tutorial
-  match as a normal battle, rank 2 by its 2 coins); which stamp anims 3–5 draw is not yet known. Check: draw ID14139's anims 3–5.
+  2026-12-10). The engine shows its own 勝利 / 敗北 instead of all of these. Anim 2 is 可: test 88 won the tutorial
+  match as a normal battle at rank 2 (it added 2 coins) and saw 可. Which stamp anims 3–5 draw is not yet known.
+  Check: draw ID14139's anims 3–5.
 - **Rock-paper-scissors, live.** The widget (ID13705) is read from the code (2026-12-10,
   [battle-screen.md](battle-screen.md)); only a free battle loads it, and フリー対戦モード starts one (test 87).
   Check: start a free battle in the test PPSSPP and capture the widget.

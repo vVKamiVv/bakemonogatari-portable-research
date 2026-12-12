@@ -31,7 +31,7 @@ A setup is 0x128 bytes of s32:
 | 8 | number in the other table (−1 in story) |
 | 9 | battle number in the chapter |
 | 10 | tutorial (shows the lesson messages; `FUN_00036bbc`) |
-| 12 (+0x30) | 1 in chapter 3's four battles, 0 elsewhere; passed with the stage to the scene lookup `FUN_000569d8`. On stage 11 (CTY), when it is 1, a common scene 51 becomes 52 (in the 80 % of plays that keep 51/52; else CMN 131). Of the setups only chapter 3's battle 0 (KYM against MYO) is on stage 11, so only it changes. CMN 119/128 on stage 11 go by the chapter (2 → 119, 3 → 128) before word 12 is read (read from the code, test 88) |
+| 12 (+0x30) | 1 in chapter 3's four battles, 0 elsewhere; passed with the stage to the scene lookup `FUN_000569d8`. On stage 11 (CTY), common scene 51 or 52 becomes 52 when word 12 is 1 and 51 when it is 0, in 80 % of plays; in the other 20 % it becomes CMN 131. Of chapter 3's four setups only battle 0 (KYM against MYO) is on stage 11, so only that battle changes. CMN 119 or 128 on stage 11 goes by the chapter (chapter 2 → 119, chapter 3 → 128); only in another chapter does word 12 pick (0 → 119, 1 → 128) (read from the code, test 88) |
 | 14–43 (+0x38) | side 0's deck: 30 line numbers, filled when the battle is set up |
 | 44–73 (+0xB0) | side 1's deck |
 | 0x4A–0x4C (+0x128) | each round's winner (2 = not played; `FUN_0002f174`, reset by `FUN_0002f0f4`) |
@@ -216,10 +216,11 @@ scene's end. Seen live in test 73: KYM's presses 1 and 2, landed on frames 237 a
 frames 238 and 122 (the next scene 2 frames after the press), and a wrong ✕ in press 3's wide window, decided on
 frame 144, started TUB's counter line about 65 frames before the 211-frame scene's end. A ○ sent at the same point
 landed, the widget stayed in state 2, and TUB's counter line waited for the scene's end. A CPU's press is decided
-on its frame by its odds (read from the code). Its scene ends early the same way: in test 88 TUB's special landed
-its presses (frames 100, 223 and 327) at scene frames 99, 222 and 326, and each next scene started without
-waiting for the scene's end; the third (TUB's line 2 ends on frame 339) gave way at frame 328, 2 frames after the
-landing, as side 0's do. A CPU press that misses (no key, so the widget stays undecided) was not seen live.
+on its frame by its odds (read from the code). A landed CPU press ends its scene early in the same way (test 88).
+TUB's special landed its presses due on frames 100, 223 and 327 at scene frames 99, 222 and 326, and each next
+scene started without waiting for the scene's end. The third scene (TUB's line 2, which ends on frame 339) gave
+way at frame 328, 2 frames after the landing, as side 0's scenes do. A CPU press that misses was not seen live: it
+gets no key, so its widget stays undecided.
 
 **The timed press** comes from ID14307 (talk db slot 34): u32 count 11, then per character (talk db order: KYM,
 HTG, MYO, KAN, NAD, TUB, BLK, KRN, TUK, MEM, SNB) three `{button, frame, width}` triples of s32, one per press. t
@@ -240,9 +241,9 @@ calls `FUN_000561e0`, which counts the mashes on the event recorder (`*(0x1771F8
 are ○ at frames 240 and 124 (width 8), then ○ in the wide window at 139 (width 70). The input codes come from the
 hand-card buttons (`FUN_0003d6c4`: 8 = △, `FUN_0003d6f0`: 9 = ○, `FUN_0003d71c`: 10 = ✕, `FUN_0003d748`: 11 = □).
 The pages' button-to-slot table gives L code 14 (slot +0x19C) and R code 15 (+0x1A4) (read from the code;
-[menus.md](menus.md#the-main-menu-page-2)). Live in test 88, L, R and L + R pressed in KYM's press 1 (want ○) gave
-`FUN_00030efc` the codes 4, 5 and 6 (press buttons 4–6, decoded by `FUN_000c2f94` from 0xE, 0xF and 0x10), and each
-missed the press.
+[menus.md](menus.md#the-main-menu-page-2)). Live in test 88, L, R and L + R were pressed during KYM's press 1, which
+wants ○. `FUN_00030efc` received press buttons 4, 5 and 6, which `FUN_000c2f94` decodes from input codes 0xE, 0xF
+and 0x10, and each of the three missed the press.
 
 **Counters:** if the defender's gauge is full (`FUN_0003d58c`), the defender gets a press of its own with each of
 the attacker's (`FUN_0003039c`, `FUN_00030628`: input code 8, △). If it lands (+0x6C = 1), both gauges empty and
@@ -271,9 +272,9 @@ the code, seen live in test 65):
   for the line's end, then starts both race widgets (state 0xD) over its last frame. After the race the local side's line for the
   outcome plays (slots 31–38) and state 0xE waits for its end (`FUN_00036a44`, `FUN_00036064`, `FUN_00036abc`,
   `FUN_00036b3c`; read from the code, drawn by the engine in test 71). After a race the attacker won, its special
-  went on to press 2 (test 72). Live in test 88, three races won by side 0 as the attacker each ran
-  `FUN_00036b3c` (the caller picks it when the attacker won, `FUN_00036abc` when the defender won) and played slot
-  33, KYM's line 41; a race the defender won was not seen.
+  went on to press 2 (test 72). The caller runs `FUN_00036b3c` when the attacker won the race and `FUN_00036abc`
+  when the defender won. Live in test 88, side 0 attacked and won three races; each ran `FUN_00036b3c` and played
+  slot 33, KYM's line 41. A race the defender won was not seen.
 - Both gauges empty and the defender's +0x28 is set. If the attacker wins, the press counts as landed
   (`FUN_0003a7e0` with 1). If the defender wins, the attacker's special ends, the defender's starts
   (`FUN_0003c970`, state 0xF) and the bar stops at ±999 short of the attacker's end.
@@ -453,13 +454,16 @@ card's slot is refilled in place; the other cards stay where they are.
 
 **Interrupts** (read from the code; a special's cut at 60 % seen in test 55, a cut-in in test 57): `FUN_0003e3a4` runs only for the defender, in mode 4, which
 the attacker's card start sets (`FUN_0003c654`). It decides once, 45 frames into the attacker's card or first combo
-line, and acts 2 frames later (test 88, by the scene counter the battle reads: the roll at frame 43, choice 3 stored at 45, state 0xF at 46;
-why the roll comes at 43, not 45, is not yet known). The
+line, and acts 2 frames later. Live in test 88, by the scene counter the battle reads, the roll came at frame 43,
+choice 3 was stored at frame 45 and state 0xF followed at frame 46. The 2-frame gap fits the code; why the roll
+comes at frame 43, not 45, is not yet known. The
 special: a CPU playing against KYM (player +0x5AC) starts it with odds +6 when
 its gauge is full (`FUN_0003d564`). Otherwise, with odds +0x10 (+0x12 against a combo), it picks a card that
-passes `FUN_0004b3b0` (line +0x1F set, cost ≤ gauge; a cut-in costs 100). Live in test 88, with TUB's deck all
-card 7 (+0x1A = 750): at gauge 800 every hand card passed and rolls under 50 (odds +0x10 = 50) cut in; at 730
-every card failed, and no cut-in came. That is choice 3, a cut-in: in states
+passes `FUN_0004b3b0` (line +0x1F set, the cost +0x1A ≤ gauge). The cost is only a threshold. A played cut-in
+always takes 100 gauge (`FUN_0003cc30` calls `FUN_0003d490` with −100; tests 66 and 88, where KYM's gauge went
+750 → 650). Live in test 88, TUB's deck was all
+card 7 (+0x1A = 750) and its AI record's odds +0x10 were 50. At gauge 800 every hand card passed, and each roll
+under 50 cut in; at gauge 730 every card failed, and no cut-in came. That is choice 3, a cut-in: in states
 3 and 4 (`FUN_00038634`, `FUN_00038b1c`), when the attacker's last line has +0x20 = 0 or there is none, the
 defender's choice 3 shows 割込 (prompt anim 49) with sound effect 0x1A (`FUN_00071fdc`), ends the attacker's combo
 and goes to state 0xF; otherwise the choice drops to 1. One 0x1A played in test 53's match. The interrupted card
@@ -494,13 +498,16 @@ The attacker's state then acts as for a CPU's choice: in states 3 and 4 a choice
 the combo when one runs) and a choice 3 cuts it when the attacker's line has +0x20 = 0, else drops to 1. State 0xF
 clears the bar's move (+0x4C … +0x60), so the push stops where the move is. The move waits while +0x60 counts down, then
 runs 30 updates: bar (+0x44) = start (+0x4C) + push (+0x54) × ((30 − left) × 100 / 30) / 100, left being +0x5C,
-clamped to ±1000 (`FUN_00037114`). The press goes through the same event queue as the CPU's and acts 2 frames
-later, as the CPU's does (test 88): △ in mode 4 posted event 0xD on the key's frame (scene frame 20–23), choice 4
-was stored 2 frames later (`FUN_0003c970`) and state 0xF followed on the next frame, then side 0's special (slot
-23); □ on a KYM cut-in card with the gauge at 750 stored choice 3 2 frames after the key (`FUN_0003c964`), then
-state 0xF and the cut-in card (slot 2). △ during TUB's reply (state 7, scene frame 0) stored choice 4 2 frames
-later, but the reply played on: at its frame 45 (`FUN_00035d58`) the battle went to state 0xF and side 0's special
-started.
+clamped to ±1000 (`FUN_00037114`). The press goes through the same event queue as the CPU's and, like the CPU's,
+acts 2 frames later (test 88):
+
+- △ in mode 4 posted event 0xD on the key's frame (ten presses, each
+  sent at scene frame 20, 21 or 23). Choice 4 was stored 2 frames later (`FUN_0003c970`),
+  state 0xF followed on the next frame, and side 0's special started (slot 23).
+- □ on a KYM cut-in card, with the gauge at 750, stored choice 3 2 frames after the key (`FUN_0003c964`). State 0xF
+  followed, and the cut-in card played (slot 2).
+- △ during TUB's reply (state 7, at the reply's scene frame 0) stored choice 4 2 frames later, but the reply
+  played on. At the reply's frame 45 (`FUN_00035d58`) the battle went to state 0xF and side 0's special started.
 
 **A CPU answering a missed special press** (read from the code, 2026-12-10). After a missed press `FUN_000394d4`
 plays the attacker's system line 4 (slots 27/28, `FUN_000369cc`), goes to state 0xB and puts the defender in mode 4.
@@ -597,9 +604,9 @@ callers `FUN_00037608`, `FUN_00037a84`, `FUN_00037eac` by event, `FUN_000369cc`)
 
 KAN's 45 and 46 are its two extra lines; KYM's nine extra lines are 45–53 of the reversal set and the reply. No
 reader was found for lines 15–17 and 22, for line 21 but as character 9's line 32, nor for line 43 of the other
-characters. Live in test 88, read watches on KYM's lines 15–17 and 22 and TUB's 15–17, 22 and 43 saw no read from
-the tutorial's first round to its match end, while the same watches on lines 4 and 53 (KYM) and 4 and 44 (TUB) caught
-the preload (`FUN_00031a94`). The engine plays lines 0–3, 8 (also for KAB), 33–42 and the reply; it does not play line 4, lines
+characters. Live in test 88, memory read watches on KYM's lines 15–17 and 22 and TUB's lines 15–17, 22 and 43 saw
+no read from the tutorial's first round to its match end. As a control, the same watches on KYM's lines 4 and 53
+and TUB's lines 4 and 44 caught the preload (`FUN_00031a94`). The engine plays lines 0–3, 8 (also for KAB), 33–42 and the reply; it does not play line 4, lines
 9–14 and 18–20, the KAB variants or the reversal yet.
 
 `kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9, each combo line (slot 8) and
@@ -615,8 +622,8 @@ printed. A whole match was played this way in [testing.md](testing.md) test 40.
 
 The battle sequence builds its phases (`FUN_0004244c`). Its first phase picks what comes before the rounds
 (`FUN_000457b4`); `FUN_00042390` keeps the first phase asked for (all read; test 87
-saw a free battle from フリー対戦モード run its intro, `FUN_00042ce0`; test 88 saw the tutorial ask for phase 2
-then 1 (`FUN_00042390` keeps 2) and play its movie until START):
+saw a free battle from フリー対戦モード run its intro, `FUN_00042ce0`; test 88 saw the tutorial ask for phase 2,
+then phase 1, with `FUN_00042390` keeping phase 2, and play its movie until START skipped it):
 
 - A story or extra battle (setup chapter or extra number not −1) runs phase 2 (`FUN_00045b28`): it sets up both
   players and their hands, plays the battle's movie ([menus.md](menus.md#story-movies)), which START skips, and goes
@@ -645,10 +652,11 @@ has no free battles. A trial run of the intro in `--battle` drew its scenes as r
 then each speaker alone with a name card, 壹 吸血鬼 and 敵 猫 (test 78). Test 87 played a free battle in the
 test PPSSPP from フリー対戦モード (KYM against HTG in the classroom): `FUN_00032be0` ran from the intro and again
 from the round set-up with stage 1, and the intro played voice entries 3910 (stream 2) and 3917 (stream 3). Test
-88 logged the same match's slots: slot 14 played three times in state 0x14 (`FUN_00035940`), the ambience started
-from the intro (`FUN_00042ce0`) with the first, slot 14 played twice more with the ambience started again from the
-round set-up (`FUN_00043398`), and side 1's slot 18 then opened the round (HTG attacked first). Breakpoints on
-`FUN_00037eac`, `FUN_00031a94` and `FUN_00042390` did not fire in this run, so the events are from the code.
+88 logged the same match's slot plays. In the intro, slot 14 played three times in state 0x14 (`FUN_00035940`),
+and the ambience started with the first (from `FUN_00042ce0`). In the round set-up, slot 14 played twice more and
+the ambience started again (from `FUN_00043398`). Then side 1's slot 18 opened the round, as HTG attacked first.
+This fits the intro and round set-up above. Breakpoints on `FUN_00037eac`, `FUN_00031a94` and `FUN_00042390` did
+not fire in this run, so the event numbers (0–4) are known from the code only.
 
 ## The round
 
@@ -752,9 +760,10 @@ What the result pages show (read from the code, 2026-12-10):
 - **The verdict** (`FUN_000a47f0`; anim, voice, tone): rank 2 0x43, 0x43, 0x26; rank 3 0x44, 0x42, 0x27; rank 4
   0x45, 0x41, 0x28; rank 5 0x46, 0x40, 0x2A; a loss 0x47, 0x44, 0x29.
 - **The stamp** (`FUN_000a3320`, ID14139): anim 1 for a loss (test 66 saw 否), anims 2–5 for ranks 2–5. Ranks 2–5
-  add 2, 3, 5 and 10 to the save's +0x707C, at most 9999. Anim 2 is 可: test 88 won the tutorial match played as a
-  normal battle (setup +0x28 cleared, so not the tutorial's fixed rank 5), and its stamp 可 came as the coin count
-  went from ×0000 to ×0002, rank 2's. Which stamp anims 3–5 draw is not yet known.
+  add 2, 3, 5 and 10 to the save's +0x707C, at most 9999. Anim 2 is 可 (test 88). That test won the tutorial match
+  played as a normal battle (setup +0x28 cleared, so the rank was not the tutorial's fixed rank 5). The stamp 可
+  showed as the coin count went from ×0000 to ×0002, which is rank 2's gain. Which stamp anims 3–5 draw is not yet
+  known.
 - **The coin count** ×0000 on page 0xF is that save +0x707C (`FUN_000a4db4`). Nothing else reads it but a copy and
   restore in the Shinobu viewer's sequence (`FUN_00062f38`, `FUN_00062f94`); nothing spends it.
 
