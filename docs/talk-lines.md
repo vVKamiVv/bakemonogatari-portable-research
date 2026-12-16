@@ -48,8 +48,8 @@ A line file is a u32 count, then 0x7E-byte records (`FUN_0004adb0`):
 | 0x74 | s16 | scene id in the speaker's scene table, or −1 |
 | 0x76 | s16 | common scene id, used when +0x74 < 0 |
 | 0x78 | s16 | movie: registry category 28, −1 none |
-| 0x7A | s16 | 0 or 1: 1 on 107 lines (HTG 9, MYO 14, KAN 65, BLK 13, MEM 6). `FUN_0004b52c` checks it in the class-3/4 combo handlers (`FUN_0003829c` and the three after it) and in the per-character rules of `FUN_0003a7e0`: for MYO (battle index 2) a counter at player +0xB0 rises; for MEM (7), with the bar at 1000 or more, `FUN_000c4c7c` runs. What these do is not yet known |
-| 0x7C | s16 | summed over a deck (`FUN_00059bf4`) and shown as a number (`FUN_0001a848`): likely the deck's point total |
+| 0x7A | s16 | 0 or 1: 1 on 107 lines (HTG 9, MYO 14, KAN 65, BLK 13, MEM 6; counted in the files). `FUN_0004b52c` checks it in the class-3/4 combo handlers (`FUN_0003829c` and the three after it) and in the per-character rules of `FUN_0003a7e0`: for MYO (battle index 2) a counter at player +0xB0 rises; for MEM (7), with the bar at 1000 or more, `FUN_000c4c7c` runs. These paths add an id to a list at `DAT_0017dfd0` via `FUN_000c41d4` → `FUN_000c435c` (read from the code, 2026-12-16). `FUN_000c4c7c` increments save +0x6074 (capped at 999) and adds id 0x2D once it reaches 10. `FUN_0003a7e0` adds 0x1D (HTG) and 0x1F / 0x20 (MYO's counter). `FUN_0003b210` adds 0x22 (KAN) and 0x28 (BLK) when a round is won with such lines. The bar, gauge and scene player do not read +0x7A. KYM and TUB have no lines with +0x7A = 1 (counted in the files) |
+| 0x7C | s16 | the line's length in frames. KYM's lines 0–5 equal their scenes' END frame + 1 (241, 125, 211, 241, 91, 91); every line of KYM (range 17–784) and TUB (range 17–499) has a positive value (read from the files, 2026-12-16). `FUN_00059bf4` sums +0x7C over the lines of a theater. The theater video export (`FUN_0001a848`) converts that sum into three file sizes in MB (`FUN_000ebaa4`, one per quality, × 1/1048576) and a running time (read from the code, 2026-12-16). The scene player does not cut a scene to +0x7C: in test 90, KYM scene 62 (END 185) injected in place of line 66 (+0x7C = 121) was still running at frame 135 (target 185) |
 
 The fields used in battle (power, gauge cost, combo group and step) are in
 [battle-flow.md](battle-flow.md#line-fields-used-in-battle); with the table above they cover the record
@@ -114,5 +114,6 @@ scene; by the layout above 118 is stage 0's (NSP) own scene.
 ## Not yet known
 
 - How a battle picks the lines (decks, hands, the reply line): see [battle-flow.md](battle-flow.md).
-- What +0x7A does in detail, and +0x7C's screen. A live test: break on `FUN_000c4c7c`, and look at the deck screen's
-  total.
+- Which screen shows the id list that +0x7A's lines add to (`FUN_000c435c`) is not yet known.
+- The theater video export's file sizes and running time are not yet checked live: create a theater in the game,
+  choose 動画変換, and compare the shown numbers with the sum of +0x7C (`FUN_00059bf4`, `FUN_0001a848`).

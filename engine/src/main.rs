@@ -1448,7 +1448,9 @@ impl Scene {
     fn view_proj(&self, f: i32) -> Mat4 {
         let cam = self.camera(f);
         let fwd = (cam.target - cam.eye).normalize();
-        let up = glam::Quat::from_axis_angle(fwd, cam.roll) * Vec3::Y;
+        // the GE view turns by Rz(-roll) (FUN_000d5d14); turning up about fwd by -roll matched a game frame of a
+        // rolled shot, +roll did not (KYM scene 114 frame 54, test 90)
+        let up = glam::Quat::from_axis_angle(fwd, -cam.roll) * Vec3::Y;
         // the FOV is vertical (checked against a game frame, docs/engine.md)
         glam::camera::rh::proj::directx::perspective(
             cam.fov,

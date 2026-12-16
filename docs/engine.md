@@ -191,7 +191,11 @@ Motions cross-fade over the blend argument like the game ([motion-format.md](mot
 model node takes the motion node whose name matches (`formats::names_match`, the game's `FUN_000e56fc`; before
 2026-12-10 the engine matched them by index, which differs in 1,150 of the 3,094 model and motion pairs, for example
 KYM's arms in the motions without its `_EYE` and `_THIN` nodes). After a camera shot the orbit camera keeps the
-shot's roll and FOV (camera +0x7C / +0x80, `FUN_0000b744`; [camera-format.md](camera-format.md)).
+shot's roll and FOV (camera +0x7C / +0x80, `FUN_0000b744`; [camera-format.md](camera-format.md)). The camera roll
+turns the up vector by −roll about the view direction (`Scene::view_proj`, confirmed against a rolled game frame in
+test 90). Before test 90, it turned by +roll and tilted the image the opposite way. `#AMT` textures are unswizzled
+when entry flags (+0x04) bit 31 is set (`formats::textures`, `FUN_000e9544`, test 90). This covers all 1,242 textures,
+including the three direct-colour ones ([model-format.md](model-format.md)).
 
 Sound: `VOICE_START` 0F and `SE_PLAY` 0D (see [Sound](#sound)).
 
@@ -289,8 +293,9 @@ among the game's eased camera targets (x −4.39 to −5.28, y 14.07 to 15.0, z 
 
 **Sprites** (2026-12-03, [testing.md](testing.md) test 29): `--scene KYM:71` holds `KYM/w12_hentai` on its start
 frame for frames 0–44 (0x36, 45 frames) and plays it from frame 45 (0x37), up to the pink 變 card. Its
-Python reference, `ama_dump.py`, draws animation 0 like a game frame of that scene. Not yet compared frame by
-frame ([sprite-format.md](sprite-format.md#checked)).
+Python reference, `ama_dump.py`, draws animation 0 like a game frame of that scene. In test 90, captured game frames
+of KYM line 150 (KYM scene 71) matched `--line KYM:150` at frames 1–9, 16, 23 and 37, before HTG countered at frame
+45. Frames 45–150 are not yet compared ([sprite-format.md](sprite-format.md#checked)).
 
 **Subtitle** (2026-12-04, [testing.md](testing.md) test 31): in `--battle 0:0 --out`, frame 460, TUB line 461's
 text lands within about a pixel of the game's subtitle in a captured frame, in the same typeface and glyph shapes.
@@ -310,7 +315,8 @@ as the game's and sits about 1 pixel right of it. Checked with a local patch to 
 - **Stage brightness:** at scene frames 71–120 the classroom wall is still about 7 % brighter in the game (see
   [lighting.md](lighting.md#not-yet-known)).
 - **Not handled yet:**
-  - culling (all faces are drawn);
+  - culling (all faces are drawn; the game culls faces that wind clockwise on screen in materials with flag bit 1 set,
+    `FUN_000d7628`, test 90, [stage-format.md](stage-format.md));
   - the stage yaw added to world parts (stage +0x5A08; camera-attached parts are placed since 2026-12-09,
     [stage-format.md](stage-format.md));
   - side 0's counter to a CPU special;

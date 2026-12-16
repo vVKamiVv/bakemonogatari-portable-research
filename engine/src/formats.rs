@@ -368,9 +368,10 @@ pub fn textures(d: &[u8]) -> HashMap<i32, (u32, u32, Vec<u8>)> {
         let o = u32_at(d, table + 4 * i) as usize;
         let (id, psm) = (i32_at(d, o), u32_at(d, o + 8));
         let (w, h) = (u16_at(d, o + 0x10) as usize, u16_at(d, o + 0x12) as usize);
+        // swizzled: flags bit 31, TEXMODE bit 0 (FUN_000e9544); +0x1C is 0 in the 3 direct-colour textures
         let (pix, swizzled, clut) = (
             u32_at(d, o + 0x14) as usize,
-            u32_at(d, o + 0x1C),
+            u32_at(d, o + 4) >> 31,
             u32_at(d, o + 0x24) as usize,
         );
         let bpp = match psm {
@@ -1020,6 +1021,26 @@ mod tests {
         assert!((q * Vec3::X - Vec3::NEG_Z).length() < 1e-5);
         let q = euler_quat([std::f32::consts::FRAC_PI_2, 0.0, 0.0]);
         assert!((q * Vec3::Y - Vec3::Z).length() < 1e-5);
+    }
+
+    #[test]
+    fn direct_colour_texture_swizzled_by_flags() {
+        // one 8x8 32-bit texture: flags bit 31 set, +0x1C = 0, as in the three direct-colour textures
+        let mut d = vec![0u8; 0x60 + 8 * 8 * 4];
+        d[..4].copy_from_slice(b"#AMT");
+        let mut put = |o: usize, v: u32| d[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        put(0x10, 1);
+        put(0x14, 0x18);
+        put(0x18, 0x20);
+        put(0x20, 7);
+        put(0x24, 0x8000_0000);
+        put(0x28, 3);
+        put(0x30, 8 | 8 << 16);
+        put(0x34, 0x60);
+        // swizzled, pixel (4, 0) is bytes 16-19 of row 0: block 1, at 8 rows x 16 bytes
+        d[0x60 + 128..0x60 + 132].copy_from_slice(&[1, 2, 3, 4]);
+        let t = textures(&d);
+        assert_eq!(&t[&7].2[16..20], &[1, 2, 3, 4]); // pixel (4, 0)
     }
 
     #[test]

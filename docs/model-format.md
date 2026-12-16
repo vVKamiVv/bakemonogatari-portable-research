@@ -80,7 +80,8 @@ material list:  u32 count, u32 table (rel list); table = count × u32 material o
 | 0x30 | texture wrap mode (0xC7) |
 | 0x34 | alpha blend function (GE `0xDF`): only `0x32` (alpha blending) and `0xA2` (additive, FIX B = white) occur ([lighting.md](lighting.md#stage-sunlight-additive-parts)) |
 
-Flags: bit 0 reverse normals (GE 0x50; lighting itself is 0x17, set per pass), bit 1 culling (0x1D), bit 2 use
+Flags: bit 0 reverse normals (GE 0x50; lighting itself is 0x17, set per pass), bit 1 culling (0x1D; culls faces that
+wind clockwise on screen, `FUN_000d7628`, test 90, [stage-format.md](stage-format.md)), bit 2 use
 the material colours above, bit 3 texturing (0x1E), bit 4 fog (bit 8: the second fog setting), bit 5 alpha
 blending (0x21), bit 6 alpha test (0x22), bit 7 specular, bits 12–13 colour source when bit 2 is clear, bits 16–17
 billboarding, bits 22–25 and 26–29 effect callbacks (the eyes use 6), bit 31 draw in the depth-sorted transparent
@@ -153,12 +154,13 @@ Entry:
 | 0x10, 0x12 | width, height (u16) |
 | 0x14 | pixel data offset (file) |
 | 0x18 | pixel data size (all mip levels: 256² + 128² + … ) |
-| 0x1C | 1 in the indexed textures, 0 in the direct-colour ones; ≥ 2 with 4-bit pixels would set TEXMODE bit 8 (one palette per mip level) |
+| 0x1C | 1 in the indexed textures, 0 in the direct-colour ones; ≥ 2 with 4-bit pixels would set TEXMODE bit 8 (one palette per mip level). Does not control swizzling; flags bit 31 does (`FUN_000e9544`, below) |
 | 0x20 | palette format (3 = ABGR8888) |
 | 0x24 | palette offset (file) |
 | 0x28 | palette size |
 
-All 1,239 indexed textures are swizzled; the 3 direct-colour ones are not. 4-bit pixels are low nibble first.
+All 1,242 textures are swizzled, including the 3 direct-colour ones (flags bit 31, `FUN_000e9544`, test 90). 4-bit
+pixels are low nibble first.
 
 `FUN_000e9544` turns an entry into GE commands (read from the code, 2026-12-10):
 
@@ -171,6 +173,12 @@ All 1,239 indexed textures are swizzled; the 3 direct-colour ones are not. 4-bit
 
 Bits 0–1 are not read. +0x2C goes to the texture level (0xC8). All 1,242 entries have bit 31 set (counted in the
 files), also the three direct-colour ones: `SNB.amt` entry 2, `KYM/w25_pants.amt` entry 2 and `KRM.amt` entry 5.
+Read as swizzled, these three decode to smooth images (`SNB.amt` entry 2 is an atlas of Shinobu's dress, skin and
+donuts). Read as linear, they break into stripes or tiled bands (test 90). The mean per-channel difference between
+neighbouring pixels (out of 255) is 2.72 swizzled versus 13.43 linear for `SNB.amt`, 7.16 versus 28.67 for
+`w25_pants.amt` and 0.74 versus 1.06 for `KRM.amt` (test 90). Since test 90, the engine (`formats::textures`, unit
+test `direct_colour_texture_swizzled_by_flags`) and `amo_export.py` (`textures`) read the swizzle flag from bit 31.
+Before that, both read +0x1C and decoded the three direct-colour textures as linear.
 
 ## Checked
 
@@ -270,6 +278,4 @@ ID08074. The engine does not play this voice yet.
 
 ## Not yet known
 
-- Whether the three direct-colour textures are drawn as swizzled (their flags say so, the data was read as
-  linear). A live test: a game frame that shows one of them, against both decodings.
 - Particles: [particles.md](particles.md); motions: [motion-format.md](motion-format.md); cameras: [camera-format.md](camera-format.md).

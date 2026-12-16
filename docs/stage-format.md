@@ -97,8 +97,11 @@ camera-attached parts do not get it. A timed `STAGE_ROT_Y` sets the yaw back to 
 
 **Culling:** material flag bit 1 turns GE culling (`0x1D`) on; effect callbacks 5, 9 and 13 turn it off
 ([model-format.md](model-format.md#material-list-and-materials)). The cull direction (`0x9B`) is 0 for every
-ordinary draw; only the passes of `FUN_000270f0` use 1 (`FUN_000d7628`; read from the code). The engine draws
-without culling.
+ordinary draw; only the passes of `FUN_000270f0` use 1 (`FUN_000d7628`; read from the code). In the engine's view and
+projection, direction 0 culls faces that wind clockwise on screen (test 90). Every triangle of `CLS_FLOOR` (stage part
+15, `CLS.amb` entry 11, material flag bit 1 set) has its vertex-order normal along +y, so seen from above it winds
+counter-clockwise, and the floor is drawn in every test 90 game frame where it is in view (for example, KYM scene 114
+frame 54 and line 554 frame 96). The engine draws without culling.
 
 ## Camera ranges (`stage_data_<stage>.bin`), 1 record of 40 bytes
 
@@ -156,6 +159,4 @@ In the tutorial (stage 1, CLS, PPSSPP, 2026-12-02):
   NSN, NSP and SGT (1–6 each; test 82). Not yet compared with a game frame.
 - What HAV shows for `RANDOM_MOTION`'s preset 71: it is 3,128 bytes into a 512-byte heap block, past the 488-byte
   file (read from the code), so it depends on what the heap holds there.
-- Which on-screen winding the cull direction 0 removes. A live test: a game frame of a part whose material has
-  bit 1 set, against the engine drawn with each face culled.
 - Models and textures: [model-format.md](model-format.md); camera files: [camera-format.md](camera-format.md).

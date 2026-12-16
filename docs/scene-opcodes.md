@@ -71,7 +71,7 @@ partly inferred; **L** = guess. "Uses" = number of commands in the game's scenes
 | 31 | 5 | `CHAR_TINT` | a0 other side, a1–a3 RGB 0–255, a4 dur | In-game (KYM 60, RGB 0,0,0, dur −1): the actor turned into a black silhouette at once | M ✓ |
 | 32 | 225 | `SET_FORMATION` | a0 1 = normal, 2 = swapped | *side0*; actors to preset slots (x = ±5). Scenes usually re-place the actors right after, so the in-game test only showed a small shift | M |
 | 30 | 151 | `LOOK_AT` | a0 mode (0 off, 1 other's bone, 2 direction, 3 camera), a1 bone or numpad direction, a2 weight, a3 other side | moves the pupils: char+0x1E0/0x1E4 (±0.07 in u, ±0.06 in v, `FUN_00028a64`) become the eye material's UV offset through effect callback 6 (`FUN_00027f6c`; read from the code, 2026-12-10, [model-format.md](model-format.md)). The engine does not do this yet | M |
-| 16 | 560 | `FACE_SET` | a0 part (1 upper face + eyes, 2 mouth, 3 left hand, 4 right hand), a1 pattern, a2 let the motion's face keys change it again | swaps the part's mesh for variant (slot) a1 ([model-format.md](model-format.md#swappable-parts-faces-and-hands)); e.g. KAN scene 101 sets eye pattern 0→1→2→1→0 over frames 5–12, a blink. a2 goes to the part's key flag; parts 1 and 2 both write the upper face's (char+0xD4). In-game: Hanekawa's eye pattern 13 = closed smile, 0 = open | H ✓ (parts 3/4: H) |
+| 16 | 560 | `FACE_SET` | a0 part (1 upper face + eyes, 2 mouth, 3 left hand, 4 right hand), a1 pattern, a2 let the motion's face keys change it again | swaps the part's mesh for variant (slot) a1 ([model-format.md](model-format.md#swappable-parts-faces-and-hands)); e.g. KAN scene 101 sets eye pattern 0→1→2→1→0 over frames 5–12, a blink. a2 goes to the part's key flag; parts 1 and 2 both write the upper face's (char+0xD4). In-game: Hanekawa's eye pattern 13 = closed smile, 0 = open; in KYM scene 58, `FACE_SET(4, 2)` at frame 73 shows the pointing right hand at frame 96 (test 90) | H ✓ (part 3: H; part 4 seen) |
 | 3D | 19 | `FACE_SET_TABLE` | a0 side, a1 part, a2 table index, a3 flag | | H |
 | 38 | 0 | `AUTO_BLINK` | a0 enable, a1 animation id | switches the character's automatic blink on or off (FUN_00053338); the only thing that does ([model-format.md](model-format.md#automatic-blink-unused)) | H |
 
@@ -85,7 +85,7 @@ Orbit camera: eye, target, distance, pitch, yaw, roll, FOV (default 45).
 | 06 / 07 | 0 | `CAMERA_EYE` / `CAMERA_TARGET` | a0–a2 xyz, a3 dur, a4 relative | | H |
 | 21 | 218 | `CAMERA_EYE_REL` | a0–a2 offset, a3 frame, a4 mirror, a5 dur | relative to a character; a2 = distance | H ✓ |
 | 24 | 214 | `CAMERA_TARGET_REL` | as 21 | a1 = height | H ✓ |
-| 22 | 27 | `CAMERA_EYE_BONE` | a0–a2 offset, a3 other side, a4 attach point, a5 mirror, a6 blend frames, a7 follow frames | tracks a bone | H |
+| 22 | 27 | `CAMERA_EYE_BONE` | a0–a2 offset, a3 other side, a4 attach point, a5 mirror, a6 blend frames, a7 follow frames | tracks a bone; in KYM scene 62, opcodes 22 and 25 at frame 114 show KYM's eye in close-up at frame 135 (test 90) | H |
 | 25 | 28 | `CAMERA_TARGET_BONE` | as 22 | | H |
 | 08 | 0 | `CAMERA_FOV` | a0 FOV, a1 dur, a2 relative | | H |
 | 27 | 197 | `CAMERA_FOV2` | a0 FOV, a1 relative, a2 dur | arg order differs from 08. In-game (test 1): a0 is the FOV in degrees, stored at camera+0x80 (camera = `*(0x175270)` + 0x10) | H ✓ |
@@ -211,15 +211,19 @@ All 35 opcodes that the scene files use have run in-game.
 
 - **Effect confirmed (A/B or live state), 17:** 01, 16, 1A, 1D (mode, blend; 04 and 3C call the same motion
   function), 1E, 1F, 20, 21, 24, 27, 28, 2A, 2E, 39 (category, row, shots; live state), 3A, 3B, 3C (index).
-- **Effect seen with the file's arguments, 3:** 2C (particle cloud), 31 (black silhouette), 40 (stage
-  pictures).
-- **Ran with the file's arguments, effect not A/B-tested, 15:** 04, 0D, 0F, 1B, 22, 25, 2D, 30, 32, 3D,
-  3F, 42, 44, and the sprite classes 36/37 (consistent, see above).
+- **Effect seen with the file's arguments, 5:** 2C (particle cloud), 31 (black silhouette), 40 (stage
+  pictures), 22 and 25 (bone cameras: in KYM scene 62, both run at frame 114 and show KYM's eye in close-up at frame
+  135, test 90).
+- **Ran with the file's arguments, effect not A/B-tested, 13:** 04, 0D, 0F, 1B, 2D, 30, 32, 3D, 3F, 42,
+  44, and the sprite classes 36/37 (consistent, see above).
 - **Never run:** the opcodes with 0 uses.
 
 ## Not yet verified
 
-- The effects of the "ran, not A/B-tested" opcodes above (bone cameras, particles, look-at, face tables).
-- Face parts 3 and 4 of `FACE_SET` in-game (the code sets the left and right hand).
+- The effects of the "ran, not A/B-tested" opcodes above (particles, look-at, face tables), and an A/B test of the
+  bone cameras 22 and 25, which have only been seen with the files' arguments.
+- Part 3 of `FACE_SET` in-game is not yet verified (the code sets the left hand). Part 4 (the right hand) was seen
+  live: in KYM scene 58, `FACE_SET(4, 2)` at frame 73 shows the pointing hand at frame 96, matching the engine
+  (test 90).
 
 `tools/scripts/scene_dump.py` prints scenes with these names.

@@ -148,9 +148,10 @@ def textures(d):
     count, table = u32(d, 0x10, 2)
     out = {}
     for o in u32(d, table, count) if count > 1 else [u32(d, table)]:
-        tid, _, psm = u32(d, o, 3)
+        tid, flags, psm = u32(d, o, 3)
         w, h = struct.unpack_from("<2H", d, o + 0x10)
-        pix, _, swizzled, _, clut = u32(d, o + 0x14, 5)
+        pix, _, _, _, clut = u32(d, o + 0x14, 5)
+        swizzled = flags >> 31  # TEXMODE bit 0 (FUN_000e9544); +0x1C is 0 in the 3 direct-colour textures
         bpp = {3: 32, 4: 4, 5: 8}[psm]
         row = w * bpp // 8
         raw = np.frombuffer(d, np.uint8, row * h, pix)

@@ -8,8 +8,9 @@ the same name (its textures, the same `#AMT` format as the models' textures: [mo
 - Registry category 9 is the list of the `.ama` files, category 10 the list of the `.amt` files, in the same
   order ([file-system.md](file-system.md#the-file-registry-eboot)).
 - The battle screen's sprites (`menu` group, ID13659–ID13733, [battle-screen.md](battle-screen.md)) use the same
-  format; the bar, gauge and hand files (ID13707, ID13713, ID13711) were checked against the game (test 30,
-  2026-12-04). The other menu screens' sprites are not yet checked.
+  format. The bar, gauge and hand files (ID13707, ID13713, ID13711) were checked against the game (test 30,
+  2026-12-04). Menu pages captured in tests 84 and 89 were checked against `ama_dump.py` in test 90 (below); other
+  menu pages are not yet checked.
 
 `tools/scripts/ama_dump.py FILE.ama [ANIM FRAME OUT.png]` lists a file's animations (node tree, segment lengths,
 the textures each one uses) or renders one animation frame to a 480×272 PNG.
@@ -200,6 +201,27 @@ sprite.
 - The engine's `--scene KYM:71` holds the sprite on its start frame for frames 0–44 (0x36, 45 frames) and plays
   it from frame 45 (0x37), up to the pink 變 ("hen.") card. This agrees with the in-game class A/B test (test 10).
 - Not yet compared frame by frame with the game.
+
+2026-12-16 (test 90):
+
+- Captured game frames of KYM line 150 (KYM scene 71, `KYM/w12_hentai`) matched `--line KYM:150` at frames 1–9, 16,
+  23 and 37 (mean per-channel difference 12.4–20.2 out of 255, mostly the HUD). HTG countered at frame 45, so frames
+  45–150 are not yet compared.
+- Every menu page captured in tests 84 and 89 matched its `.ama` sprites drawn with `ama_dump.py` (`tree` and `draw`):
+  the logos (ID14125), the title and its choices (ID14157), the main menu (ID14197, ID14199, ID14201, ID14203 and the
+  button bar ID14131), the story list (ID14145, ID14147, ID14149, ID14151) and the dialog (ID14057, alone and over the
+  story list and main menu).
+- Across those menu comparisons, the mean difference was at most 0.78 per channel (out of 255; at most 0.67 across
+  channels), and at most 0.95 % of pixels differed by more than 8, with font text and button-bar icons masked.
+- Each page animation's own position keys placed it with no extra offset. Cursor bars and main-menu "new" marks sat on
+  their item's root (or the dialog's chosen row y), matching `FUN_0002b808`. Animated parts' frames (such as skylines,
+  cursor bars and "new" marks) were fitted to each capture. The dialog's whitening rectangle (0xC0FFFFFF) is drawn by
+  `FUN_0008a6dc`, so the test 90 comparison script added it under the button bar.
+- `ama_dump.py` clamps every texture at its edges. The main menu's skyline (clamp word 0) matched only after repeating
+  its 512-pixel-wide texture twice side by side, matching the game's texture wrap.
+- Not yet compared (no captures): the story animals (ID14147 animations 1–5), the other stories' skylines, the rank
+  stamps (ID14145 animations 13–18), the main menu's opened columns (ID14199 animations 10–58), the title's flash
+  (ID14157 animation 2), dialog kinds 8 and 9, and the other pages (character select, エクストラ, the net lobby).
 
 ## Not yet known
 
