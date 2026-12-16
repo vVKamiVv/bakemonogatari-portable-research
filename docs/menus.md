@@ -199,7 +199,12 @@ A page's buttons are slots of its vtable, 8 bytes apart, through the button-to-s
 →, +0x16C ↓, +0x174 ←, +0x17C △, +0x194 □, +0x19C L, +0x1A4 R, +0x1AC START, +0x1B4 ○, +0x1BC ✕. L is input code 14
 and R 15 ([battle-flow.md](battle-flow.md#specials)).
 
-Input reaches the pages' handlers 2 frames after the press, one press a frame (read). `DAT_0023f09c` holds the fresh
+Each update reads one pad sample (`FUN_000e7b78`, `FUN_000e7d20`, read). A press reaches the pages 2 updates after the
+pad sample that holds it: `FUN_000c2ec4` queues the button for update + 2 via `FUN_000c3140` (read). Test 89 checked
+this live on the main menu across 6 presses: ← appeared in the next update's pad sample (injected while paused at
+`FUN_000e7d20`), and the move tone played 2 updates later. In one update, the main menu's handler (`FUN_00097800`)
+runs two `if`/`else` chains: the first acts on at most one fresh press from `DAT_0023f09c`, and the second acts on
+at most one arrow from `DAT_0023f0a4` (read). `DAT_0023f09c` holds the fresh
 presses and `DAT_0023f0a4` the presses plus repeats: a held arrow repeats on frames 6, 9, 12… of the hold (checked
 live, test 84); other buttons do not repeat, and a held button does nothing on the other frames (read). The menus run at 30 Hz, one update
 every second vblank (read).
@@ -641,11 +646,15 @@ sprite texture whose key has clamp word 0 and clamps the others, as `FUN_000f74a
 the window, 2026-12-10). The engine does not draw the main menu's "new" marks or a wallpaper yet, nor the
 first-visit dialogs, and it does not play the navigator's voices or the dialog's voice 0x3A yet.
 
-The engine steps the pages 30 times a second, as the game's menus run. A held arrow repeats on frames 6, 9, 12…
-after its press, timed by the clock, as the game's cursor stepped in test 84 (not in the match's card choice:
-whether the game's repeats is not yet known).
-The engine acts on a key when it comes, without the game's 2-frame delay. The title's flash and the story list's
-titles' hold follow the timing read above.
+The engine steps the pages 30 times a second, as the game's menus run (read). The window queues every non-repeat key
+press and release and delivers it at the start of a redraw once 2/30 s have passed (`App::keys`, `App::deliver`). This
+matches the game's 2-update input delay in the menus and battle (`FUN_000c3140`, read; main menu live in test 89,
+battle in tests 73 and 88). Losing window focus drops all queued keys so no press is left without a matching release.
+Once delivered, an Esc that closes the window stops the redraw immediately without handling later queued keys or
+drawing another frame. A held arrow repeats in the menus on 30 Hz frames 6, 9, 12… after delivery, timed by the wall
+clock, as the game's cursor stepped in test 84. Arrow repeat is disabled on the match's card choice and the start
+screen; whether the game's card choice repeats is not yet known. The title's flash and the story list's titles' hold
+follow the timing read above.
 
 Checked in a window (tests 74–76 and 84), for what is drawn: test 74 matched the title's "press START button" screen
 within about 1 level, the idle main menu within 2–3 and the opened シングルモード within 2–5. Test 75 matched the idle

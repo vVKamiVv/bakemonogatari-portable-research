@@ -57,15 +57,6 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   test 47), and whether the program's window then takes focus. This needs a person at the desktop. Check:
   double-click the unzipped program with the two files beside it.
 
-## The window
-
-- **A narrow press sent early in the window.** Test 80 played a whole match in the window with wrong keys in combos
-  and in a race; a narrow press sent early and a wrong key in a wide window, as test 73 sent them in the game, were
-  not sent. Check: test 80's script with those two keys added.
-- **Input two frames late.** The game hands input to the pages two frames after it comes (read from the code); the
-  engine acts on a key when it comes. Test 84 counted a held arrow's steps (frames 0, 6, 9, 12…), not the delay.
-  Check: a key posted at a known frame in the test PPSSPP, and the frame the cursor moves.
-
 ## Battle rules
 
 Test 88 settled these checks: L and R, the race line after a won attack, a CPU's landed press, the cut-in

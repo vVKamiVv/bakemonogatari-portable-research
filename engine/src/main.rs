@@ -3176,6 +3176,9 @@ mod window {
         progress: menu::Progress,
         /// the arrow held, when, and how many times it has repeated
         arrow: Option<(KeyCode, Instant, u32)>,
+        /// keys pressed or released, with when, not yet handed on: the game hands input to its pages and the
+        /// battle 2 updates (2/30 s) after the pad sample that holds it (`FUN_000e7d20`; test 89)
+        keys: std::collections::VecDeque<(Instant, KeyCode, bool)>,
         /// Esc was pressed: the window closes
         exit: bool,
         /// the movie playing, the movie table's rows still to play, and what comes after them
@@ -3447,7 +3450,32 @@ mod window {
             self.reload();
         }
 
+        /// A key handed on 2 updates after it came, as the game's input reaches it (test 89); an arrow's repeats
+        /// count from then.
+        fn deliver(&mut self, k: KeyCode, down: bool) {
+            let arrow = matches!(
+                k,
+                KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
+            );
+            if arrow && down {
+                self.arrow = Some((k, Instant::now(), 0));
+            } else if self.arrow.is_some_and(|a| a.0 == k) {
+                self.arrow = None;
+            }
+            self.key(k, down);
+        }
+
         fn redraw(&mut self) {
+            while let Some(&(t, k, down)) = self.keys.front()
+                && t.elapsed().as_secs_f32() >= 2.0 / 30.0
+            {
+                self.keys.pop_front();
+                self.deliver(k, down);
+                // Esc: nothing more runs; the event loop ends after this redraw
+                if self.exit {
+                    return;
+                }
+            }
             // an arrow held repeats in the menus on the game's 30 Hz frames 6, 9, 12… after the press (`DAT_0023f0a4`,
             // press plus repeat; ○, ✕ and the rest do not repeat). shortcut: the match's card choice and the
             // engine's start screen do not repeat; whether the game's card choice does is not yet known
@@ -3682,6 +3710,8 @@ mod window {
                 WindowEvent::CloseRequested => el.exit(),
                 // keys released while the window is in the background are not seen
                 WindowEvent::Focused(false) => {
+                    // keys still queued would come with no release after them
+                    self.keys.clear();
                     self.arrow = None;
                     if let Some(l) = &mut self.live {
                         l.held = [false; 2];
@@ -3689,23 +3719,15 @@ mod window {
                 }
                 WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
                     if let PhysicalKey::Code(k) = event.physical_key {
-                        let down = event.state.is_pressed();
-                        let arrow = matches!(
-                            k,
-                            KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
-                        );
-                        if arrow && down {
-                            self.arrow = Some((k, Instant::now(), 0));
-                        } else if self.arrow.is_some_and(|a| a.0 == k) {
-                            self.arrow = None;
-                        }
-                        self.key(k, down);
-                        if self.exit {
-                            el.exit();
-                        }
+                        self.keys.push_back((Instant::now(), k, event.state.is_pressed()));
                     }
                 }
-                WindowEvent::RedrawRequested => self.redraw(),
+                WindowEvent::RedrawRequested => {
+                    self.redraw();
+                    if self.exit {
+                        el.exit();
+                    }
+                }
                 _ => {}
             }
         }
@@ -3730,6 +3752,7 @@ mod window {
             music: None,
             progress: menu::Progress::default(),
             arrow: None,
+            keys: Default::default(),
             exit: false,
             playing: None,
             movies: Default::default(),
