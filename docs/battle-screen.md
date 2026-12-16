@@ -161,21 +161,39 @@ When the player's card is played, `FUN_00075f50` only stores the lines. The hand
   (anim 0, frames 241–254) and the type icon 13 + 6 × type over frames 0–9: it flies from the hand.
 - State 10 (`FUN_00077b08`) waits for the fly-in to end, then plays the icon on over frames 10–64 and starts 属性
   (anim 46), the matchup (47–49) and 相性 (50) with above / below 100 (51 / 52), frames 0–54, as for the other side.
-  At exactly 100, anims 50 and 53 are hidden. So the banner starts 10 frames after the choice. In a combo, the next
-  play's card scene sends event 5 (`FUN_0003c5dc`) and state 7 (`FUN_0007689c`) does the same.
+  At exactly 100, anims 50 and 53 are hidden. In a combo, the next play's card scene sends event 5
+  (`FUN_0003c5dc`) and state 7 (`FUN_0007689c`) does the same.
 - State 0xB (`FUN_00075180`) waits for anim 46 to end.
 
-The type icons are held across scenes (read). Side 0's banner starts 10 frames after the choice ends (`FUN_000751b8`)
-and its card's scene starts 4 frames after the choice (a 2-frame sync, `FUN_000c3140`, then `FUN_000319e8`), so on
-frame 6 of the card's scene (read from the code, 2026-12-09; one link may make it 5), and the engine starts it there.
+**Side 0's banner, live** (test 91). In a free battle (KYM against HTG on 教室), the screen was captured about 5
+times a second. Each capture was tagged with the card scene player's frame counter (`player +0x10`), read just
+before and after the capture. Over 8 of side 0's card plays, the front card's type icon and text stayed at the
+hand's place until near frame 27 of the card's scene. The icon then flew to the centre over frames 0–9 of anim
+13 + 6 × type. In ID13711, frame 0 sits at the hand's place (47, 47) and frame 10 at (212, 47) (drawn from the
+file); the captures show the icon at both places. 属性 faded in from near frame 37, varying by about 3 frames
+between plays, and was fully shown by frames 44–53. Test 90's tutorial captures of KYM line 151 agree (checked in
+test 91): the icon is mid-flight on frame 36, and 属性 is shown by frame 55.
 
-In the game it shows, for example, 石 and 紙 with "属性: ✕" and "相性: ○" (**checked**: it appears after a card; its
-frames are not yet compared). **Checked** (test 36): side 1's parts sit where the `.ama` file puts them, as in a
-game frame. The engine draws the attacker's banner (side 0's or side 1's set) during its card or
-combo scene, side 1's from the scene's start and side 0's from its frame 6.
+So side 0's fly-in starts near scene frame 27 and 属性 near frame 37 (test 91). An earlier reading of the code
+(2026-12-09) put the banner's start on scene frame 6. That reading had the banner (属性 and the icon's play-on)
+start 10 frames after the choice ends, when the fly-in in `FUN_000751b8` is over, and the card's scene start 4
+frames after the choice, through a 2-frame sync in `FUN_000c3140` and then `FUN_000319e8`. What causes the wait
+before the fly-in is not yet known.
+
+The engine starts side 0's fly-in on scene frame 27 and its 属性 and 相性 parts on frame 37 (`engine/src/hud.rs`).
+In test 91, a re-render of `--battle 0:0 --seed 1 --out` placed the type icons and the 属性 row where test 90's
+frames 36 and 55 of line 151 show them. The engine does not keep the hand's front card shown before the fly-in. As
+a shortcut, it also times a combo's next line as a card; event 5 in `FUN_0007689c` has not been checked live.
+
+In the game the banner shows, for example, 鋏 and 石 with "属性: ✕" (test 90's tutorial capture of KYM line 151,
+frame 55). **Checked** (test 36): side 1's parts sit where the `.ama` file puts them, as in a game frame. Side 1's
+banner reads "○:属性" right of centre, under its icon at (268, 47) (drawn from ID13711; test 91's captures show it
+there). The engine draws the attacker's banner (side 0's or side 1's set) during its card or combo scene: side 1's from the scene's start and
+side 0's as above (`engine/src/hud.rs`).
 
 **When the banners and type icons hide** (read from the code, 2026-12-10). A part played once stops on its last
-frame and stays shown; the 属性 and 相性 parts are clear there by their own fade, but the type icons stay visible.
+frame and stays shown. The 属性 and 相性 parts are clear on their last frame by their own fade, and side 0's type
+icon fades out on its last frames (drawn from ID13711, test 91), but side 1's type icon stays visible.
 Every call that hides them:
 
 | Call | When | What it hides |
@@ -186,11 +204,17 @@ Every call that hides them:
 | `FUN_00075f50` | side 1's next card, or side 1 with no card | 14 / 20 / 26 (side 1's last icon), before the new one starts; at exactly 100, 58 and 61 |
 | states 7–10 and 0xF (`FUN_0007689c` … `FUN_00078958`) | side 0's banner | at exactly 100, 50 and 53; state 0xF on event 6 hides 13 / 19 / 25 before starting the next icon |
 
-So side 1's icon (frame 48) stays until side 1's next card or the round's start, and side 0's (frame 64) until
-side 0's next choice or the round's start. The HUD switch (↑, save +0x11E0; `FUN_0003b590` → `FUN_0006a104`) sets
-the hidden flag of the name plates, gauges, bar-tip icon and bar only, not of the hand, so it leaves the banners
-shown. The engine draws each banner during its card or combo scene only; it does not hold the icons across scenes
-yet.
+So side 1's icon stays on its frame 48, which is fully opaque in ID13711 (drawn from the file), until side 1's next
+card or the round's start (read from the code). Side 0's icon fades on its
+last frames, from alpha 0.8 on frame 61 to 0.2 on frame 64, its last (drawn from ID13711, test 91). **Checked** live (test
+91): side 1's last icon stays visible beside side 0's icon through side 0's next card scene and the choice after
+it. Side 0's icon was gone by frame 90 of its own scene. If its animation ran one frame per scene frame from scene
+frame 27, frame 90 would still show it faintly (anim frame 63, alpha 0.4). Why it was gone is not yet known. The
+HUD switch (↑, save +0x11E0; `FUN_0003b590` → `FUN_0006a104`) sets the hidden flag
+of the name plates, gauges, bar-tip icon, and bar only, not of the hand, so it leaves the banners shown (read from
+the code). The engine draws each banner during its card or combo scene. It keeps side 1's last type icon on frame
+48 in every later scene until side 1's next card or the round's start (`hud::Fx::held`, test 91). Unlike the game
+(`FUN_00075f50`), the engine does not hide that icon when side 1 plays no card.
 
 ## Other widgets (read)
 
@@ -200,7 +224,13 @@ yet.
   live in test 53; the engine plays it). Other battles start at the round's title. These animations are shown, not played (`FUN_00070e94` only counts down), so each stays on its
   frame 0, a full-screen colour card. **Checked** (tests 34 and 85): shot 42 of test 30 is the olive 壹試合目 card with
   the letterbox, and test 85 matched the 貳試合目 card (mean 0.39 levels), as the engine draws them. The engine draws the title, then 開始, over the first 60 frames of each
-  round's start line; it does not draw the free battle's "×".
+  round's start line; it does not draw the free battle's "×". **Checked** live (test 91): a free battle starts with
+  both characters' intro scenes. Next come "×" (吸血鬼 koyomi vamp. × 蟹 hitagi crab.) for about 0.9 s, 壹試合目 for
+  about 0.8 s, and 開始 for about 1.3 s, followed by rock-paper-scissors. ID13709's anims 0 and 5 draw the × mark
+  and the card's colour; the two titles come from the player cards (`FUN_000710c0`, read from the code). Drawn from
+  the file, anims 0 and 5 differ from the "×" capture by a mean of 4.3 levels over the frame, and the only pixels
+  more than 16 levels apart (3 % of the frame) are the two titles (test 91). Anims 4 and 5 drawn on frame 0 match
+  test 90's capture of 開始 to a mean difference of 0.002 levels (drawn from the file, test 91).
   The steps (read from the code, 2026-12-10): `FUN_000710c0` is given the round (battle +0x2C) and a flag for a
   battle with a chapter or other-battle number. Without the flag it shows anim 0, anim 5 and the two player cards
   (anim 2 and 3 of their files) and counts 30 (state 1); with it, it starts at the round's card. The round's card is
@@ -360,7 +390,8 @@ yet.
 - **Match end** (`FUN_00035a84`): 壹 / 貳 or 敵 by the winner, with 勝者.
 - **Rock-paper-scissors** (ID13705, HUD widget +0x20, made by `FUN_00069558` once the file is loaded; read from the
   code and the file, 2026-12-10). It decides who attacks first in a free battle (setup words 7 and 8 both −1); none
-  of the 28 setups in the EBOOT is one, but フリー対戦モード starts one (test 87; the widget not captured). Its anims:
+  of the 28 setups in the EBOOT is one, but フリー対戦モード starts one (test 87). Tests 90 and 91 captured this
+  widget live; see the check after the flow. Its anims:
 
   | Anim | What it is |
   |---|---|
@@ -397,12 +428,21 @@ yet.
      from step 1. The 20th draw shows anim 19 for 30 frames and ends the battle (`FUN_0003240c`). Otherwise the
      widget waits 30 frames and is done (state 8); case 0xD hides and frees it (`FUN_000695f4`).
 
+  **Checked** live (tests 90 and 91). Anim 17 of ID13705 loops over frames 11–109 without moving, so its frames 11,
+  13, 16 and 18 each gave the same fit. Drawn on those frames, it matches test 90's capture of the four choices over
+  HTG to a mean difference of 0.30 levels across the 4,703 pixels it covers opaquely (drawn from the file, test 91).
+  Test 91 saw the flow in order: anim 17 over each character's
+  scene after 開始, then the green 拳遊ビ card (anim 1) with 壹 / 敵 (anim 14) and the choices. Side 0 made no choice
+  and got "…" (anim 8). Side 1's 紙 came in from the right with the 先攻 ring (anim 16), followed by 不戰勝 (anim 2)
+  (test 91).
+
   The engine does not draw it; it has no free battles.
 
 ## Not yet known
 
+- What delays side 0's type-icon fly-in until near scene frame 27 is not yet known (test 91; `FUN_000751b8` was read
+  from the code as starting a 10-frame fly-in right after the choice). Check: set pausing breakpoints past the first
+  instruction of `FUN_000751b8` and `FUN_000749f4`, and read the card scene's frame (`player +0x10`) at each stop.
 - Whether the subtitle's rows sit 26 pixels apart and centred (fitted, test 33) or 28.7 apart and left-aligned in a
   centred block (read from the code). Check: in test 30's shot 6, whether the two rows share their left edge or
   their centre; or read the items' positions live at 0x00024B28 in `FUN_00024088`.
-- The rock-paper-scissors widget against the game: test 87 played a free battle from フリー対戦モード, but the
-  widget was not captured.

@@ -84,24 +84,30 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
 
 ## Battle screen
 
-- **Side 0's matchup banner, against a game frame.** Read from the code (2026-12-09), side 0's banner starts on its
-  card scene's frame 6, and the engine draws it so; test 36 compared only side 1's banner with a game frame, and test
-  85's breakpoint on `FUN_00077b08` did not fire ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Check:
-  screenshots of side 0's card scene in the test PPSSPP compared with `--battle 0:0 --out` at the same scene frames.
-- **The banners' frames.** The banner parts' fades over time are not compared (test 36). The type icons are held
-  across scenes until side 0's next choice ends, side 1's next card or the round's start (read from the code,
-  2026-12-10, [battle-screen.md](battle-screen.md)); the engine does not hold them yet. Check: screenshots every few frames through a card scene, as test 37 took them.
+- **What delays side 0's fly-in.** In live play (test 91, 8 plays in a free battle), side 0's type icon leaves the
+  hand near frame 27 of its card's scene, and 属性 starts near frame 37. Until then, the hand's front card and its
+  text stay shown (test 91). Read from the code, `FUN_000751b8` starts a 10-frame fly-in right after the choice.
+  What causes the wait before the fly-in is not yet known. The engine starts the fly-in on frame 27 and does not keep
+  the front card shown ([battle-screen.md](battle-screen.md#hand-cards-id13711), test 91). Check: set pausing
+  breakpoints past the first instruction of `FUN_000751b8` and the hand's state machine `FUN_000749f4`, and read the
+  card scene's frame (`player +0x10`) at each stop.
+- **The banners' frames.** The banner parts' fades were captured only every 5 frames or so: 属性 fades in over about
+  10 frames from near frame 37 (test 91). The game hides side 1's held icon when side 1 plays no card
+  (`FUN_00075f50`, read from the code), while the engine keeps it (`hud::Fx::held`, test 91). Side 0's combo
+  next-line banner (event 5, `FUN_0007689c`) has not been checked live; the engine times it as a card (test 91).
+  Side 0's icon was gone by frame 90 of its scene (test 91). If its animation ran one frame per scene frame from
+  scene frame 27, frame 90 would still show it faintly (anim frame 63, alpha 0.4; drawn from ID13711), and the
+  engine draws it so. Why it was gone is not yet known. Check: capture every frame through a card
+  scene, a combo's next line, and a CPU turn with no card.
 - **The bar-tip icon and the gauges' anims, against game frames.** The icon's states and their anims, and the
   gauges' anims at 250, 500 and 1000, are read from the code and drawn by the engine since 2026-12-09
   ([battle-screen.md](battle-screen.md#bar)); test 85's `--out` render shows them (the icon's anims, a full gauge's
   burst). Not compared with a game frame. Check: screenshots of the icon after a push and with a full gauge in the
   test PPSSPP, compared with `--out`.
-- **The round title's other cards.** Tests 34 and 85 compared the 壹試合目 and 貳試合目 cards (mean difference
-  0.39 levels for 貳); the 開始 card (anim 4) that follows and round 3's are not compared. 開始 stays shown until
-  `FUN_00043398` case 4 finds the title done (`FUN_000694c0`; read from the code, 2026-12-10); the engine ends it at
-  frame 60. The free battle's × intro is reached through フリー対戦モード (test 87; none of the 28 EBOOT setups
-  is a free battle), not captured. Check: screenshots of 開始 (anim 4), round 3's start and a free battle's round
-  title compared with `--out`.
+- **Round 3's title.** Game captures of the 壹試合目 and 貳試合目 cards (tests 34 and 85), 開始 with the letterbox
+  (test 91), and the free battle's "×" over the pixels covered by anims 0 and 5 (test 91; the two titles come from
+  the player cards, read from the code) match the sprite files. Round 3's 參試合目 card has not been compared with a
+  game capture. Check: compare a screenshot of round 3's start with `--out`.
 - **The combo counter's play-in and side 1.** The digits' 20-frame play-in is not compared frame by frame, and side
   1's counter, drawn 300 pixels to the right, is checked by eye in the engine only (test 37). Check: screenshots
   during a CPU combo (seen live in test 66) compared with `--out`.
@@ -115,19 +121,13 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
   code); the engine draws them so since test 81 (`hud::View::carried`). Not compared with a game frame (test 39
   could not see anim 19: the scene turns white there). Check: test 73's breakpoint on `FUN_00030efc` with screenshots
   on the frames after a landed narrow press, compared with `--out`.
-- **The battle's result pages.** After a match the game shows page 0xF (time, awards, rank), then by the battle
-  page 0x10 (a chapter's result), page 24 after the tutorial, and 0x12 (the clear card, with voices), then the save;
-  the pages' states, files, tones and the rank's formula are read from the code (2026-12-09,
-  [menus.md](menus.md#after-a-story-battle)), and since 2026-12-10 also the thinking time, the award lines and the
-  coin count at save +0x707C ([battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)). Between rounds, test 85 saw the round's
-  result card (壹試合目 勝利 with 敵) and then the PSP's own save dialog offering リプレイデータ (replay data); the
-  replay is offered after every round, except in the tutorial or when nothing was recorded (read from the code,
-  2026-12-10). The engine shows its own 勝利 / 敗北 instead of all of these. Anim 2 is 可: test 88 won the tutorial
-  match as a normal battle at rank 2 (it added 2 coins) and saw 可. Which stamp anims 3–5 draw is not yet known.
-  Check: draw ID14139's anims 3–5.
-- **Rock-paper-scissors, live.** The widget (ID13705) is read from the code (2026-12-10,
-  [battle-screen.md](battle-screen.md)); only a free battle loads it, and フリー対戦モード starts one (test 87).
-  Check: start a free battle in the test PPSSPP and capture the widget.
+- **The battle's result pages.** After a match, the game shows page 0xF (time, awards, verdict stamp, and coins).
+  Depending on the battle, it then shows page 0x10, page 24 after the tutorial, and page 0x12, followed by the save
+  (read from the code; [menus.md](menus.md#after-a-story-battle),
+  [battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)). The stamps (ID14141 anims 0x43–0x47: 可, 良, 優,
+  秀, 不可) and the coins (ID14139 anims 1–5: +0, +2, +3, +5, +10) were drawn from the files (test 91). Live, test 66
+  saw the loss stamp (recorded as 否; it is 不可) and test 88 saw 可. The engine shows its own 勝利 / 敗北 instead. The pages' timing has not been compared with
+  the game. Check: capture page 0xF after a won match and after a lost match.
 
 ## Font
 
@@ -304,9 +304,8 @@ list held were read from the code on 2026-12-10; what is left:
   ([audio-format.md](audio-format.md#not-yet-known), [testing.md](testing.md)).
 - Lighting: the classroom wall about 7 % brighter at scene frames 71–120 ([lighting.md](lighting.md#not-yet-known)).
 - Stages: what HAV shows for preset 71 ([stage-format.md](stage-format.md#not-yet-known)).
-- Battle: the system lines with no reader, the rank stamps' glyphs for anims 3–5
-  ([battle-flow.md](battle-flow.md#not-yet-known)).
-- Battle screen and font: the subtitle's row layout
+- Battle: the system lines with no reader ([battle-flow.md](battle-flow.md#not-yet-known)).
+- Battle screen and font: the subtitle's row layout, what delays side 0's fly-in
   ([battle-screen.md](battle-screen.md#not-yet-known), [font-format.md](font-format.md)).
 - Talk lines: which screen shows the id list built from field +0x7A ([talk-lines.md](talk-lines.md#not-yet-known)).
 - Particles: the first and last frames of an effect, the colour rounding, the unread fields

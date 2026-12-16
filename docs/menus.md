@@ -552,8 +552,13 @@ the frames after 次へ would show it. The engine shows its own 勝利 / 敗北 
   rank. Each step waits 31 updates: the awards (group 1 texts 270+, 割り込みに成功！ …) play in one by one with tone
   0x23; the time counts up over 30 frames with tone 0x24 on each seconds change; then the verdict (rank 2–5 or a
   loss, each its anim, navigator voice (rank 5 0x40, 4 0x41, 3 0x42, 2 0x43, a loss 0x44, `FUN_000a47f0`; read
-  2026-12-10) and tone 0x26–0x2A); then the stamp (ID14139, frames 0–75: 否 for a loss,
-  else the rank, adding 2 / 3 / 5 / 10 to save +0x707C). ○ ends it with tone 1, or cuts a wait short.
+  2026-12-10) and tone 0x26–0x2A). The verdict shows a stamp from ID14141: anims 0x43–0x46 are 可, 良, 優 and 秀 for
+  ranks 2–5, and anim 0x47 is 不可 for a loss (drawn from the file, test 91). Of the page's fixed files, only ID14141
+  has animations past 0x42: it has 85, ID14137 has 4 and ID14139 has 6 (drawn from the files, test 91). Next come
+  the coins (ID14139 anims 1–5, `FUN_000a3320`): "+0" for a loss, and "+2", "+3", "+5" or "+10" for ranks 2–5. Each
+  rises 27 pixels over frames 0–75, from y 257 to y 230 in the file's own coordinates (drawn from the file, test
+  91). Those coin gains are added to save +0x707C (read from the code). ○ ends the page with tone 1, or
+  cuts a wait short (read from the code).
 - **The rank** (`FUN_0002f3f8`): 5 in the tutorial, 1 for a loss; else time points (under 150 frames 1000, then 100
   less per 150 frames, 900 or more 0), plus bonuses for the award bits (50, 50, 300, 400, 1000, 500) and the top
   combo (2 → 100, +50 a step, 10–15 → 500); 1300 or more → 5, 700 → 4, 300 → 3, else 2. The award bits are set
@@ -604,7 +609,7 @@ from the code, 2026-12-10; defaults from `FUN_0002e944`, the new game's):
 | +0x11F0 | wallpaper (0–11, 12 none) | 12 |
 | +0x11F4, +0x11F8 | custom soundtrack on, and its 37 words | 0 |
 | +0x6078 | the flags, 1,024 words of 16 bits ([the "new" marks](#the-new-marks)) | 0 |
-| +0x7078, +0x707C, +0x7080 | +0x707C gets the stamps' 2 / 3 / 5 / 10 points (page 0xF) | 0 |
+| +0x7078, +0x707C, +0x7080 | +0x707C gets the result page's 2 / 3 / 5 / 10 coins (page 0xF) | 0 |
 
 The engine does not read or write saves yet.
 

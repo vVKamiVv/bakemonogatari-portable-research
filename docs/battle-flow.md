@@ -758,12 +758,16 @@ What the result pages show (read from the code, 2026-12-10):
 | 6–19 | 貮連撃 … 拾伍連撃 (276–289) | the round's longest combo, 2 to 15 lines (+0x98, the most of `FUN_0003d480`); the page shows only the longest |
 
 - **The verdict** (`FUN_000a47f0`; anim, voice, tone): rank 2 0x43, 0x43, 0x26; rank 3 0x44, 0x42, 0x27; rank 4
-  0x45, 0x41, 0x28; rank 5 0x46, 0x40, 0x2A; a loss 0x47, 0x44, 0x29.
-- **The stamp** (`FUN_000a3320`, ID14139): anim 1 for a loss (test 66 saw 否), anims 2–5 for ranks 2–5. Ranks 2–5
-  add 2, 3, 5 and 10 to the save's +0x707C, at most 9999. Anim 2 is 可 (test 88). That test won the tutorial match
-  played as a normal battle (setup +0x28 cleared, so the rank was not the tutorial's fixed rank 5). The stamp 可
-  showed as the coin count went from ×0000 to ×0002, which is rank 2's gain. Which stamp anims 3–5 draw is not yet
-  known.
+  0x45, 0x41, 0x28; rank 5 0x46, 0x40, 0x2A; a loss 0x47, 0x44, 0x29. These animations are in ID14141 and draw
+  the verdict stamps: 0x43 可 (red), 0x44 良 (orange), 0x45 優 (silver), 0x46 秀 (gold) and 0x47 不可 (blue) (drawn
+  from the file, test 91). Of the page's fixed files, only ID14141 has animations past 0x42: it has 85, ID14137 has
+  4 and ID14139 has 6 (drawn from the files, test 91). The 可 stamp seen on a rank 2 win (test 88) and the loss
+  stamp seen in test 66 are these animations (test 91).
+- **The coins** (`FUN_000a3320`, ID14139): anim 1 plays for a loss, and anims 2–5 play for ranks 2–5 (read from the
+  code). Each animation draws a small "+0", "+2", "+3", "+5" or "+10". Over frames 0–75 it fades in and out and
+  rises 27 pixels, from y 257 to y 230 in the file's own coordinates (drawn from the file, test 91). Ranks 2–5 add
+  2, 3, 5 and 10 to save +0x707C, up to 9999 (read from the code). In test 88, the coin count rose from ×0000 to
+  ×0002 on a rank 2 win with the 可 stamp.
 - **The coin count** ×0000 on page 0xF is that save +0x707C (`FUN_000a4db4`). Nothing else reads it but a copy and
   restore in the Shinobu viewer's sequence (`FUN_00062f38`, `FUN_00062f94`); nothing spends it.
 
@@ -882,7 +886,7 @@ A whole match, live (PPSSPP, 2026-12-05, test 66; decks rewritten per round): TU
 TUB round 3 (line 413 pushed the bar from 204 to −1000, which only rule 10's 4000 explains). Setup +0x128 became
 [1, 0, 1], the rounds won 1 / 2, battle +0x2C 3, +0x4DC 1 and +0x4E0 7, and the battle went to state 0x14 (idle,
 while phases 5 and 6 run: [Between rounds](#between-rounds)). The result screen then showed
-結果發表, a 否 stamp for KYM's loss, 思考時間 0:19, 割り込みに成功！, the battle's name and a coin count ×0000.
+結果發表, the loss stamp (recorded as 否 in test 66; drawn from the file in test 91, it is ID14141 anim 0x47, 不可), 思考時間 0:19, 割り込みに成功！, the battle's name and a coin count ×0000.
 
 The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same bar and gauges in a unit test.
 `kamimashita_engine --battle 0:0` deals the tutorial's decks and gives the traced hands and gauge gains.
@@ -890,7 +894,5 @@ The engine's rules (`engine/src/battle.rs`) replay these 20 cards to the same ba
 ## Not yet known
 
 - How `SDGAME.BIN` is encrypted and laid out.
-- Which stamp each of ID14139's anims 3–5 draws (anim 2 is 可, test 88): drawing the anims, or a live match won at
-  each rank, would settle it.
 - What lines 15–17 and 22 of every character, and line 43 of all but KYM, are for: no reader was found in the code,
   and read watches on KYM's and TUB's copies saw no reads through a whole tutorial match (test 88).

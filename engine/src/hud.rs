@@ -69,6 +69,9 @@ pub struct Fx {
     pub gauge: [Option<(usize, f32)>; 2],
     /// frames since 割込 (the prompt's anim 49) started
     pub cut: Option<f32>,
+    /// side 1's last card type: its icon stays on its last frame until side 1's next card (FUN_00075f50) or the
+    /// round's start (FUN_000743bc); test 91 saw it through side 0's next scenes
+    pub held: Option<i16>,
 }
 
 /// The bar-tip icon's widget (FUN_0006eccc; its state at +0x10): what it plays and frames since it started, and
@@ -106,7 +109,8 @@ impl Shown {
                 round: true,
                 // tones stepped but not yet taken still play
                 tones: std::mem::take(&mut self.tones),
-                // the next round's start resets the icon (FUN_00043398 case 3 -> FUN_0006e478)
+                // the next round's start resets the icon (FUN_00043398 case 3 -> FUN_0006e478) and drops side 1's
+                // held type icon (FUN_000743bc)
                 ..Default::default()
             };
             // its first step() counts the idle anim to frame 0
@@ -126,6 +130,10 @@ impl Shown {
             }
             // a cut belongs to the scene it was set with (cut_at follows set)
             (self.target, self.round, self.frame, self.cut) = (m, false, 0, None);
+        }
+        // shortcut: side 1 playing no card hides its icon in the game (FUN_00075f50); here it stays
+        if let Some(b) = banner.filter(|b| b.side == 1 && (0..=2).contains(&b.kind)) {
+            self.fx.held = Some(b.kind);
         }
         // FUN_0003c5dc: a combo line with a next line queued plays 23 as it starts, either side (test 55)
         if banner.is_some_and(|b| b.next) {
@@ -687,30 +695,40 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     // out). Side 1's: the type icon (anim 14 + 6 × type, frames 0–48), 属性 (54) with ○ / ✕ / △ (55–57) and 相性
     // (58) with above / below 100 (59 / 60), frames 0–54; at exactly 100 相性 is hidden. Side 0's are the same
     // parts on the left: icon 13 + 6 × type and anims 46–52 (FUN_0007689c / FUN_00077b08).
-    // Side 0's starts 10 frames after its choice ends, when the icon's fly-in (FUN_000751b8) is over: the card's
-    // scene starts 4 frames after the choice (its 2-frame sync, FUN_000c3140, then FUN_000319e8), so on scene frame
-    // 6 (read from the code; one link may make it 5)
+    // Side 0's icon flies in from the hand over its frames 0–9 (FUN_000751b8) and plays on over 10–64, which
+    // starts the other parts. In a free battle (test 91, 8 plays) the fly-in started near scene frame 27 and 属性
+    // near 37, give or take 3; the code's wait before the fly-in is not yet known.
+    // shortcut: a combo's next line starts side 0's parts through event 5 (FUN_0007689c), not checked live; it is
+    // timed as a card here
+    const SIDE0_FLY: f32 = 27.0;
     let banner = v.banner.and_then(|(b, t)| match b.side {
-        0 => (t >= 6.0).then_some((b, t - 6.0)),
+        0 => (t >= SIDE0_FLY).then_some((b, t - SIDE0_FLY)),
         _ => Some((b, t)),
     });
     if let Some((b, t)) = banner {
-        // FUN_0006ba64's end frame is exclusive. Side 0's icon flew in over frames 0-9 as the choice ended
-        // (FUN_000751b8); its banner (FUN_0007689c) plays it on from frame 10 to 0x41.
-        let (icon, start, end, base) = if b.side == 0 {
-            (13, 10.0, 64.0, 46)
+        // FUN_0006ba64's end frame is exclusive
+        let (icon, end, parts, base) = if b.side == 0 {
+            (13, 64.0, t - 10.0, 46)
         } else {
-            (14, 0.0, 48.0, 54)
+            (14, 48.0, t, 54)
         };
         if let Ok(k @ 0..=2) = usize::try_from(b.kind) {
-            out.push(item(CARDS, icon + 6 * k, (start + t).min(end)));
+            out.push(item(CARDS, icon + 6 * k, t.min(end)));
         }
-        let f = t.min(54.0);
-        out.push(item(CARDS, base, f));
-        out.push(item(CARDS, base + 1 + b.matchup.min(2), f));
-        if b.pct != 100 {
-            out.push(item(CARDS, base + 4, f));
-            out.push(item(CARDS, base + if b.pct > 100 { 5 } else { 6 }, f));
+        if parts >= 0.0 {
+            let f = parts.min(54.0);
+            out.push(item(CARDS, base, f));
+            out.push(item(CARDS, base + 1 + b.matchup.min(2), f));
+            if b.pct != 100 {
+                out.push(item(CARDS, base + 4, f));
+                out.push(item(CARDS, base + if b.pct > 100 { 5 } else { 6 }, f));
+            }
+        }
+    }
+    // side 1's last icon, held on its last frame through the scenes that are not its own card's
+    if let Ok(k @ 0..=2) = usize::try_from(v.fx.held.unwrap_or(-1)) {
+        if !v.banner.is_some_and(|(b, _)| b.side == 1) {
+            out.push(item(CARDS, 14 + 6 * k, 48.0));
         }
     }
     // the bar-tip icon: anims 1.. drawn at anim 0's node, which the bar's frame moves (FUN_0006eccc)
@@ -1179,6 +1197,64 @@ mod tests {
         assert_eq!(card_column("あい\nうえ"), "あいうえ");
         assert_eq!(card_column(&"字".repeat(13)), "字".repeat(13));
         assert_eq!(card_column(&"字".repeat(14)), "字".repeat(13) + "…");
+    }
+
+    #[test]
+    fn side0_banner_and_held_icon() {
+        let card = |side, kind| Banner {
+            side,
+            kind,
+            matchup: 0,
+            pct: 100,
+            combo: 0,
+            next: false,
+            cut_in: false,
+        };
+        let mut s = Shown::default();
+        s.set(Meters::default(), true, None);
+        s.set(Meters::default(), false, Some(&card(1, 2)));
+        let cards = |s: &Shown, b: Option<Banner>, t| {
+            let v = View {
+                fx: s.fx(),
+                meters: Meters::default(),
+                under: [0; 2],
+                chr: 9,
+                hand: None,
+                subtitle: false,
+                round: None,
+                banner: b.map(|b| (b, t)),
+                prompt: None,
+                carried: None,
+                t: 0.0,
+            };
+            let it = items(&v, |_, _, _, _| [0.0; 2]);
+            it.iter()
+                .filter(|i| i.file == CARDS)
+                .map(|i| (i.anim, i.frame))
+                .collect::<Vec<_>>()
+        };
+        // side 1's own card draws its icon (26, 紙) once, not the held copy too
+        assert_eq!(cards(&s, Some(card(1, 2)), 60.0)[0], (26, 48.0));
+        assert_eq!(
+            cards(&s, Some(card(1, 2)), 60.0)
+                .iter()
+                .filter(|i| i.0 == 26)
+                .count(),
+            1
+        );
+        // side 0's card (13, 石): nothing of its own before frame 27, then the fly-in, then 属性 (46) at 37;
+        // side 1's 紙 held throughout
+        assert_eq!(cards(&s, Some(card(0, 0)), 20.0), [(26, 48.0)]);
+        assert_eq!(cards(&s, Some(card(0, 0)), 30.0), [(13, 3.0), (26, 48.0)]);
+        assert_eq!(
+            cards(&s, Some(card(0, 0)), 40.0),
+            [(13, 13.0), (46, 3.0), (47, 3.0), (26, 48.0)]
+        );
+        // a scene with no card (a reply, the choice) shows only the held icon
+        assert_eq!(cards(&s, None, 5.0), [(26, 48.0)]);
+        // the round's start drops it
+        s.set(Meters::default(), true, None);
+        assert_eq!(cards(&s, Some(card(0, 0)), 20.0), []);
     }
 
     #[test]
