@@ -517,10 +517,19 @@ fn item(file: u32, anim: usize, frame: f32) -> Item {
     }
 }
 
+/// shortcut: the game draws a subtitle once the font has drawn each of its rows (FUN_00021628 waits on
+/// FUN_00021ee8), 8–14 frames into the line in the test PPSSPP (test 92); a fixed frame here, until the font
+/// renderer's pace is read
+pub const SUBTITLE_SHOWS: f32 = 12.0;
+
 /// The subtitle's page `frames` into its line (FUN_00022320 splits, FUN_000214b0 turns the pages): the text splits
-/// at every second line break into at most 3 pages (the rest is dropped); each page but the last shows for `time`
-/// frames (line +0x0A, 12 when 0 or less) and one more, as the counter must pass it.
+/// at every second line break into at most 3 pages (the rest is dropped); each page but the last shows until the
+/// page counter passes `time` (line +0x0A, 12 when 0 or less). The counter runs 2 ahead of the line's scene frame
+/// (test 92). Nothing shows before `SUBTITLE_SHOWS`.
 pub fn subtitle_page(text: &str, frames: f32, time: i16) -> &str {
+    if frames < SUBTITLE_SHOWS {
+        return "";
+    }
     let (mut pages, mut start, mut breaks) = (vec![], 0, 0);
     for (i, c) in text.char_indices() {
         if c == '\n' {
@@ -538,7 +547,7 @@ pub fn subtitle_page(text: &str, frames: f32, time: i16) -> &str {
         pages.push(&text[start..]);
     }
     let time = if time <= 0 { 12.0 } else { time as f32 };
-    let page = (frames.max(0.0) / (time + 1.0)) as usize;
+    let page = ((frames + 2.0) / (time + 1.0)) as usize;
     pages
         .get(page.min(pages.len().saturating_sub(1)))
         .copied()
@@ -1180,16 +1189,20 @@ mod tests {
     #[test]
     fn subtitle_pages() {
         let t = "a\nb\nc\nd\ne";
-        assert_eq!(subtitle_page(t, 0.0, 10), "a\nb");
-        assert_eq!(subtitle_page(t, 10.0, 10), "a\nb");
-        assert_eq!(subtitle_page(t, 11.0, 10), "c\nd");
-        assert_eq!(subtitle_page(t, 500.0, 10), "e");
+        // hidden until frame 12; the counter (frame + 2) must pass the page time
+        assert_eq!(subtitle_page(t, 11.0, 20), "");
+        assert_eq!(subtitle_page(t, 12.0, 20), "a\nb");
+        assert_eq!(subtitle_page(t, 18.0, 20), "a\nb");
+        assert_eq!(subtitle_page(t, 19.0, 20), "c\nd");
+        assert_eq!(subtitle_page(t, 500.0, 20), "e");
         // no time: 12 frames a page; two rows are one page
         assert_eq!(subtitle_page(t, 13.0, -1), "c\nd");
+        assert_eq!(subtitle_page(t, 23.0, -1), "c\nd");
+        assert_eq!(subtitle_page(t, 24.0, -1), "e");
         assert_eq!(subtitle_page("a\nb", 500.0, -1), "a\nb");
         // past three pages the text is dropped
         assert_eq!(subtitle_page("1\n2\n3\n4\n5\n6\n7", 500.0, 1), "5\n6");
-        assert_eq!(subtitle_page("", 0.0, 1), "");
+        assert_eq!(subtitle_page("", 20.0, 1), "");
     }
 
     #[test]

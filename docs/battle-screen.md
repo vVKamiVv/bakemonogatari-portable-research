@@ -5,7 +5,7 @@ the `menu` group. A HUD manager plays their animations and sets their frames fro
 draws the bar, the gauges, the bar-tip icon, the hand, the round title, the matchup banner, the combo counter and the
 button prompts (`engine/src/hud.rs`),
 and the subtitle and the front card's text with the game's font ([font-format.md](font-format.md), checked in tests
-31–33).
+31, 32 and 92).
 
 Found from the EBOOT (module addresses, base 0x08804000 at run time). Marks: **checked** = compared with a frame
 of the running game ([testing.md](testing.md), tests 30–35, 2026-12-04); **read** = read in the decompiled code, not yet
@@ -138,7 +138,12 @@ nodes. Each text's opacity depends on the hand's mode (widget +0xC); in most mod
 (read). **Checked** (test 32): the front card's text lands at the game's place, y 55–222, within about a pixel
 in x, drawn at 0.65 of the font's pixels: 13 / 20, the vertical text's scale
 ([font-format.md](font-format.md#drawing); read from the code, 2026-12-10). The engine draws the front card's text while side 0 chooses
-(`--battle --window`); the other cards' texts are not drawn.
+(`--battle --window`); the other cards' texts are not drawn. Live in a free battle (test 92), the 15-character
+card その手の期待はするだけ無駄だぞ showed its first 13 characters and "…", matching `hud::card_column`. The card
+どうもしない　続けて kept its full-width space as a gap (the font file has U+3000, glyph 107; read from the
+character map in test 92), matching how the engine sets it. When the hand turned (← / →), the old front card's text
+faded out as the next card's text came in, within about 0.15 s (test 92, captures about 0.07 s apart). The engine
+switches the front card's text at once.
 
 **Buttons while choosing** (read): ←/→ rotate the hand, L toggles the spread view, ○ plays the front card, □ plays
 it as a combo (or a cut-in card), ✕ puts the front card back and draws a new one, ending the turn with no
@@ -378,15 +383,26 @@ the code). The engine draws each banner during its card or combo scene. It keeps
   `FUN_0006d880`). (240, 268) is the centre of the line box's bottom edge. Drawn at size / 24 of the font's pixels:
   a scale of 0.83 matches a game frame (**checked**, test 31). It is not typed out. The text keeps its line breaks:
   it splits at every second break into at most 3 pages (`FUN_00022320`; the rest is dropped). Each page but the
-  last shows for line +0x0A frames and one more, 12 when +0x0A is 0 or less (`FUN_0006d92c`, `FUN_000214b0`).
-  In the line files, 3,555 of the 3,567 texts of one or two rows have +0x0A = −1, and 181 of the 182 longer ones
-  60–270. A page's rows are centred and stack upwards from the line box's bottom, 26 pixels apart (fitted, test
-  33). The code gives another layout (read from the code, 2026-12-10): the subtitle is a text object like the
-  menus' (`FUN_0006d5f8`: at (240, 268), block centred (anchor 2), bottom-anchored (1), rows left-aligned by
-  default), laid out by `FUN_00024088` with rows size + 2 + 8 · size / 24 apart, 28.7 at size 20, the last row's
-  top 22 above y 268 ([font-format.md](font-format.md#drawing)). Which one the game shows is not yet known. The
-  engine draws it in `--battle --out` and `--battle --window` over each scene whose line has text (the
-  round-start line and some replies have none).
+  last shows until the text object's page counter (+0x43C) passes line +0x0A, or 12 when +0x0A is 0 or less
+  (`FUN_0006d92c`, `FUN_000214b0`, read from the code). In the line files, 3,555 of the 3,567 texts of one or two
+  rows have +0x0A = −1, and 181 of the 182 longer ones have 60–270. Live, the counter stepped once per update (30
+  times a second), 2 ahead of the line's scene frame (**checked**, test 92: the counter was read from memory beside
+  the scene player's frame, +0x10, over 5 plays). It kept counting while the scene player held its last frame. KYM
+  line 211 (line +0x0A = 160) turned to its second page when the counter passed 160, 159 frames after its scene
+  started, while the scene player held its last frame, 120 (test 92). The subtitle does not appear until the font
+  has rendered every row of the text (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code).
+  Live, a subtitle first appeared 8–14 scene frames into its line (test 92). A page's rows are left-aligned in a
+  block centred on x 240 and stack upwards from the line box's bottom (`FUN_0006d5f8`: block anchor 2, bottom
+  anchor 1, rows left-aligned by default; read from the code, 2026-12-10; [font-format.md](font-format.md#drawing)).
+  `FUN_00024088` places rows size + 2 + 8 · size / 24 = 28.7 pixels apart at size 20, with the last row's top
+  22 pixels above y 268 (read from the code, 2026-12-10). Game frames confirm this layout (**checked**, test 92):
+  KYM line 211's two rows on page 1 sit at y 221–234 and 250–263, both starting at x 82, and line 150's two rows
+  sit at y 220–235 and 249–263, both starting at x 69. Test 33's fit, 26 pixels apart and centred, was wrong. The
+  engine draws the subtitle in `--battle --out` and `--battle --window` over each scene whose line has text (the
+  round-start line and some replies have none). It shows the subtitle from scene frame 12 (`hud::SUBTITLE_SHOWS`, a
+  shortcut), using these pages (`hud::subtitle_page`) and rows. In test 92, the engine's two rows for KYM line 150
+  land within a pixel of the game's in x and y, except that the second row ends 3 pixels further right (x 193
+  against the game's 190).
 - **Match end** (`FUN_00035a84`): 壹 / 貳 or 敵 by the winner, with 勝者.
 - **Rock-paper-scissors** (ID13705, HUD widget +0x20, made by `FUN_00069558` once the file is loaded; read from the
   code and the file, 2026-12-10). It decides who attacks first in a free battle (setup words 7 and 8 both −1); none
@@ -443,6 +459,7 @@ the code). The engine draws each banner during its card or combo scene. It keeps
 - What delays side 0's type-icon fly-in until near scene frame 27 is not yet known (test 91; `FUN_000751b8` was read
   from the code as starting a 10-frame fly-in right after the choice). Check: set pausing breakpoints past the first
   instruction of `FUN_000751b8` and `FUN_000749f4`, and read the card scene's frame (`player +0x10`) at each stop.
-- Whether the subtitle's rows sit 26 pixels apart and centred (fitted, test 33) or 28.7 apart and left-aligned in a
-  centred block (read from the code). Check: in test 30's shot 6, whether the two rows share their left edge or
-  their centre; or read the items' positions live at 0x00024B28 in `FUN_00024088`.
+- What sets the subtitle's first frame is not yet known. The game shows it once the font has rendered every row
+  (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code), which took 8–14 scene frames from
+  the line's start in the test PPSSPP (test 92). The engine shows it from frame 12 (`hud::SUBTITLE_SHOWS`, a
+  shortcut).

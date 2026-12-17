@@ -1648,9 +1648,6 @@ const TEXT_SET: usize = 200_000;
 /// of the font's pixels (fitted to a game frame: 0.83).
 const SUBTITLE_SIZE: f32 = 20.0;
 const SUBTITLE_AT: [f32; 2] = [240.0, 268.0];
-/// From one row of a text to the next, in font pixels: 26 screen pixels at the subtitle's size, fitted to a game
-/// frame of a two-row subtitle
-const LINE_PITCH: f32 = 31.2;
 /// The front card's text (FUN_00075444), written vertically at size 13: scaled 13 / 20 by the font's column width
 /// (`pgf::Font::scale_box`), as a game frame fits.
 const CARD_TEXT_SIZE: f32 = 13.0;
@@ -1741,11 +1738,23 @@ impl Hud {
         });
         let mut out = vec![];
         for it in items {
-            // a page's rows stack up from the line box's bottom; a card's columns go right to left, centred
+            // a page's rows stack up from the line box's bottom, left-aligned in a block centred on x 240 (test 92);
+            // a card's columns go right to left, centred
             if it.file == hud::SUBTITLE {
-                let pitch = LINE_PITCH * SUBTITLE_SIZE / 24.0;
-                for (k, row) in subtitle.split('\n').rev().enumerate() {
-                    let at = [SUBTITLE_AT[0], SUBTITLE_AT[1] - k as f32 * pitch];
+                if subtitle.is_empty() {
+                    continue;
+                }
+                let font = self
+                    .font
+                    .get_or_insert_with(|| pgf::Font::parse(data.font.clone()));
+                let s = SUBTITLE_SIZE / font.scale_box(false);
+                // row to row: size + 2 + 8s (FUN_00024088, as the menus' texts), 28.7 at size 20; game frames show
+                // 29 (test 92)
+                let pitch = SUBTITLE_SIZE + 2.0 + 8.0 * s;
+                let rows: Vec<(&str, f32)> = subtitle.split('\n').map(|row| (row, font.advance(row) * s)).collect();
+                let left = SUBTITLE_AT[0] - rows.iter().fold(0.0f32, |a, &(_, w)| a.max(w)) / 2.0;
+                for (k, &(row, w)) in rows.iter().rev().enumerate() {
+                    let at = [left + w / 2.0, SUBTITLE_AT[1] - k as f32 * pitch];
                     self.text(data, r, row, false, SUBTITLE_SIZE, at, &mut out);
                 }
                 continue;

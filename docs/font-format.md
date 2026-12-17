@@ -86,16 +86,22 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   the icon ([menus.md](menus.md#the-button-bar)). The engine places them so since test 81 (`text_block` in
   `main.rs`); test 84 compared the main menu, story list and dialogs with game captures.
 - **Outline**: the text drawn in black one screen pixel left, right, up and down of it, blended under the white
-  text (read from the code). The engine draws it so since test 81 (`Hud::text`); not compared with a game frame.
-- **Subtitle** ([battle-screen.md](battle-screen.md)): centred on x 240. The line box's bottom is at y 268, so the
-  baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with the black outline above. The text is not
-  typed out: it shows in pages of two rows, each page whole, its rows stacked up from the line box's bottom, 26
-  pixels apart (fitted, test 33; the page timing is in [battle-screen.md](battle-screen.md#other-widgets-read)).
-  In the code the subtitle is a text object of the same kind (`FUN_0006d5f8`: block anchor 2, bottom anchor 1, rows
-  left-aligned by default), drawn through `FUN_00021628` and laid out by `FUN_00024088`, which gives rows 28.7 apart
-  at size 20, left-aligned in a block centred on x 240, the last row's top 22 above y 268 (read from the code,
-  2026-12-10). This disagrees with test 33's fit; which one the game shows is not yet known.
-  The engine skips characters the font lacks.
+  text (read from the code). The engine draws it so since test 81 (`Hud::text`). Compared by eye at 6× zoom (test
+  92: KYM line 211 over a bright window in the game against the engine's tutorial frame 140, TUB line 45), both draw
+  a dark ring one pixel wide around white glyphs. The outline's darkness (pixel level) was not measured.
+- **Subtitle** ([battle-screen.md](battle-screen.md)): a block centred on x 240. The line box's bottom is at
+  y 268, so the last row's baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with the black outline
+  above. The text is not typed out: it shows in pages of two rows, each page whole (the page timing is in
+  [battle-screen.md](battle-screen.md#other-widgets-read)). It is a text object of the same kind as the centred
+  texts (`FUN_0006d5f8`: block anchor 2, bottom anchor 1, rows left-aligned by default; read from the code,
+  2026-12-10). `FUN_00021628` draws it and `FUN_00024088` lays out its rows 28.7 pixels apart at size 20,
+  left-aligned in a block centred on x 240, with the last row's top 22 pixels above y 268 (read from the code,
+  2026-12-10). Game frames confirm this layout: two rows sit 29 pixels apart and share their left edge (test 92).
+  Test 33's fit, 26 pixels apart and centred, was wrong. The subtitle does not appear until the font has rendered
+  every row (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code). In the test PPSSPP, that
+  took 8–14 scene frames from the line's start (test 92). What sets that pace is not yet known. Since test 92, the
+  engine uses this row layout and shows the subtitle from scene frame 12 (`hud::SUBTITLE_SHOWS`, a shortcut). The
+  engine skips characters the font lacks.
 - **Vertical text** (the hand's card text; see below).
 
 ## Vertical text
@@ -143,8 +149,11 @@ characters itself.
 line breaks: `FUN_00074740` sets the text object's +0x450, and in that mode `FUN_00022320` drops every line break
 (and `<…>` tags when +0x3B4 is set), and from 14 characters keeps the first 13 and adds "…" (23 for horizontal
 text) (read from the code, 2026-12-09). The engine drops line breaks and cuts at 13 + "…" (`hud::card_column`; `<…>`
-tags are not stripped, and none is known in a card's text); not compared with a card that has a line break in a game
-frame. The general vertical layout (`FUN_00024088`; read from the code) sets columns right to left, each the glyph
+tags are not stripped, and none is known in a card's text). Live (test 92), the 15-character card
+その手の期待はするだけ無駄だぞ showed its first 13 characters and "…". The card どうもしない　続けて kept its
+full-width space as a gap (U+3000, glyph 107, read from the font file in test 92). A card with a line break and
+under 14 characters has not been compared with a game frame.
+The general vertical layout (`FUN_00024088`; read from the code) sets columns right to left, each the glyph
 size T wide, T + gap + 8 · T / cell apart (gap 2 by default).
 
 The table and glyph layout follows PPSSPP's PGF reader (`Core/Font/PGF.cpp`), checked against this file. The

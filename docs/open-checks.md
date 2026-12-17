@@ -77,6 +77,14 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
   logged, by the scene counter the battle reads, the roll at frame 43 of the attacker's card, the choice at 45 and
   state 0xF at 46; why the roll comes 2 frames early is not yet known. Check: log +0x5B0 and the scene frame from
   the update that sets mode 4.
+- **Cards a free battle does not play.** In a free battle against HTG (test 92), side 0's deck was filled with
+  card 461 (KYM line 515). Although line 515 appears in KYM's deck tables (read from ID14293 in test 92), the front
+  card showed "……" (the text of an empty slot; read from the code,
+  [battle-screen.md](battle-screen.md#hand-cards-id13711)) and played CMN scene 135 with no subtitle (test 92).
+  When side 0's deck was filled with card 517 (KYM line 571), the test PPSSPP stopped answering its debugger about
+  70 s later (test 92); line 571's first byte is 0, whereas the 11 other lines checked have 1 (read from the line
+  file ID14294 in test 92). Why either happened is not yet known. Check: read where the hand takes a deck entry's
+  text (`FUN_00074740`) and what makes an entry count as empty.
 - **A combo longer than 15 lines.** The result page names a round's longest combo only for 2 to 15 lines
   (貮連撃 … 拾伍連撃, [battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)), and the rank's combo bonus
   covers 2 to 15 lines (10–15 → 500, [menus.md](menus.md#after-a-story-battle)). Test 88 played a 16-line combo,
@@ -131,22 +139,30 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
 
 ## Font
 
-- **The outline, against a capture.** The engine draws the outline as the game's code does since test 81: the text
-  in black one screen pixel left, right, up and down, blended under the white text (read from the code). Not
-  compared with test 30's shots. Check: compare the outline's pixels in test 30's shots at the scale fitted in test 31.
-- **Subtitle pages, against the game.** Texts of more than two rows show in pages of two rows, each for line +0x0A
-  frames and one more, the last page until the subtitle is hidden (`FUN_0006d92c`, `FUN_000214b0`; read from the code
-  three times, the engine does the same). Test 33 compared one two-row page; texts of three or more rows and the
-  page timing are not compared. Check: screenshots through a line with a longer text (+0x0A 60–270) in the test
-  PPSSPP, timing the page change.
-- **The subtitle's row layout.** Test 33 fitted rows 26 pixels apart and centred; the code (`FUN_00024088`, read
-  2026-12-10) gives 28.7 pixels at size 20, rows left-aligned in a centred block ([font-format.md](font-format.md)).
-  The engine follows test 33. Check: in test 30's shot 6, whether the two rows share a left edge or a centre, or
-  read the items' positions live at 0x00024B28.
-- **Other card texts.** Test 32 compared one front card's text. Other cards' texts while the hand turns, cards with a
-  line break or 14+ characters (`hud::card_column`, [font-format.md](font-format.md#vertical-text)), and the window's
-  card text (seen in test 40's screenshots) are not compared with a game frame. Check: screenshots as in test 30 with
-  the cursor moved, compared with the window's.
+Test 92 settled the subtitle's row layout and page timing; the engine follows both
+([font-format.md](font-format.md#drawing), [battle-screen.md](battle-screen.md); page timing is checked by unit test
+`subtitle_pages`, not by comparing an engine frame of a page change). Still open:
+
+- **The outline's level.** Test 92 compared the outline by eye at 6× zoom (KYM line 211 over a bright window in the
+  game against the engine's tutorial frame 140, TUB line 45). Both draw a dark ring one pixel wide around white
+  glyphs. The outline's darkness and blend were not measured, because no game capture shows the same text over the
+  same background as an engine frame. Check: capture in the game a line the engine renders over a bright part of the
+  same scene, and compare the ring's pixels.
+- **The subtitle's first frame.** The game shows a subtitle once the font has rendered every row (`FUN_00021628`
+  waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code). Each page's flag at +0x68 marks its rows as
+  rendered: `FUN_000214b0` sets it once `FUN_00021ee8` reports them done, and `FUN_00021628` draws nothing while that
+  flag is clear (read from the code). In the test PPSSPP, a subtitle first appeared 8–14 scene frames into its line,
+  a little sooner for fewer rows (test 92). What sets that pace is not yet known. The engine shows the subtitle from
+  frame 12 (`hud::SUBTITLE_SHOWS`, a shortcut). Check: log the frame at which `FUN_000214b0` sets each page's +0x68
+  for texts of 1, 2 and 3 rows.
+- **Other card texts.** Live in test 92, a 15-character card showed its first 13 characters and "…", and a
+  full-width space stayed a gap, matching how the engine sets them
+  ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Three things remain uncompared. First, a card with a
+  line break and under 14 characters (the break is dropped, read from the code). Second, the window's card text
+  against a game frame (the window draws it with the same `Hud::text` as `--out`, which test 32 compared). Third,
+  the hand's turn, where the game fades the old front card's text out as the next comes in within about 0.15 s,
+  while the engine switches at once (test 92). Check: read the texts' opacities per hand mode (the hand widget's
+  +0xC) in the code, and capture a turn frame by frame.
 
 ## Scenes and sprites
 
@@ -305,7 +321,9 @@ list held were read from the code on 2026-12-10; what is left:
 - Lighting: the classroom wall about 7 % brighter at scene frames 71–120 ([lighting.md](lighting.md#not-yet-known)).
 - Stages: what HAV shows for preset 71 ([stage-format.md](stage-format.md#not-yet-known)).
 - Battle: the system lines with no reader ([battle-flow.md](battle-flow.md#not-yet-known)).
-- Battle screen and font: the subtitle's row layout, what delays side 0's fly-in
+- Battle: why some deck cards play as an empty slot in a free battle, and why card 517 stopped the test PPSSPP's
+  debugger (test 92, [Battle rules](#battle-rules)).
+- Battle screen and font: what delays side 0's fly-in, and what sets the subtitle's first frame
   ([battle-screen.md](battle-screen.md#not-yet-known), [font-format.md](font-format.md)).
 - Talk lines: which screen shows the id list built from field +0x7A ([talk-lines.md](talk-lines.md#not-yet-known)).
 - Particles: the first and last frames of an effect, the colour rounding, the unread fields

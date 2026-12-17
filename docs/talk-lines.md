@@ -37,7 +37,7 @@ A line file is a u32 count, then 0x7E-byte records (`FUN_0004adb0`):
 | 0x02 | s16 | unlock: below 0 (1,054 lines) owned from a new game (`FUN_000c6bb4`), else the unlock id + 1 that gives it (`FUN_000c4fb4` → `FUN_000c6cdc`; read from the code, 2026-12-10; [battle-flow.md](battle-flow.md#decks)) |
 | 0x04 | 4 × s8 | alphabetical order (the in-game line list; the English patch rewrites it) |
 | 0x08 | s16 | text: 1-based index in the text file |
-| 0x0A | s16 | subtitle page time: frames each page of the text but the last shows (12 when 0 or less), −1 on most texts of one or two rows (`FUN_00037264`; [battle-screen.md](battle-screen.md#other-widgets-read)) |
+| 0x0A | s16 | subtitle page time (`FUN_00037264`, `FUN_000214b0`, read from the code; [battle-screen.md](battle-screen.md#other-widgets-read)). Each page except the last shows until the text object's page counter passes this value, or 12 when this value is 0 or less. Live, the counter stepped once per update (30 times a second), 2 ahead of the line's scene frame, and kept counting while the scene held its last frame (test 92). Most texts of one or two rows have −1 (counted in the files) |
 | 0x0C, 0x10 | s16 | −1 in every line (counted in the files) |
 | 0x0E | s16 | −1 except 6 lines (HTG 334, 432, 433; KAN 175, 448; MEM 147: 160–325); no reader of the line records reads it |
 | 0x20 | s16 | the patch tool calls it the type (paper/rock/scissors); the battle's type matchup uses +0x12 instead ([battle-flow.md](battle-flow.md#the-rules)) |
