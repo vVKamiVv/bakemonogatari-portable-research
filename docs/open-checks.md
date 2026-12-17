@@ -252,60 +252,65 @@ one that plays it, up to about 20 s earlier (line 151, test 90).
 
 - **The title's cursor with a save.** With a save on the memory stick the game's title opens its choices on
   つづきから (test 84); the engine has no saves and opens on はじめから. Check: once saves are read.
-- **The main menu's moving parts.** The game's main menu shows "new" marks on ライブラリー and シングルモード and
-  scrolls its skyline (test 84: the only differences, rows 160–240, mean 4.4–7.1 levels on the 8 items). The
-  skyline's anim and the marks' tests are read from the code (2026-12-10, [menus.md](menus.md)); the engine scrolls
-  the skyline since 2026-12-10 (a key's clamp word 0 repeats its texture; test 86's window run showed the buildings
-  continuing where the old build smeared the texture's edge) and draws no "new" marks. Not compared: the intro
-  (frames 0–11) and the closing and leaving animations. Check: capture the game's main menu during its transitions.
-- **The story list beyond one capture.** Tests 75 and 84 compared the idle list on the tutorial only, with a save
-  that had two stories open. Not compared: the intro, moving (the animals and skylines going out and in), leaving, the other
-  stories' cursor bar places and descriptions, the "new" marks and rank stamps. Check: capture the game's story list
-  on each story and during a move, with a save that opens more stories.
-- **The stories opened.** A new game opens stories 0 and 1, story 1 marked new (ID08353 entries 0–5, conditions 0,
-  0, 78, 86, 94, 102); chapter n's first win of its battle 3 opens story n + 1 (read from the code). The engine keeps
-  this in memory for the session (no saves); the game clears a "new" mark only on はい in the start dialog of a story
-  with no progress (`FUN_00019474`; read 2026-12-09), as the engine does, and the rank stamps are not drawn. Check: open the story list in the test PPSSPP right
-  after the tutorial, then after a chapter's last battle.
+- **The logo in the engine.** About 60 s after the title page appears, if no choice is made, the title fades to
+  white and goes to the logo (sequence 2); moving the cursor does not reset the count. The logo runs about 12.9 s,
+  and then the title opens again (test 93, [menus.md](menus.md#sequences)). The engine has no logo page, and its
+  title stays. Check: once the engine has the logo page (page 0), compare it with test 93's timings.
+- **The menus' animations frame by frame.** Test 93 captured the game's main menu and story list once per update
+  through their intros, the main menu's leaving (8 updates), the column's chosen animation (about 10) and a story
+  list move (it starts 4 updates after the press and settles in 6–10). The engine's menus were captured only every
+  35–45 ms in a window, so no engine frame of these animations was compared with the game's frame. Check: give the
+  engine's menus a frame-exact output (as `--out` gives the battle), then compare with test 93's captures.
+- **The story list and the main menu's description against the game.** Tests 75 and 84 compared the idle story
+  list on the tutorial, and test 93 the idle list on ひたぎクラブ (2.9 levels, mean). In test 93 the engine's story
+  list description sat 2 pixels higher than the game's, and its main menu description (size 14) 1 pixel higher,
+  with rows ending 4–5 pixels sooner, so a little narrower; why is not yet known. The game draws a rank stamp per
+  story (秀 on the tutorial, and 良 on ひたぎクラブ after chapter 1, test 93); the engine draws none, as it keeps no
+  ranks. 続きから始める and 最初から始める leave a story's "new" mark (`FUN_00019474`; read from the code, not seen
+  live). Not compared: the other stories' captures. Check: draw the stamps once the engine keeps ranks;
+  check the descriptions' y and the size 14 text's width against the font code.
 - **The tutorial from はじめから.** Sequence 24 has no scene or dialog of its own: it goes straight to the tutorial
   battle, then page 24's result (read from the code). The engine plays it as the story list's chapter 0 (test 79):
-  its movie, then the match, then the list after a story battle. Check: play はじめから to the tutorial's end in the
-  test PPSSPP.
-- **The story's movies.** A story battle starts with its movie and ends with another, and a chapter's last battle
-  with a third (55 movies in `exrom.cpk`, [menus.md](menus.md#story-movies)); movie 1 (row 11, 0, 0) plays after
-  chapter 5's battle 3 and extra battle 3, and the word that picks the after-battle movie (`FUN_00041e80`) is the win
-  (read from the code). The engine plays them (test 79). When they play, whether a retry plays the movie again and
-  the order of the after-win movies and the list are not checked live. Test 79 compared the decoded frames with
-  ffmpeg's (within 3 levels), not with the PSP's own picture. Check: log `FUN_0007a784`'s arguments through a story
-  battle in the test PPSSPP.
-- **The list after a story battle against the game.** The engine draws it (dialog kind 9) from the decoded anchors
-  and the shared tables, over the battle's last frame with the "!" icon and the bar's ○ 決定 only; none of it was
-  compared with a capture. Test 77 ran it after two won battles: 次へ, the main menu's confirm answered いいえ, and
-  the story list's confirm answered はい. Not run: the list after a loss (再戦する, the same battle again), the main
-  menu's はい, and ✕ (rows 0 and 1 open the list again on row 0, rows 2 and 3 act as ○; read from the code); these
-  are covered by unit tests only. The engine fades to black over 6 updates before the next sequence, as the game's
-  `FUN_00097270(0.2, 1)` does (read 2026-12-09); the game then fades back in, saves and fades out again (states
-  0x21–0x23, read 2026-12-10), which the engine skips (no saves); what shows under that fade-in is not yet known. Check: capture the game's list after a won and a lost story battle; lose a story battle in the engine and take
-  再戦する.
-- **The end of a chapter.** A win in a chapter's battle 3 or in the tutorial goes to the main menu whatever the row
-  (`FUN_00047df8`; read, not run: test 77 played battles 0 and 1 only). The engine takes the same path, without the
-  result pages. Check: win a chapter's last battle in the test PPSSPP.
+  its movie, then the match, then, after a win, the main menu with no list (since test 93). Test 93 could not check
+  the game's path: its save had the tutorial done. Check: play はじめから to the tutorial's end in the test PPSSPP.
+- **The other chapters' movies.** Test 93 saw chapter 1's movies play where the movie table says
+  ([menus.md](menus.md#story-movies)): each battle's opening, a
+  won battle's after-movie, (2, 3, 2) after battle 3, and the opening again on 再戦する. Not seen live: chapters 2–5,
+  the extras and movie 1 (row 11, after chapter 5's battle 3 and extra battle 3). Check: play those in the test
+  PPSSPP, or log `FUN_0007a784` there.
+- **The battle's end in the engine.** In the game, a won story battle plays its after-movie with no press, then
+  shows Now Loading, page 0xF, a notice per character for the items opened, the autosave notice, and then the list
+  over the result page. After 次へ or 再戦する come black, the save notice and a 0.5 s fade from white into the next
+  movie. After a chapter's battle 3 come pages 0xF, 0x10 and 0x12 and the main menu (test 93,
+  [menus.md](menus.md#after-a-story-battle)). The engine shows its 勝利 / 敗北, waits for Z, draws the list over the
+  battle's last frame and fades to black once. After a win in the tutorial or a chapter's battle 3 it shows no list
+  and fades to the main menu, where the game goes after its result pages (seen after chapter 1's battle 3 in test 93;
+  read from the code for the tutorial). That path has unit tests (`decide_after_battle`) but was not run in the
+  window: the script that played the tutorial lost it (test 93). The engine's list was not compared with the game's.
+  Test 77 ran it in the window after two won battles (次へ, the main menu's confirm answered いいえ, the story list's
+  answered はい), and test 93 after a lost tutorial (再戦する played the tutorial's opening movie again). The main
+  menu's はい and ✕ (rows 0 and 1 open the list again on row 0, rows 2 and 3 ask as ○ does; read from the code) are
+  covered by unit tests only. Which of the game's pages wait for ○ is not settled (test 93 pressed ○ every 3 s), and
+  the call behind the 0.5 s white fade is not yet known. Check: once the result pages are in the engine, compare them
+  and the list with test 93's captures; win the tutorial or a chapter's battle 3 in the window; find the white fade's
+  call from the battle's phase 2.
 - **The player's deck in chapters 1–5.** Sequence 21 takes side 0's deck from the save there (`FUN_0002ece0`); the
   engine, with no saves, gives the new game's deck for that character. Check: compare once saves are read.
-- **The dialog box against the game.** Tests 76 and 84 compared the story's dialog on いいえ and はい and the main
-  menu's quit dialog with captures (mean 3.1–4.4 levels; test 84 found an unidentified 8-pixel band at rows 104 / 144).
-  Not compared: its opening and closing. The texts fade with their
-  anchors (0 to 1 over frames 0–5, back over 110–119; read, and the engine since test 81), and the box closes once
-  the dialog manager sees the answer (`FUN_00095320` → vt+0x1D4). The voice 0x3A at the end of the open table is not
-  played (the story's dialog has voice word 0 and plays none; the quit dialog and the battle-end confirms do; read
-  2026-12-10). Check: capture the game's dialogs opening and closing, and
-  compare rows 104 and 144 against the engine's draws.
-- **The button bar against the game.** The bar has no show or hide animation and is hidden while the main menu's
-  movie runner is in state 5 (read). Compared with two captures only (test 75). Check: compare more pages' bars.
-- **The title's fades and idle.** The title movie starts under a 0.2 s fade from white, START fades it to white and
-  the page fades in from white, and after about 60 s left alone (1,802 updates in title state 6) the title calls its
-  vt+0x54 and fades to white into sequence 2 (read from the code, 2026-12-10, [menus.md](menus.md)); the engine does
-  none of these. Check: capture the title's START and its minute mark in the test PPSSPP.
+- **The dialog box against the game.** Tests 76 and 84 compared the story's dialog and the main menu's quit with
+  captures (mean 3.1–4.4 levels; test 84 found an unidentified 8-pixel band at rows 104 / 144). Test 93 counted, in
+  the game, the updates before a dialog shows (8–18, more for longer texts), its open (about 6 updates) and its close
+  (gone 13 updates after ✕; [menus.md](menus.md#the-dialog-box-page-22)). What sets the font's pace is not yet
+  known, so the engine's wait (`menu::dialog_shows`) is a fit: within 1 update of the counts for the quit dialog, the
+  story list's start dialog and kind 7, but 4 updates short of the game's for the two lists after a battle, which
+  open over the result page. The engine's open and close were not compared with test 93's counts (the engine has no
+  frame-exact output for its menus). The engine does not play the voice 0x3A, which the game's code plays at the end
+  of the open table for the quit dialog and the battle-end confirms (read 2026-12-10; not heard live). Check: read
+  the font renderer's per-update work; compare rows 104 and 144 against the engine's draws.
+- **The button bar's text.** On the main menu and the story list, every icon and label of the engine's bar lies
+  within 1 pixel of the game's (test 75 on two pages, and test 93), but the engine's labels' lit pixels are about 15
+  levels darker (183–185 against 198–203, mean; test 93). The bar has no show or hide animation and is hidden while
+  the main menu's movie runner is in state 5 (read). Check: compare one label's pixels with the font's outline and
+  colour.
 - **The menus' other pages.** What opens pages 8, 0xA, 0xB and 0x17 is not yet known (2026-12-10,
   [menus.md](menus.md)). Check: a breakpoint on `FUN_00097c50` with those pages.
 
@@ -323,10 +328,13 @@ list held were read from the code on 2026-12-10; what is left:
 - Battle: the system lines with no reader ([battle-flow.md](battle-flow.md#not-yet-known)).
 - Battle: why some deck cards play as an empty slot in a free battle, and why card 517 stopped the test PPSSPP's
   debugger (test 92, [Battle rules](#battle-rules)).
-- Battle screen and font: what delays side 0's fly-in, and what sets the subtitle's first frame
-  ([battle-screen.md](battle-screen.md#not-yet-known), [font-format.md](font-format.md)).
+- Battle screen and font: what delays side 0's fly-in, and what sets the first frame of a subtitle and of a dialog
+  (test 93: a dialog shows after 8–18 updates, more for longer texts) ([battle-screen.md](battle-screen.md#not-yet-known),
+  [font-format.md](font-format.md), [menus.md](menus.md#the-dialog-box-page-22)).
 - Talk lines: which screen shows the id list built from field +0x7A ([talk-lines.md](talk-lines.md#not-yet-known)).
 - Particles: the first and last frames of an effect, the colour rounding, the unread fields
   ([particles.md](particles.md#not-yet-known)).
-- Menus: pages 8, 0xA, 0xB and 0x17, the title's vt+0x54 ([menus.md](menus.md)).
+- Menus: pages 8, 0xA, 0xB and 0x17; the title page's vt+0x54; what the menu manager's vt+0x54 waits for before the
+  main menu or the story list fades in ([menus.md](menus.md#sequences)); and which call makes the 0.5 s fade from white into a story
+  battle's opening movie (test 93, [menus.md](menus.md#after-a-story-battle)).
 - What the engine does not do yet: [engine.md](engine.md#not-done-yet).

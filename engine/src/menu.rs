@@ -753,9 +753,25 @@ const LIST_TEXTS: [(usize, u32); 4] = [(19, 24), (20, 25), (21, 26), (22, 27)];
 /// The text size (`FUN_00021828(16.0)`).
 pub const DIALOG_SIZE: f32 = 16.0;
 
+/// The updates a dialog with these texts shows nothing for: the font makes its texts first (`FUN_0008cff4` state 1
+/// waits on its text object, then starts the open table with tone 3). shortcut: 2 updates and one more for every 3
+/// characters, a fit to test 93's live counts after the open call: exact for the main menu's quit dialog (44
+/// characters, 17 in 3 of 3 runs) and the story list's (26, 11), one short for its 続きから dialog (14, 8); the lists
+/// after a story battle (32 and 36) took 17 and 18 over the result page, so the engine's show 4 updates sooner.
+/// Until the font renderer's pace is read
+pub fn dialog_shows(texts: &[String]) -> u32 {
+    let n: usize = texts
+        .iter()
+        .map(|t| t.chars().filter(|&c| c != '\n').count())
+        .sum();
+    2 + n.div_ceil(3) as u32
+}
+
 /// What the dialog box does (its state +0x84, `FUN_0008cff4`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DialogState {
+    /// 1: nothing drawn while the texts are made; the updates left
+    Waiting(u32),
     /// 2: the open table playing (tone 3 as it starts)
     Opening,
     /// 4: choosing
@@ -784,27 +800,34 @@ pub struct Dialog {
     pub tones: Vec<i32>,
     /// はい's tone: the row's sound (4 in the story's template 0x175B78), else 1 (`FUN_0008ac50`)
     yes_tone: i32,
+    open: Vec<(usize, Play)>,
     close: Vec<(usize, Play)>,
     chosen: Option<bool>,
 }
 
 impl Dialog {
-    /// The yes/no dialog as it opens (`FUN_0008d214`, `FUN_0008ae14`); tone 3 once it has opened.
-    pub fn new(eboot: &[u8], yes_tone: i32) -> Dialog {
-        Dialog::open(eboot, &YES_NO_TEXTS, 1, yes_tone)
+    /// The yes/no dialog as it opens (`FUN_0008d214`, `FUN_0008ae14`), shown after `shows` updates.
+    pub fn new(eboot: &[u8], yes_tone: i32, shows: u32) -> Dialog {
+        Dialog::open(eboot, &YES_NO_TEXTS, 1, yes_tone, shows)
     }
 
     /// The 4-row list as it opens; a row's tone is 1 (its sixth word is 0, `FUN_0008ac50`).
-    pub fn list(eboot: &[u8]) -> Dialog {
-        Dialog::open(eboot, &LIST_TEXTS, 0, 1)
+    pub fn list(eboot: &[u8], shows: u32) -> Dialog {
+        Dialog::open(eboot, &LIST_TEXTS, 0, 1, shows)
     }
 
-    fn open(eboot: &[u8], texts: &'static [(usize, u32)], cursor: usize, yes_tone: i32) -> Dialog {
+    fn open(
+        eboot: &[u8],
+        texts: &'static [(usize, u32)],
+        cursor: usize,
+        yes_tone: i32,
+        shows: u32,
+    ) -> Dialog {
         let list = texts.len() == LIST_TEXTS.len();
         let mut d = Dialog {
             // the tables reach anim 38; ID14057's further anims, if any, are hidden (`FUN_00093958`)
             anims: vec![Anim::default(); 39],
-            state: DialogState::Opening,
+            state: DialogState::Waiting(shows),
             cursor,
             answer: None,
             texts,
@@ -812,6 +835,7 @@ impl Dialog {
             list,
             tones: vec![],
             yes_tone,
+            open: vec![],
             close: rows(eboot, DIALOG_CLOSE.0, DIALOG_CLOSE.1, 20),
             chosen: None,
         };
@@ -821,8 +845,24 @@ impl Dialog {
         if let Some(r) = open.iter_mut().find(|r| r.0 == 1) {
             r.1 = Play::Once(Some((0.0, 10.0)));
         }
-        d.apply(&open);
+        d.open = open;
+        if shows == 0 {
+            d.show();
+        }
         d
+    }
+
+    /// The texts are made (`FUN_0008cff4` state 1 → 2): the open table starts, with tone 3.
+    fn show(&mut self) {
+        let open = std::mem::take(&mut self.open);
+        self.apply(&open);
+        self.state = DialogState::Opening;
+        self.tones.push(3);
+    }
+
+    /// Drawn: not while its texts are made.
+    pub fn shown(&self) -> bool {
+        !matches!(self.state, DialogState::Waiting(_))
     }
 
     /// `FUN_00093958`: the rows' anims as they say, the others hidden.
@@ -839,12 +879,9 @@ impl Dialog {
         }
         let done = self.anims.iter().enumerate().all(|(i, a)| a.done(len(i)));
         match self.state {
-            // tone 3 when the message reports ready (`FUN_0008cff4` state 1 -> 2), not on the open call: live 0.5 s
-            // after ✕ opened the main menu's quit dialog (test 84)
-            DialogState::Opening if done => {
-                self.state = DialogState::Choosing;
-                self.tones.push(3);
-            }
+            DialogState::Waiting(n) if n <= 1 => self.show(),
+            DialogState::Waiting(n) => self.state = DialogState::Waiting(n - 1),
+            DialogState::Opening if done => self.state = DialogState::Choosing,
             DialogState::Closing if done => self.answer = self.chosen,
             _ => {}
         }
@@ -1121,16 +1158,37 @@ mod tests {
             d[addr + 0xC0..addr + 0xC0 + rows.len()].copy_from_slice(&rows);
         }
         let len = |_| 300.0;
-        let mut b = Dialog::new(&d, 4);
+        // nothing shows while the texts are made; then the open table starts with tone 3
+        let mut b = Dialog::new(&d, 4, 3);
+        assert!(!b.shown() && !b.anims[1].shown());
+        b.step(len);
+        b.step(len);
+        assert!(!b.shown() && b.tones.is_empty());
+        // no key acts before it shows
+        b.move_cursor(true);
+        b.confirm();
+        b.cancel();
+        assert!(b.chosen.is_none() && b.cursor == 1 && b.tones.is_empty());
+        b.step(len);
+        assert_eq!(
+            (b.state, b.tones.as_slice()),
+            (DialogState::Opening, &[3][..])
+        );
+        // the quit dialog's 44 characters: 17 updates (test 93)
+        let quit = [
+            "タイトルに戻ります。\nよろしいですか？\n（セーブされていないデータは失われます。）",
+            "はい",
+            "いいえ",
+        ];
+        assert_eq!(dialog_shows(&quit.map(String::from)), 17);
+        let mut b = Dialog::new(&d, 4, 0);
         // the "!" icon plays though its row says mode 0; the text anchor plays unseen
         assert!(b.anims[1].shown() && !b.anims[8].shown());
         assert_eq!((b.cursor, b.bar()), (1, (10, 15)));
         b.move_cursor(true);
         assert_eq!(b.cursor, 1);
-        // tone 3 comes with the message ready (Opening -> Choosing), not on the open call
         for _ in 0..10 {
             b.step(len);
-            assert_eq!(b.tones.contains(&3), b.state == DialogState::Choosing);
         }
         assert_eq!(b.state, DialogState::Choosing);
         // ↓ wraps to はい; ○ answers yes after the close table's 9 frames
@@ -1144,7 +1202,7 @@ mod tests {
         b.step(len);
         assert_eq!((b.answer, b.tones.as_slice()), (Some(true), &[3, 0, 4][..]));
         // いいえ is a no, with tone 2
-        let mut b = Dialog::new(&d, 4);
+        let mut b = Dialog::new(&d, 4, 0);
         for _ in 0..10 {
             b.step(len);
         }
@@ -1154,7 +1212,7 @@ mod tests {
         }
         assert_eq!((b.answer, b.tones.as_slice()), (Some(false), &[3, 2][..]));
         // the list: from row 0, ↑ wraps to row 3, ○ answers the row with tone 1
-        let mut b = Dialog::list(&d);
+        let mut b = Dialog::list(&d, 0);
         assert_eq!((b.cursor, b.bar(), b.anims[1].shown()), (0, (19, 24), true));
         for _ in 0..10 {
             b.step(len);
@@ -1170,7 +1228,7 @@ mod tests {
             (Some(true), (22, 27), &[3, 0, 1][..])
         );
         // and ✕ cancels it, with tone 2 (the list after a battle then decides by the row)
-        let mut b = Dialog::list(&d);
+        let mut b = Dialog::list(&d, 0);
         for _ in 0..10 {
             b.step(len);
         }

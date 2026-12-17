@@ -2628,7 +2628,8 @@ mod window {
         fn cancel(&mut self, data: &Data) {
             if self.page.cancel() {
                 let message = self.texts.get(26).cloned().unwrap_or_default();
-                self.dialog = Some((menu::Dialog::new(&data.registry.0, 1), yes_no(message, &self.labels)));
+                let texts = yes_no(message, &self.labels);
+                self.dialog = Some((menu::Dialog::new(&data.registry.0, 1, menu::dialog_shows(&texts)), texts));
                 println!("dialog");
             }
         }
@@ -2740,6 +2741,9 @@ mod window {
         texts: &[String],
         out: &mut Vec<SpriteDraw>,
     ) {
+        if !d.shown() {
+            return;
+        }
         out.push(screen_fill([1.0, 1.0, 1.0, 192.0 / 255.0]));
         let id = menu::DIALOG_FILE;
         hud.load(data, r, id);
@@ -2861,7 +2865,7 @@ mod window {
                 let name = self.labels.get(103 + self.page.cursor).map_or("", |s| s.as_str());
                 let ask = self.texts.get(255).map_or("", |s| s.as_str());
                 let texts = yes_no(format!("{name}{ask}"), &self.labels);
-                self.dialog = Some((menu::Dialog::new(&data.registry.0, 4), texts));
+                self.dialog = Some((menu::Dialog::new(&data.registry.0, 4, menu::dialog_shows(&texts)), texts));
                 println!("dialog");
             }
         }
@@ -2912,11 +2916,11 @@ mod window {
             }
             // while the dialog shows, the bar is its ○ 決定 ✕ 戻る (`FUN_0008b160`), drawn over it
             let buttons: &[(usize, usize)] = match &self.dialog {
-                Some((d, texts)) => {
+                Some((d, texts)) if d.shown() => {
                     dialog_draws(&mut self.hud, data, r, d, texts, &mut out);
                     &menu::MAIN_BAR
                 }
-                None => &menu::STORY_BAR,
+                _ => &menu::STORY_BAR,
             };
             bar_draws(&mut self.hud, data, r, &self.labels, buttons, &mut out);
             out
@@ -2939,8 +2943,14 @@ mod window {
     /// or in a chapter's battle 3 ends the story: the main menu whatever the row. Rows 0 and 1 play on (port-only:
     /// row 1's deck edit, sequence 22, is not in the engine, so it plays on as row 0); row 2 the story list, row 3
     /// the main menu.
+    /// A win in the tutorial or in a chapter's battle 3: the game shows no list and goes to the main menu after its
+    /// result pages (`FUN_00047df8`; seen after chapter 1's battle 3, test 93).
+    fn ends_story((c, b): (usize, usize), won: bool) -> bool {
+        won && (c == 0 || b == 3)
+    }
+
     fn decide((c, b): (usize, usize), won: bool, row: usize) -> Next {
-        if won && (c == 0 || b == 3) {
+        if ends_story((c, b), won) {
             return Next::Main;
         }
         match row {
@@ -2959,6 +2969,8 @@ mod window {
         assert_eq!(decide((0, 0), false, 0), Next::Battle(0, 0));
         assert_eq!(decide((2, 1), false, 2), Next::Story(2));
         assert_eq!(decide((2, 1), true, 3), Next::Main);
+        assert!(ends_story((1, 3), true) && ends_story((0, 0), true));
+        assert!(!ends_story((1, 3), false) && !ends_story((1, 2), true));
     }
 
     /// After a story match: the list of what next (a 4-row dialog, `FUN_00046dd0`), and the yes/no before leaving
@@ -2997,7 +3009,13 @@ mod window {
                 fade: None,
                 next: None,
             };
-            a.list(data);
+            // no list there: the engine fades to black and opens the main menu (the game shows its result pages first)
+            if ends_story(at, won) {
+                println!("after battle: won");
+                a.fade = Some((Next::Main, 0));
+            } else {
+                a.list(data);
+            }
             a
         }
 
@@ -3006,7 +3024,7 @@ mod window {
         fn list(&mut self, data: &Data) {
             let ids = if self.won { [0xB0, 0xB1, 0xB2, 0xB3] } else { [0xB4, 0xB5, 0xB2, 0xB3] };
             let rows = ids.map(|i| self.texts.get(i).cloned().unwrap_or_default());
-            self.dialog = Some((menu::Dialog::list(&data.registry.0), rows.to_vec()));
+            self.dialog = Some((menu::Dialog::list(&data.registry.0, menu::dialog_shows(&rows)), rows.to_vec()));
             self.row = None;
             println!("after battle: {}", if self.won { "won" } else { "lost" });
         }
@@ -3022,9 +3040,10 @@ mod window {
                 step_dialog(&mut self.dialog, boxes, &mut self.tones);
                 // FUN_00097270(0.2, 1): to black in 1 / (0.2 · 30) a step, then the next sequence
                 // shortcut: the game fades back in over the battle, saves, and fades out again first (no saves here)
+                // the fully black frame shows for one update before the switch, as in the game (test 93)
                 if let Some((n, k)) = &mut self.fade {
                     *k += 1;
-                    if *k == 6 {
+                    if *k == 7 {
                         self.next = Some(*n);
                     }
                 }
@@ -3038,7 +3057,7 @@ mod window {
                 (Some(_), None) if cursor >= 2 => {
                     let message = self.texts.get(0xB5 + cursor).cloned().unwrap_or_default();
                     let texts = yes_no(message, &self.labels);
-                    self.dialog = Some((menu::Dialog::new(&data.registry.0, 4), texts));
+                    self.dialog = Some((menu::Dialog::new(&data.registry.0, 4, menu::dialog_shows(&texts)), texts));
                     self.row = Some(cursor);
                     println!("dialog");
                 }
@@ -3047,7 +3066,9 @@ mod window {
                 (Some(false), Some(_)) => self.list(data),
                 (None, _) => {}
             }
-            if let Some((d, texts)) = &self.dialog {
+            if let Some((d, texts)) = &self.dialog
+                && d.shown()
+            {
                 dialog_draws(hud, data, r, d, texts, out);
                 let buttons: &[(usize, usize)] = if self.row.is_some() { &menu::MAIN_BAR } else { &[(0, 0)] };
                 bar_draws(hud, data, r, &self.labels, buttons, out);
@@ -3157,6 +3178,38 @@ mod window {
         }
     }
 
+    /// A fade of the whole screen over 6 updates, as the menus' sequences do: out as one closes
+    /// (`FUN_00097270(0.2, c)`), in as the next opens (`FUN_0009724c(0.2, c)`); white for the title's (colour 0),
+    /// else black (1). A quad of alpha trunc(255 · level), the level moving 1 / 6 an update (`FUN_00005c8c`; the
+    /// steps checked live, test 93).
+    struct Fade {
+        white: bool,
+        out: bool,
+        start: Instant,
+    }
+
+    impl Fade {
+        fn new(white: bool, out: bool) -> Fade {
+            Fade { white, out, start: Instant::now() }
+        }
+
+        fn steps(&self) -> u32 {
+            (self.start.elapsed().as_secs_f32() * 30.0) as u32
+        }
+
+        /// Over one update after its last level: the game shows the fully faded frame before it switches (test 93); the
+        /// window usually draws it, but a frame slower than 1/30 s can skip it.
+        fn done(&self) -> bool {
+            self.steps() > 6
+        }
+
+        fn draw(&self) -> SpriteDraw {
+            let k = if self.out { self.steps().min(6) } else { 6 - self.steps().min(6) };
+            let c = if self.white { 1.0 } else { 0.0 };
+            screen_fill([c, c, c, (255 * k / 6) as f32 / 255.0])
+        }
+    }
+
     /// What comes after the movies queued: the title page, a story battle (chapter, battle), or the list after a
     /// story battle (its chapter and battle, and whether side 0 won).
     #[derive(Clone, Copy)]
@@ -3196,6 +3249,8 @@ mod window {
         playing: Option<Playing>,
         movies: std::collections::VecDeque<[usize; 3]>,
         then: Option<Then>,
+        /// the screen fading, over everything
+        fade: Option<Fade>,
         /// the sound device; silent with --background
         sound: Option<audio::Output>,
         state: Option<(
@@ -3258,12 +3313,25 @@ mod window {
             self.state = Some((win, surface, r, scene, Instant::now()));
         }
 
+        /// A screen has closed: true once the screen has faded out (white or black), when the caller switches; the
+        /// first call starts the fade, and the screen stays as it is until then.
+        fn faded(&mut self, white: bool) -> bool {
+            match &self.fade {
+                Some(f) if f.out => f.done(),
+                _ => {
+                    self.fade = Some(Fade::new(white, true));
+                    false
+                }
+            }
+        }
+
         /// Queues the movies before what comes next: the title's (0, 0, 0; `FUN_0001ed94`, SEQ TITLE's state 0), a
         /// story battle's (chapter + 1, battle, 0; `FUN_00045b28`), and after a won story battle its own (chapter + 1,
         /// battle, 1; `FUN_00041e80`), then after a chapter's last battle the chapter's end (chapter + 1, 3, 2;
         /// `FUN_00041a08`). A row without a movie (the tutorial's end) plays nothing.
-        /// shortcut: FUN_00041e80's condition (setup mode 2, the word at +0x10's pointer 0) is taken as a win, and both
-        /// after-movies play before the list; neither is checked live
+        /// FUN_00041e80's condition (setup mode 2, the word at +0x10's pointer 0) is taken as a win; the game played
+        /// chapter 1's after-movies so, on wins only, the chapter's end after battle 3's, before the result pages
+        /// (test 93). shortcut: the engine waits for Z on its 勝利 first, where the game plays them on its own
         fn queue(&mut self, then: Then) {
             self.movies = match then {
                 Then::Title => [[0, 0, 0]].into(),
@@ -3286,6 +3354,8 @@ mod window {
                 self.playing = Playing::new(self.data, self.sound.as_ref(), row);
                 if self.playing.is_some() {
                     self.music = None;
+                    // the title's starts white and fades in over it (SEQ TITLE's states 0 and 2, `FUN_0001ef48`)
+                    self.fade = (row == [0, 0, 0]).then(|| Fade::new(true, false));
                     return;
                 }
             }
@@ -3304,9 +3374,21 @@ mod window {
         }
 
         fn key(&mut self, k: KeyCode, down: bool) {
-            // a movie: Enter is START, which skips it (`FUN_0001efb4`, the battle's phase 2)
+            // nothing takes keys while the screen fades out
+            if self.fade.as_ref().is_some_and(|f| f.out) {
+                self.exit |= down && k == KeyCode::Escape;
+                return;
+            }
+            // a movie: Enter is START, which skips it (`FUN_0001efb4`, the battle's phase 2); the title's fades out to
+            // white first, the movie still playing (SEQ TITLE's state 4, `FUN_0001f084`)
             if self.playing.is_some() || self.then.is_some() {
                 match (down, k) {
+                    // START is taken once the movie plays and has faded in (SEQ TITLE's state 3)
+                    (true, KeyCode::Enter) if matches!(self.then, Some(Then::Title)) => {
+                        if self.playing.is_some() && self.fade.is_none() {
+                            self.fade = Some(Fade::new(true, true))
+                        }
+                    }
                     (true, KeyCode::Enter) => self.next_movie(true),
                     (true, KeyCode::Escape) => self.exit = true,
                     _ => {}
@@ -3385,12 +3467,13 @@ mod window {
                 // the list after a story match: ↑/↓ choose, Z is ○, V is ✕; no key reaches the match
                 // until its choice has been taken, so a press between the answer and the next frame is not lost
                 if let Some(a) = &mut self.after {
+                    // Esc ends the program also while the list fades out
+                    self.exit |= down && k == KeyCode::Escape;
                     if let (true, Some((d, _))) = (down, &mut a.dialog) {
                         match k {
                             KeyCode::ArrowUp | KeyCode::ArrowDown => d.move_cursor(k == KeyCode::ArrowDown),
                             KeyCode::KeyZ => d.confirm(),
                             KeyCode::KeyV => d.cancel(),
-                            KeyCode::Escape => self.exit = true,
                             _ => {}
                         }
                     }
@@ -3499,33 +3582,60 @@ mod window {
                     self.key(k, true);
                 }
             }
-            // the title page has closed on a choice. はじめから leads into the tutorial in the game (sequence 24, with
-            // its story scene and dialogs, not there yet): its match. つづきから goes to the main menu (the game loads
-            // the save first; port-only: no saves yet), and so does データインストール (port-only: not in the engine)
-            if let Some(c) = self.title.as_ref().and_then(|t| t.page.chosen) {
+            // START on the title's movie has faded to white: the movie stops and the page fades in from white (SEQ
+            // TITLE's state 5, `FUN_0001f0fc`). shortcut: the game holds white about 3 updates more while the movie
+            // stops (test 93)
+            if matches!(self.then, Some(Then::Title)) && self.fade.as_ref().is_some_and(|f| f.out && f.done()) {
+                self.next_movie(true);
+                self.fade = Some(Fade::new(true, false));
+            }
+            // a screen that closes fades out over 6 updates first, and the menu that follows fades in from black
+            // (`FUN_00097270(0.2, c)`, `FUN_0009724c(0.2, 1)`; the screens in between stay black until the menu
+            // manager's vt+0x54 returns non-zero, `FUN_00015b64`, `FUN_00018c64`; the engine has no such hold). The
+            // title page has closed on a choice, fading to white (`FUN_0001fa88`).
+            // はじめから leads into the tutorial in the game (sequence 24, with its story scene and dialogs, not there
+            // yet): its match. つづきから goes to the main menu (the game loads the save first; port-only: no saves
+            // yet), and so does データインストール (port-only: not in the engine)
+            if let Some(c) = self.title.as_ref().and_then(|t| t.page.chosen)
+                && self.faded(true)
+            {
                 self.title = None;
+                self.fade = None;
                 if c == 0 {
                     self.queue(Then::Battle(0, 0));
                 } else {
                     self.main = Some(MainScreen::new(self.data));
+                    self.fade = Some(Fade::new(false, false));
                 }
             }
             // the main menu has closed: ✕ goes back to the title; シングルモード's ストーリーモード opens the story list
             // and フリー対戦モード goes to the engine's start screen (port-only: character select is not there yet)
-            if let Some(res) = self.main.as_ref().and_then(|m| m.page.result) {
+            if let Some(res) = self.main.as_ref().and_then(|m| m.page.result)
+                && self.faded(false)
+            {
                 self.main = None;
+                self.fade = None;
                 match res {
                     menu::MainResult::Back => self.queue(Then::Title),
-                    menu::MainResult::Single(0) => self.story = Some(StoryScreen::new(self.data, 0, self.progress)),
+                    menu::MainResult::Single(0) => {
+                        self.story = Some(StoryScreen::new(self.data, 0, self.progress));
+                        self.fade = Some(Fade::new(false, false));
+                    }
                     menu::MainResult::Single(_) => println!("start screen"),
                 }
             }
             // the story list has closed: a story plays its first battle; ✕ goes back to the main menu
-            if let Some(res) = self.story.as_ref().and_then(|s| s.page.result) {
+            if let Some(res) = self.story.as_ref().and_then(|s| s.page.result)
+                && self.faded(false)
+            {
                 self.progress = self.story.take().unwrap().page.progress;
+                self.fade = None;
                 match res {
                     menu::StoryResult::Story(c) => self.queue(Then::Battle(c, 0)),
-                    menu::StoryResult::Back => self.main = Some(MainScreen::new(self.data)),
+                    menu::StoryResult::Back => {
+                        self.main = Some(MainScreen::new(self.data));
+                        self.fade = Some(Fade::new(false, false));
+                    }
                 }
             }
             // the list after a story match has decided: the story's next battle (or the same again), the story list
@@ -3535,6 +3645,7 @@ mod window {
                 self.live = None;
                 self.story_back = None;
                 println!("after battle: {next:?}");
+                // the After list has faded out itself; a menu fades in from black
                 match next {
                     Next::Battle(c, b) => self.queue(Then::Battle(c, b)),
                     Next::Story(c) => self.story = Some(StoryScreen::new(self.data, c, self.progress)),
@@ -3544,9 +3655,15 @@ mod window {
                 if self.then.is_none() {
                     self.reload();
                 }
+                // after the reload, so its time is not taken from the fade
+                self.fade = (self.story.is_some() || self.main.is_some()).then(|| Fade::new(false, false));
             }
-            // movies queued and none playing, or the one playing has ended
-            if self.then.is_some() && self.playing.as_ref().is_none_or(|p| p.m.ended) {
+            // movies queued and none playing, or the one playing has ended; not while START's fade to white runs, which
+            // goes on to the page itself
+            if self.then.is_some()
+                && self.playing.as_ref().is_none_or(|p| p.m.ended)
+                && !self.fade.as_ref().is_some_and(|f| f.out)
+            {
                 self.next_movie(false);
             }
             // the main menu's and the story list's BGM, entry 1 (`FUN_0009744c(0)` as each opens, `FUN_00033c28`)
@@ -3636,6 +3753,13 @@ mod window {
                 sprites.extend(s.draws(self.data, r));
             } else if let Some(m) = &mut self.menu {
                 sprites.extend(m.draws(self.data, r));
+            }
+            // a fade in that is over is dropped
+            if self.fade.as_ref().is_some_and(|f| !f.out && f.done()) {
+                self.fade = None;
+            }
+            if let Some(f) = &self.fade {
+                sprites.push(f.draw());
             }
             r.draw(
                 &scene.frame(f, &posed, &sprites),
@@ -3768,6 +3892,7 @@ mod window {
             playing: None,
             movies: Default::default(),
             then: None,
+            fade: None,
             sound: None,
             state: None,
         };
