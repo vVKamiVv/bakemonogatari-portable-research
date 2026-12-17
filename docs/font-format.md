@@ -59,8 +59,8 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
 
 ## Drawing
 
-- **Size** (read from the code, 2026-12-10): each run of text (one row of a horizontal text, one character of a
-  vertical one) is drawn by the font library into an image of its own (`FUN_000e01a8`, `FUN_000e0e78`, the
+- **Size** (read from the code, 2026-12-10): each run of text (part or all of a row in a horizontal text, one
+  character in a vertical one) is drawn by the font library into an image of its own (`FUN_000e01a8`, `FUN_000e0e78`, the
   texture `FUN_000e9394`: width at +0x10, height at +0x12). A text of size n draws that image at n / its height
   (horizontal) or n / its width (vertical) (`FUN_00023d88`, `FUN_0002d874`, `FUN_0002d998`, `FUN_0002da88`,
   `FUN_0002dc70`). The image's height is 2 + the font's largest glyph height, and a vertical image's width is the
@@ -98,10 +98,16 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   left-aligned in a block centred on x 240, with the last row's top 22 pixels above y 268 (read from the code,
   2026-12-10). Game frames confirm this layout: two rows sit 29 pixels apart and share their left edge (test 92).
   Test 33's fit, 26 pixels apart and centred, was wrong. The subtitle does not appear until the font has rendered
-  every row (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code). In the test PPSSPP, that
-  took 8–14 scene frames from the line's start (test 92). What sets that pace is not yet known. Since test 92, the
-  engine uses this row layout and shows the subtitle from scene frame 12 (`hud::SUBTITLE_SHOWS`, a shortcut). The
-  engine skips characters the font lacks.
+  the page (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code). `FUN_00021ee8` checks
+  each run in the page's run list (text object +0x14 to +0x18 for page 0), and `FUN_0002d804` checks ready
+  flags that other code sets; what sets them is not yet known. With every update logged in the test PPSSPP (test
+  94), the page was marked rendered on scene frame 4 of the line when it held one run, and on frame 5 when it held
+  two or three. Polled without pauses, it was marked on frame 2 for a line with one run and on frame 4 for one with
+  three ([battle-screen.md](battle-screen.md#other-widgets-read)). A row can hold several runs: each row in the
+  page's row list (text object +0x20 to +0x24 for page 0) gives how many runs it takes (`FUN_00023d88`). KYM line
+  151 shows one row, but its page held two runs (test 94). Test 92 had counted 8–14 frames, from captures about 6
+  frames apart. Since test 92, the engine uses this row layout. Since test 94 it shows the subtitle from scene frame 5
+  (`hud::SUBTITLE_SHOWS`, a shortcut). The engine skips characters the font lacks.
 - **Vertical text** (the hand's card text; see below).
 
 ## Vertical text

@@ -122,7 +122,11 @@ used up (player +0x28) (read from the code; the engine draws anims 6–9 since 2
 The cards are a tall strip at the left of the screen. The 3D view and the subtitle stay visible.
 
 - Anim 0 is the whole hand on one timeline: in 0–4, idle loop 10–19, rotate 31–34 / 41–44, spread view 51–54 then
-  loop 65–79, close 20–24, play 120–149, end 241–254 (read). Frames 10–19 match the game's idle hand (**checked**).
+  loop 65–79, close 20–24, play 120–149, end 241–254 (read). The hand starts the play and the end with
+  `FUN_0006ba64`, which plays a range once from its start frame to its end frame − 1, then holds the end frame
+  (read from the code). Frames 10–19 match the game's idle hand (**checked**). The play (120–149) is called the
+  decide below: the hand's animation after side 0 picks a card. The end (241–254) is called the close below: it
+  follows the decide (test 94). Frames 20–24 play instead of the decide in one case (below).
 - Anim 1 is the cursor frame, anims 6 / 7 the left / right arrows (read).
 - The front card's type icon: anim 10 + 6 × type, so 10 石 (type 0), 16 鋏 (1), 22 紙 (2) (**checked**: 石 on the
   tutorial's front card). The spread view uses anims 11–12, 17–18, 23–24 (read).
@@ -133,12 +137,17 @@ The cards are a tall strip at the left of the screen. The 3D view and the subtit
 line text from the character's text file. Entries 30–33 are "……" for empty slots. Each is written vertically in
 the game's font ([font-format.md](font-format.md#vertical-text)), white, size 13 (`FUN_00075444`, read). The column
 is centred on a node of ID13711 anim 0, its top 100 pixels above it. The node is found by its segment's id
-(`FUN_0006b9a0`, `FUN_0002b9a4`): id 3 for the front card (`FUN_00079134`); ids 0–4 are the anim's five card
-nodes. Each text's opacity depends on the hand's mode (widget +0xC); in most modes only the front card's is shown
-(read). **Checked** (test 32): the front card's text lands at the game's place, y 55–222, within about a pixel
+(`FUN_0006b9a0`, `FUN_0002b9a4`); ids 0–4 are the anim's five card nodes, and "node N" below is the node with id N.
+`FUN_00079134` picks the id: 3 for the front card, but 1 in the hand's states 5 and 0xE (the decide and the update
+after it; read from the code). On anim 0's frames 120–150, node 3 moves to x 148 and is hidden, and node 1 is the
+card shown, at (28, 154), where the idle hand's node 3 stands (drawn from ID13711). So the chosen card's text
+stays in place through the decide, as test 94's frames show. Each text's opacity depends on the hand's mode (widget +0xC);
+in most modes only the front card's is shown (read).
+**Checked** (test 32): the front card's text lands at the game's place, y 55–222, within about a pixel
 in x, drawn at 0.65 of the font's pixels: 13 / 20, the vertical text's scale
 ([font-format.md](font-format.md#drawing); read from the code, 2026-12-10). The engine draws the front card's text while side 0 chooses
-(`--battle --window`); the other cards' texts are not drawn. Live in a free battle (test 92), the 15-character
+(`--battle --window`), and the played card's text through the decide and the close (`--out` and the window, test
+94); the other cards' texts are not drawn. Live in a free battle (test 92), the 15-character
 card その手の期待はするだけ無駄だぞ showed its first 13 characters and "…", matching `hud::card_column`. The card
 どうもしない　続けて kept its full-width space as a gap (the font file has U+3000, glyph 107; read from the
 character map in test 92), matching how the engine sets it. When the hand turned (← / →), the old front card's text
@@ -162,8 +171,15 @@ The parts fade in over about 10 frames and out by frame 54; the type icon stops 
 When the player's card is played, `FUN_00075f50` only stores the lines. The hand (a state machine on widget +0xC,
 `FUN_000749f4`, fed events through `FUN_00074724`) plays the player's own set on the left (read):
 
-- When the player's choice ends (`FUN_00035c94`, event 7), state 0xE (`FUN_000751b8`) plays the hand's close
-  (anim 0, frames 241–254) and the type icon 13 + 6 × type over frames 0–9: it flies from the hand.
+- A pick sends the hand event 4. State 0xC (`FUN_00078278`) then starts the decide and moves to state 5
+  (`FUN_000750b8`; timed in the table below). State 5 keeps events 7 (the choice's end, `FUN_00035c94`) and 8 in
+  the hand's event queue, drops any other event, and moves to state 0xE once anim 0 ends.
+- State 0xE (`FUN_000751b8`) takes event 7. It plays the hand's close (anim 0 from 0xF1 to 0xFF: frames 241–254,
+  then 255 held) and the type icon 13 + 6 × type over frames 0–10, which flies the icon from the hand. It then moves
+  to state 10. If the hand's chosen slot (widget +0x40) is 3, it moves to state 0x10 instead, with no close and no
+  fly-in (read from the code, 2026-12-17). The battle's choice code (`FUN_0003f5e8`) sets +0x40 through
+  `FUN_00069c34` → `FUN_0007482c`: to 0, 1 or 2 when `FUN_000c2f94` reports 0x13, 0x14 or 0x15, else to 3. The
+  hand's resets also set it to 3 (read from the code).
 - State 10 (`FUN_00077b08`) waits for the fly-in to end, then plays the icon on over frames 10–64 and starts 属性
   (anim 46), the matchup (47–49) and 相性 (50) with above / below 100 (51 / 52), frames 0–54, as for the other side.
   At exactly 100, anims 50 and 53 are hidden. In a combo, the next play's card scene sends event 5
@@ -177,18 +193,59 @@ hand's place until near frame 27 of the card's scene. The icon then flew to the 
 13 + 6 × type. In ID13711, frame 0 sits at the hand's place (47, 47) and frame 10 at (212, 47) (drawn from the
 file); the captures show the icon at both places. 属性 faded in from near frame 37, varying by about 3 frames
 between plays, and was fully shown by frames 44–53. Test 90's tutorial captures of KYM line 151 agree (checked in
-test 91): the icon is mid-flight on frame 36, and 属性 is shown by frame 55.
+test 91): the icon is mid-flight on frame 36, and 属性 is shown by frame 55. Test 94 logged every update and timed
+these steps exactly: the fly-in starts on scene frame 27 and 属性 on 37 (below).
 
-So side 0's fly-in starts near scene frame 27 and 属性 near frame 37 (test 91). An earlier reading of the code
-(2026-12-09) put the banner's start on scene frame 6. That reading had the banner (属性 and the icon's play-on)
-start 10 frames after the choice ends, when the fly-in in `FUN_000751b8` is over, and the card's scene start 4
-frames after the choice, through a 2-frame sync in `FUN_000c3140` and then `FUN_000319e8`. What causes the wait
-before the fly-in is not yet known.
+**What waits before the fly-in** (test 94). The tutorial was played as a normal battle. A pausing breakpoint on the
+sequence manager's per-update call (`FUN_000119a4`, at 0x119A8, as in test 93) stopped the game once per update.
+At each stop the hand's state (widget +0xC), the card scene's frame counter (scene object +0x10) and both VRAM
+buffers were logged. Over 6 of side 0's card plays in two test runs, the card scene's frame went up by exactly 1 per
+update, and the hand's states came on the same scene frames each time. In one play, a CPU's special cut in after
+the card scene's frame 49 ([open-checks.md](open-checks.md#battle-rules)); state 0x10 still came 55 updates after
+state 0xB.
 
-The engine starts side 0's fly-in on scene frame 27 and its 属性 and 相性 parts on frame 37 (`engine/src/hud.rs`).
-In test 91, a re-render of `--battle 0:0 --seed 1 --out` placed the type icons and the 属性 row where test 90's
-frames 36 and 55 of line 151 show them. The engine does not keep the hand's front card shown before the fly-in. As
-a shortcut, it also times a combo's next line as a card; event 5 in `FUN_0007689c` has not been checked live.
+| Scene frame | Hand state | What happens |
+|---|---|---|
+| from 4 updates before frame 0 | 5 (`FUN_000750b8`) | the decide, started by event 4 in state 0xC (`FUN_00078278`): anim 0 from frame 120 to 150 (30 frames), and the 決 emblem (anim 62) placed on the chosen card's node (`FUN_00079134`, `FUN_0006b858`) |
+| 26 | 0xE (`FUN_000751b8`) | anim 0 has ended, so state 5 has moved on |
+| 27 | 10 (`FUN_00077b08`) | state 0xE has taken event 7 and started the hand's close (anim 0 frames 241–254, then 255 held) and the icon's fly-in |
+| 37 | 0xB (`FUN_00075180`) | the fly-in is over: the icon plays on and 属性 (anim 46) starts |
+| 92 | 0x10 (`FUN_0007652c`) | anim 46 has ended |
+
+So the wait before the fly-in is the decide. It runs 30 frames from the pick, and the card's scene starts 4 frames
+into it (read from the code and logged at every update). When the chosen slot (+0x40) is 3, event 4 plays anim 0
+frames 20–24 and holds 25 instead (read from the code). Which choice leaves +0x40 at 3 is not yet known.
+
+Until scene frame 27 the game shows the chosen card, its text and its type icon at the hand's place, with the 決
+emblem over the card's middle (test 94's captures). The emblem is fully shown from about scene frame 0 to 12, very
+faint on 16 and gone from 17. This fits anim 62 starting with the decide, so that its frame is the scene frame + 4:
+in ID13711 its alpha is 1.0 over frames 8–16, 0.2 on 20 and 0 from 21 (drawn from the file). Over scene frames
+27–31 the card slides out to the left.
+
+An earlier reading of the code (2026-12-09) put the banner's start on scene frame 6. It had the card's scene start
+4 frames after the choice, through a 2-frame sync in `FUN_000c3140` and then `FUN_000319e8`. The 4 frames agree
+with the log, but that reading missed the decide, which plays before state 0xE (`FUN_000751b8`).
+
+**In the engine** (`hud::items` in `engine/src/hud.rs`). During side 0's card scene, up to scene frame 26, the
+engine draws the decide: anim 0 at frame 124 + scene frame (capped at 150), the card's type icon (anim 10 + 6 ×
+type) and its text. It draws the 決 emblem as anim 62 at frame scene frame + 4, up to anim frame 20 (scene frame
+16). From scene frame 27 it draws the close, anim 0 frames 241–253, as the icon flies in; 属性 and 相性 start on
+frame 37. From scene frame 40 it draws no hand (a shortcut): the game holds the close's end frame, 255, but by
+frame 254 the cards are off screen at alpha 0.04 (drawn from ID13711). The engine places the text and the emblem
+on node 1 during the decide, where the game's frames show them, and the text on node 3 during the close (see
+**Card text** above). It draws the decide only for side 0's plain card, not for a combo's lines (the starter
+included) or a cut-in card (read from `hud::items`). What the game's hand does for those has not been seen live.
+As a shortcut, the engine also times a combo's next line as a card; event 5 in `FUN_0007689c` has not been
+checked live.
+
+**Checked** (test 94). In a `--battle 0:0 --seed 1 --out` render, frames 0–31 of KYM line 151 matched the game's
+per-update captures in the card's place, its icon, the emblem's fade and the close. The card's text was not
+compared. Test 94 had overwritten all 30 entries of side 0's deck (player +0x3C) with one card, and the game's
+card kept the text of the card dealt before it (いや、違う違う違う！自分…) while line 151 played. The engine draws
+the played line's text, which is what a card's text holds (entries 0–29 above). In the window
+(`--battle 0:0 --seed 1 --window`, captures about 0.05 s apart), one pick showed the decide with the played card's
+text (ひねてなんかない, KYM line 56) and the emblem, then the close. The window's frames were not compared with the
+game's.
 
 In the game the banner shows, for example, 鋏 and 石 with "属性: ✕" (test 90's tutorial capture of KYM line 151,
 frame 55). **Checked** (test 36): side 1's parts sit where the `.ama` file puts them, as in a game frame. Side 1's
@@ -213,8 +270,13 @@ So side 1's icon stays on its frame 48, which is fully opaque in ID13711 (drawn 
 card or the round's start (read from the code). Side 0's icon fades on its
 last frames, from alpha 0.8 on frame 61 to 0.2 on frame 64, its last (drawn from ID13711, test 91). **Checked** live (test
 91): side 1's last icon stays visible beside side 0's icon through side 0's next card scene and the choice after
-it. Side 0's icon was gone by frame 90 of its own scene. If its animation ran one frame per scene frame from scene
-frame 27, frame 90 would still show it faintly (anim frame 63, alpha 0.4). Why it was gone is not yet known. The
+it. With every update logged (test 94), side 0's icon and its 属性 row were fully shown to scene frame 87. They
+faded over 88–91, were very faint on 90 and 91, and were gone on 92. Those are the icon's anim frames 61–64, at one
+anim frame per scene frame from the fly-in's start on frame 27. The engine's render of the same line fades the icon
+on the same frames. In the icon's box, the difference from the background on frames 88–91 is about 0.8, 0.6, 0.4
+and 0.2 of the fully shown icon's, in both the game's captures and the engine's frames (measured in test 94). Test
+91 had seen the icon "gone by frame 90" in captures about 6 frames apart; it likely counted the faint frames as
+gone (not re-checked). The
 HUD switch (↑, save +0x11E0; `FUN_0003b590` → `FUN_0006a104`) sets the hidden flag
 of the name plates, gauges, bar-tip icon, and bar only, not of the hand, so it leaves the banners shown (read from
 the code). The engine draws each banner during its card or combo scene. It keeps side 1's last type icon on frame
@@ -390,17 +452,33 @@ the code). The engine draws each banner during its card or combo scene. It keeps
   the scene player's frame, +0x10, over 5 plays). It kept counting while the scene player held its last frame. KYM
   line 211 (line +0x0A = 160) turned to its second page when the counter passed 160, 159 frames after its scene
   started, while the scene player held its last frame, 120 (test 92). The subtitle does not appear until the font
-  has rendered every row of the text (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code).
-  Live, a subtitle first appeared 8–14 scene frames into its line (test 92). A page's rows are left-aligned in a
-  block centred on x 240 and stack upwards from the line box's bottom (`FUN_0006d5f8`: block anchor 2, bottom
+  has rendered the page (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code). Each page
+  has a list of text runs at +0x14 to +0x18 (page 0's offsets in the text object; pages are 0x108 bytes apart).
+  Each run is drawn into an image of its own ([font-format.md](font-format.md#drawing)). The page's row list
+  follows at +0x20 to +0x24. Each row's first word gives how many runs it takes, in order from the run list
+  (`FUN_00023d88`), so one row can hold several runs. `FUN_00021ee8` reports the page ready once `FUN_0002d804`
+  finds every run ready, and `FUN_0002d804` only checks flags that other code sets. `FUN_000214b0` then sets the
+  page's flag at +0x68, and
+  `FUN_00021628` draws nothing while that flag is clear (read from the code). KYM line 151 shows one row, but its
+  page 0 held two runs (test 94); where its text is split is not yet known.
+
+  With every update logged (test 94, 6 lines), the subtitle object's page 0 flag cleared on the update before the
+  new scene's frame 0, while the old scene still showed its last frame. The flag was set on scene frame 4 when the
+  page held one run, and on frame 5 when it held two or three. VRAM captures show KYM line 151 first on frame 5,
+  the frame its flag was set. A second test session polled memory without breakpoints (about 8 polls a second).
+  It saw the flag set on scene frame 2 for a line with one run and on frame 4 for one with three: 1–2 frames
+  sooner than with a pause at every update. Whether the pauses delay the font's work is not yet known. Test 92 had
+  counted 8–14 frames, from captures about 6 frames apart.
+
+  A page's rows are left-aligned in a block centred on x 240 and stack upwards from the line box's bottom (`FUN_0006d5f8`: block anchor 2, bottom
   anchor 1, rows left-aligned by default; read from the code, 2026-12-10; [font-format.md](font-format.md#drawing)).
   `FUN_00024088` places rows size + 2 + 8 · size / 24 = 28.7 pixels apart at size 20, with the last row's top
   22 pixels above y 268 (read from the code, 2026-12-10). Game frames confirm this layout (**checked**, test 92):
   KYM line 211's two rows on page 1 sit at y 221–234 and 250–263, both starting at x 82, and line 150's two rows
   sit at y 220–235 and 249–263, both starting at x 69. Test 33's fit, 26 pixels apart and centred, was wrong. The
   engine draws the subtitle in `--battle --out` and `--battle --window` over each scene whose line has text (the
-  round-start line and some replies have none). It shows the subtitle from scene frame 12 (`hud::SUBTITLE_SHOWS`, a
-  shortcut), using these pages (`hud::subtitle_page`) and rows. In test 92, the engine's two rows for KYM line 150
+  round-start line and some replies have none). It shows the subtitle from scene frame 5 (`hud::SUBTITLE_SHOWS`, a
+  shortcut; test 94), using these pages (`hud::subtitle_page`) and rows. In test 92, the engine's two rows for KYM line 150
   land within a pixel of the game's in x and y, except that the second row ends 3 pixels further right (x 193
   against the game's 190).
 - **Match end** (`FUN_00035a84`): 壹 / 貳 or 敵 by the winner, with 勝者.
@@ -456,10 +534,9 @@ the code). The engine draws each banner during its card or combo scene. It keeps
 
 ## Not yet known
 
-- What delays side 0's type-icon fly-in until near scene frame 27 is not yet known (test 91; `FUN_000751b8` was read
-  from the code as starting a 10-frame fly-in right after the choice). Check: set pausing breakpoints past the first
-  instruction of `FUN_000751b8` and `FUN_000749f4`, and read the card scene's frame (`player +0x10`) at each stop.
-- What sets the subtitle's first frame is not yet known. The game shows it once the font has rendered every row
-  (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code), which took 8–14 scene frames from
-  the line's start in the test PPSSPP (test 92). The engine shows it from frame 12 (`hud::SUBTITLE_SHOWS`, a
-  shortcut).
+- What sets the ready flags that `FUN_0002d804` checks is not yet known. So the subtitle's first frame is only
+  measured: scene frame 4 or 5 with every update logged, and frame 2 or 4 when polled without pauses (test 94). The
+  engine shows it from frame 5 (`hud::SUBTITLE_SHOWS`, a shortcut).
+- Which of side 0's choices leaves the hand's chosen slot (+0x40) at 3 is not yet known. Event 4 then plays anim 0
+  frames 20–24 instead of the 30-frame decide, and state 0xE skips the close and the fly-in (read from the code).
+  The engine draws the decide for every plain card of side 0's.

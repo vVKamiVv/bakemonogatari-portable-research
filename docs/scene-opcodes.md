@@ -17,7 +17,12 @@ Scenes are lists of 0x30-byte commands (layout in [formats.md](formats.md#scene-
   If the scene has a voice (0x0F / 0x44), `END.a0` is the number of frames to wait after the voice ends
   (−1 = ignore the voice); without a voice it is forced to −1. Game code polls `FUN_0005604c` ("finished")
   and moves on; the player does not loop or wait for input. *Checked in-game.*
-- **Frame rate:** one scene frame per game frame, 30 per second (a 90-frame scene lasted 3 s in-game).
+- **Frame rate:** one scene frame per game frame, 30 per second (a 90-frame scene lasted 3 s in-game). With a
+  pausing breakpoint on the sequence manager's per-update call (`FUN_000119a4`, at 0x119A8), the scene object's
+  frame counter (+0x10) went up by exactly 1 per update through KYM scene 61 (frames 0–104) and the CPU's scenes
+  (test 94). Each update draws the frame it leaves in +0x10 (test 94's VRAM captures against
+  `--line KYM:151 --out`). KYM scene 61's cuts to white (frame 50) and to TUB (frame 72) landed on the same
+  frames as in `--line KYM:151 --out` (test 94). Frames 0–49 are a still shot, so only the cuts could be timed.
 - **Playing scenes natively:** the PC engine's scene interpreter (`engine/src/scene.rs`, [engine.md](engine.md))
   runs the motion, placement, visibility, camera, preset, random-motion and `SPRITE_SHOW` commands, and matches the game frame
   for frame in Hanekawa's scene 52. It also collects the sounds `VOICE_START` and `SE_PLAY` start, for

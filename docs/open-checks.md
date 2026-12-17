@@ -75,8 +75,13 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
   back, or start the race as the defender.
 - **The CPU's interrupt frame.** `FUN_0003e3a4` decides when its 45-update countdown (+0x5B0) runs out. Test 88
   logged, by the scene counter the battle reads, the roll at frame 43 of the attacker's card, the choice at 45 and
-  state 0xF at 46; why the roll comes 2 frames early is not yet known. Check: log +0x5B0 and the scene frame from
-  the update that sets mode 4.
+  state 0xF at 46; why the roll comes 2 frames early is not yet known. Test 94 (run r3, every update logged) saw
+  the same timing when TUB interrupted with her special (choice 4; 敵 発動 and the 超必殺技 prompts showed). State
+  0xF came on KYM scene 61's frame 46, and the attacker swapped on 47. TUB's scene 111 showed frame 0 on the update
+  after frame 49, so the cut card played 50 frames (0–49). The engine plays 52 (`battle::CUT`, from the code's
+  2-frame sync and test 55, which put state 0xF on frame 48). Not yet known: whether a CPU cut-in card (choice 3)
+  also starts 2 frames before `CUT`. Check: log +0x5B0 and the scene frame from the update that sets mode 4, and log
+  every update through a CPU cut-in card.
 - **Cards a free battle does not play.** In a free battle against HTG (test 92), side 0's deck was filled with
   card 461 (KYM line 515). Although line 515 appears in KYM's deck tables (read from ID14293 in test 92), the front
   card showed "……" (the text of an empty slot; read from the code,
@@ -92,21 +97,18 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
 
 ## Battle screen
 
-- **What delays side 0's fly-in.** In live play (test 91, 8 plays in a free battle), side 0's type icon leaves the
-  hand near frame 27 of its card's scene, and 属性 starts near frame 37. Until then, the hand's front card and its
-  text stay shown (test 91). Read from the code, `FUN_000751b8` starts a 10-frame fly-in right after the choice.
-  What causes the wait before the fly-in is not yet known. The engine starts the fly-in on frame 27 and does not keep
-  the front card shown ([battle-screen.md](battle-screen.md#hand-cards-id13711), test 91). Check: set pausing
-  breakpoints past the first instruction of `FUN_000751b8` and the hand's state machine `FUN_000749f4`, and read the
-  card scene's frame (`player +0x10`) at each stop.
-- **The banners' frames.** The banner parts' fades were captured only every 5 frames or so: 属性 fades in over about
-  10 frames from near frame 37 (test 91). The game hides side 1's held icon when side 1 plays no card
-  (`FUN_00075f50`, read from the code), while the engine keeps it (`hud::Fx::held`, test 91). Side 0's combo
-  next-line banner (event 5, `FUN_0007689c`) has not been checked live; the engine times it as a card (test 91).
-  Side 0's icon was gone by frame 90 of its scene (test 91). If its animation ran one frame per scene frame from
-  scene frame 27, frame 90 would still show it faintly (anim frame 63, alpha 0.4; drawn from ID13711), and the
-  engine draws it so. Why it was gone is not yet known. Check: capture every frame through a card
-  scene, a combo's next line, and a CPU turn with no card.
+- **The banners on a combo and on a turn with no card.** Side 0's card plays are settled with every update logged
+  (test 94). The hand's decide (its animation after a pick), its close, the fly-in on frame 27, 属性 on 37, and the
+  icon's fade over 88–91 match the engine frame by frame ([battle-screen.md](battle-screen.md#hand-cards-id13711)).
+  Two parts of that were not compared. The picked card's text: test 94 had overwritten side 0's deck in the game, so
+  the game's card kept the text of the card dealt before, while the engine shows the played line's text. And the
+  engine's window: its decide was seen for one pick only, not compared with a game frame. Not yet seen live: side
+  0's combo next-line banner (event 5, `FUN_0007689c`; the engine times it as a card), the hand on a combo starter,
+  and a turn where side 1 plays no card. The game hides side 1's held icon on such a turn (`FUN_00075f50`, read
+  from the code), while the engine keeps it (`hud::Fx::held`, test 91). Test 94 saw neither a combo nor a CPU turn
+  without a card: every CPU turn played a card, and side 1's held icon stayed through side 0's replies. Check: log
+  every update through a combo (deal a starter and its next lines as test 37 did), through a CPU turn with no card,
+  and through a card picked from a hand dealt normally (its text during the decide).
 - **The bar-tip icon and the gauges' anims, against game frames.** The icon's states and their anims, and the
   gauges' anims at 250, 500 and 1000, are read from the code and drawn by the engine since 2026-12-09
   ([battle-screen.md](battle-screen.md#bar)); test 85's `--out` render shows them (the icon's anims, a full gauge's
@@ -134,8 +136,12 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
   (read from the code; [menus.md](menus.md#after-a-story-battle),
   [battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)). The stamps (ID14141 anims 0x43–0x47: 可, 良, 優,
   秀, 不可) and the coins (ID14139 anims 1–5: +0, +2, +3, +5, +10) were drawn from the files (test 91). Live, test 66
-  saw the loss stamp (recorded as 否; it is 不可) and test 88 saw 可. The engine shows its own 勝利 / 敗北 instead. The pages' timing has not been compared with
-  the game. Check: capture page 0xF after a won match and after a lost match.
+  saw the loss stamp (recorded as 否; it is 不可) and test 88 saw 可. Test 93 captured page 0xF after a won story
+  battle (可, thinking time 1:01) and after a lost one (不可), and page 0x10 after chapter 1's battle 3 (可 優 優 優).
+  The engine shows none of these pages: it shows its own 勝利 / 敗北 over the last scene. Their timing cannot be
+  compared until the engine has them. Check: draw page 0xF in the engine from ID14141 and ID14139 with the result
+  numbers ([battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)), then compare its frames with test
+  93's captures.
 
 ## Font
 
@@ -148,13 +154,18 @@ Test 92 settled the subtitle's row layout and page timing; the engine follows bo
   glyphs. The outline's darkness and blend were not measured, because no game capture shows the same text over the
   same background as an engine frame. Check: capture in the game a line the engine renders over a bright part of the
   same scene, and compare the ring's pixels.
-- **The subtitle's first frame.** The game shows a subtitle once the font has rendered every row (`FUN_00021628`
-  waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code). Each page's flag at +0x68 marks its rows as
-  rendered: `FUN_000214b0` sets it once `FUN_00021ee8` reports them done, and `FUN_00021628` draws nothing while that
-  flag is clear (read from the code). In the test PPSSPP, a subtitle first appeared 8–14 scene frames into its line,
-  a little sooner for fewer rows (test 92). What sets that pace is not yet known. The engine shows the subtitle from
-  frame 12 (`hud::SUBTITLE_SHOWS`, a shortcut). Check: log the frame at which `FUN_000214b0` sets each page's +0x68
-  for texts of 1, 2 and 3 rows.
+- **The subtitle's first frame.** The game shows a subtitle once the font has rendered its page (`FUN_00021628`
+  waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code). Each page's flag at +0x68 marks it as rendered:
+  `FUN_000214b0` sets it once `FUN_00021ee8` reports every text run in the page's run list (+0x14 to +0x18) ready,
+  and `FUN_00021628` draws nothing while that flag is clear (read from the code). With every update logged (test
+  94, 6 lines), page 0's flag was set on the new scene's frame 4 when the page held one run, and on frame 5 when it
+  held two or three. VRAM showed KYM line 151 first on frame 5. Memory polled without breakpoints (about 8 polls
+  a second) saw the flag set on frame 2 of a line with one run and on frame 4 of one with three, 1–2 frames
+  sooner than with the pauses. Test 92's 8–14 frames came from captures about 6 frames apart. The engine shows the
+  subtitle from frame 5 (`hud::SUBTITLE_SHOWS`, a shortcut), so against a game running without pauses it may be
+  1–3 frames late. Not yet known: what sets the ready flags that `FUN_0002d804` checks, and so whether the wait
+  grows with the text's length; and whether the pauses delay the font's work. Check: read the code that writes
+  those flags, and poll more lines without pauses (one, two and three runs).
 - **Other card texts.** Live in test 92, a 15-character card showed its first 13 characters and "…", and a
   full-width space stayed a gap, matching how the engine sets them
   ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Three things remain uncompared. First, a card with a
@@ -179,12 +190,22 @@ one that plays it, up to about 20 s earlier (line 151, test 90).
   same position, with a mean per-channel difference of 12.4–20.2 out of 255 (mostly the HUD). At frame 45, HTG
   countered (超必殺技返し), so later frames showed her counter instead of the cut-in. Frames 45–150 are not yet
   compared. Check: capture line 150 again with side 1's gauge set to 0.
-- **The scene player's timing, live.** Captured game frames of KYM line 151 (KYM scene 61) matched `--line KYM:151` at
-  frames 1–9, 16, 23, 36 and 55 (mean per-channel difference 8.5–12.9 out of 255, mostly the HUD; test 90). Each
-  capture matched an engine frame within 0–3 frames of the executor's frame number. Because later stops skipped frames,
-  the one-frame timing rules read from the code (test 81) remain unchecked live. At frame 86 the listener stood in a
-  different random motion from the engine's (`RANDOM_MOTION(1)` at frame 71 picks a row at random). Check: find a way
-  to capture every frame without skips, then compare TUB scene 52 and KYM scene 61 frame by frame.
+- **TUB scene 52 frame by frame.** With every update logged (test 94), KYM scene 61's frame counter went up by 1 per
+  update. Its cuts (to white at frame 50, to TUB at 72) landed on the same frames as `--line KYM:151 --out`
+  ([scene-opcodes.md](scene-opcodes.md)). Frames 0–49 of that scene are a still shot, so its motions could not be
+  timed. TUB scene 52 (line 49) was not captured: with the tutorial flag cleared, the CPU played other lines. Check:
+  with every update logged, play the tutorial with its flag set until TUB plays line 49, and compare each frame with
+  `--line TUB:49 --out`.
+- **The camera from frame 71 of KYM scene 61.** At frame 71 the scene sets `CAMERA_EYE_REL(3.09, 14.03, 7.07)`,
+  `CAMERA_TARGET_REL(3.74, 14.36, -0.43)` and `CAMERA_FOV2(35)`, after `SET_FORMATION(1)` and `SCENE_PRESET(53)`
+  (`scene_dump.py`). From frame 72 the game frames TUB smaller, standing left of centre, with the classroom's front
+  wall and its board behind her (test 94, tutorial on 教室). The engine (`--line KYM:151` on stage 1, and
+  `--battle 0:0 --out`) frames her larger and centred, with the windows behind her. Test 90's frame 86 (KYM vs HTG
+  on 教室) shows the same difference. At frame 86 the listener also stood in a different random motion from the
+  engine's (`RANDOM_MOTION(1)` at frame 71 picks a row at random; test 90). Why the camera differs is not yet known.
+  Two candidates: how the `_REL` camera commands use the formation or the preset, and the stage yaw the engine does
+  not add ([stage-format.md](stage-format.md)). Check: read where `CAMERA_EYE_REL` takes its origin and compare the
+  engine's camera matrix with the game's at frame 72.
 - **The stage shown again after a movie.** `MOVIE_START` (opcode 0x3A) hides the stage's parts; the next scene's
   start, a preset change and opcode 0x1B show them again (read from the code; in the engine since test 81). This is not
   yet seen live: KYM line 107 (CMN 141, movie at frame 75) did not play during test 90's free battle. Check: watch a
@@ -328,8 +349,10 @@ list held were read from the code on 2026-12-10; what is left:
 - Battle: the system lines with no reader ([battle-flow.md](battle-flow.md#not-yet-known)).
 - Battle: why some deck cards play as an empty slot in a free battle, and why card 517 stopped the test PPSSPP's
   debugger (test 92, [Battle rules](#battle-rules)).
-- Battle screen and font: what delays side 0's fly-in, and what sets the first frame of a subtitle and of a dialog
-  (test 93: a dialog shows after 8–18 updates, more for longer texts) ([battle-screen.md](battle-screen.md#not-yet-known),
+- Battle screen and font: what sets the font's pace, which decides a subtitle's first frame (scene frame 4 or 5
+  with every update logged, 2 or 4 polled without pauses; the ready flags `FUN_0002d804` checks, test 94) and a
+  dialog's (test 93: a dialog shows after 8–18 updates, more for longer texts); and which of side 0's choices leaves
+  the hand's chosen slot (+0x40) at 3 (test 94) ([battle-screen.md](battle-screen.md#not-yet-known),
   [font-format.md](font-format.md), [menus.md](menus.md#the-dialog-box-page-22)).
 - Talk lines: which screen shows the id list built from field +0x7A ([talk-lines.md](talk-lines.md#not-yet-known)).
 - Particles: the first and last frames of an effect, the colour rounding, the unread fields

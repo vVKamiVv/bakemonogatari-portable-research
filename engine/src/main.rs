@@ -2033,7 +2033,8 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
                 t,
             };
             let shown = hud::subtitle_page(&subtitle, i as f32, page);
-            hud.draws(data, r, &v, shown, "")
+            // a card's text is its line's (the hand's decide shows it)
+            hud.draws(data, r, &v, shown, &subtitle)
         };
         let h = write_frames(a, data, &mut r, &mut sc, frames, held, name, &mut overlay);
         carried = input.clone().map(|p| (hud::Prompt::landed(p), frames as f32));
@@ -2314,8 +2315,12 @@ mod window {
                 .ask
                 .as_ref()
                 .map(|(hand, _, _)| (hand.clone().map(|c| c.map(|c| c.kind)), self.cursor));
-            let card = self.ask.as_ref().and_then(|a| a.0[self.cursor].as_ref());
-            let card = card.map_or("", |c| &c.text);
+            // while side 0 chooses, the front card's text ("" for an empty slot); after the choice, the played
+            // card's, which is its line's (the hand's decide shows it)
+            let card = match &self.ask {
+                Some(a) => a.0[self.cursor].as_ref().map_or("", |c| &c.text),
+                None => self.subtitle.0.as_str(),
+            };
             let line_t = self.start.elapsed().as_secs_f32() * 30.0;
             // one step per line frame from its start, as --out does, so a line's load time is not stepped
             let now = line_t as u32 + 1;

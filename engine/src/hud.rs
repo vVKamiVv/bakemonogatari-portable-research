@@ -518,9 +518,9 @@ fn item(file: u32, anim: usize, frame: f32) -> Item {
 }
 
 /// shortcut: the game draws a subtitle once the font has drawn each of its rows (FUN_00021628 waits on
-/// FUN_00021ee8), 8–14 frames into the line in the test PPSSPP (test 92); a fixed frame here, until the font
-/// renderer's pace is read
-pub const SUBTITLE_SHOWS: f32 = 12.0;
+/// FUN_00021ee8); with every update logged in the test PPSSPP, from scene frame 4 or 5 (test 94). A fixed frame
+/// here, until the font renderer's pace is read
+pub const SUBTITLE_SHOWS: f32 = 5.0;
 
 /// The subtitle's page `frames` into its line (FUN_00022320 splits, FUN_000214b0 turns the pages): the text splits
 /// at every second line break into at most 3 pages (the rest is dropped); each page but the last shows until the
@@ -602,7 +602,8 @@ pub fn icon_anims(i: &Icon) -> Vec<(usize, f32)> {
 
 /// The files `items` asks `anchor` about.
 pub fn anchors(v: &View) -> Vec<u32> {
-    let cards = if v.hand.is_some() { CARDS } else { 0 };
+    let decide = v.banner.is_some_and(|(b, _)| b.side == 0);
+    let cards = if v.hand.is_some() || decide { CARDS } else { 0 };
     let race = v
         .prompt
         .as_ref()
@@ -705,11 +706,51 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     // (58) with above / below 100 (59 / 60), frames 0–54; at exactly 100 相性 is hidden. Side 0's are the same
     // parts on the left: icon 13 + 6 × type and anims 46–52 (FUN_0007689c / FUN_00077b08).
     // Side 0's icon flies in from the hand over its frames 0–9 (FUN_000751b8) and plays on over 10–64, which
-    // starts the other parts. In a free battle (test 91, 8 plays) the fly-in started near scene frame 27 and 属性
-    // near 37, give or take 3; the code's wait before the fly-in is not yet known.
+    // starts the other parts: the fly-in on scene frame 27 and 属性 on 37, logged once per update (test 94).
     // shortcut: a combo's next line starts side 0's parts through event 5 (FUN_0007689c), not checked live; it is
     // timed as a card here
     const SIDE0_FLY: f32 = 27.0;
+    // What waits: once side 0 chooses a card (FUN_00078278, event 4) the hand plays its decide, anim 0 frames
+    // 120–150, with the 決 emblem (anim 62) on the chosen card's node (FUN_00079134), and keeps the front card, its
+    // text and type icon. The card's scene starts 4 frames in, so the decide ends on scene frame 26 (FUN_000750b8)
+    // and FUN_000751b8 then closes the hand (anim 0 frames 241–255) as the icon flies in (test 94, every update
+    // logged). The game then holds the close's end frame, 255; by frame 254 the cards are off screen at alpha 0.04
+    // (drawn from ID13711).
+    // shortcut: the engine stops drawing the hand from scene frame 40 instead of holding frame 255
+    // shortcut: a combo's lines and the other choices (+0x40 = 3: frames 20–25) are not drawn so, not checked live
+    if let Some((b, t)) = v
+        .banner
+        .filter(|(b, _)| b.side == 0 && b.combo == 0 && !b.cut_in)
+    {
+        let f = if t < SIDE0_FLY {
+            (124.0 + t).min(150.0)
+        } else {
+            241.0 + t - SIDE0_FLY
+        };
+        if f < 254.0 {
+            out.push(item(CARDS, 0, f));
+            if t < SIDE0_FLY
+                && let Ok(k @ 0..=2) = usize::try_from(b.kind)
+            {
+                out.push(item(CARDS, 10 + 6 * k, 10.0));
+            }
+            // on frames 120–150 node 3 moves to x 148 and is hidden; node 1 is the card shown, at (28, 154), where
+            // the idle hand's node 3 stands and where the game draws the text and the emblem (drawn from ID13711;
+            // test 94's frames)
+            let node = if t < SIDE0_FLY { 1 } else { 3 };
+            let [x, y] = anchor(CARDS, 0, f, Some(node));
+            out.push(Item {
+                at: [x, y - 100.0],
+                ..item(CARD_TEXT, 0, 0.0)
+            });
+            if t + 4.0 < 21.0 {
+                out.push(Item {
+                    at: [x, y],
+                    ..item(CARDS, 62, t + 4.0)
+                });
+            }
+        }
+    }
     let banner = v.banner.and_then(|(b, t)| match b.side {
         0 => (t >= SIDE0_FLY).then_some((b, t - SIDE0_FLY)),
         _ => Some((b, t)),
@@ -1189,9 +1230,9 @@ mod tests {
     #[test]
     fn subtitle_pages() {
         let t = "a\nb\nc\nd\ne";
-        // hidden until frame 12; the counter (frame + 2) must pass the page time
-        assert_eq!(subtitle_page(t, 11.0, 20), "");
-        assert_eq!(subtitle_page(t, 12.0, 20), "a\nb");
+        // hidden until frame 5; the counter (frame + 2) must pass the page time
+        assert_eq!(subtitle_page(t, 4.0, 20), "");
+        assert_eq!(subtitle_page(t, 5.0, 20), "a\nb");
         assert_eq!(subtitle_page(t, 18.0, 20), "a\nb");
         assert_eq!(subtitle_page(t, 19.0, 20), "c\nd");
         assert_eq!(subtitle_page(t, 500.0, 20), "e");
@@ -1255,10 +1296,21 @@ mod tests {
                 .count(),
             1
         );
-        // side 0's card (13, 石): nothing of its own before frame 27, then the fly-in, then 属性 (46) at 37;
-        // side 1's 紙 held throughout
-        assert_eq!(cards(&s, Some(card(0, 0)), 20.0), [(26, 48.0)]);
-        assert_eq!(cards(&s, Some(card(0, 0)), 30.0), [(13, 3.0), (26, 48.0)]);
+        // side 0's card (13, 石): before frame 27 the hand's decide (anim 0 from 124) with the front card's icon
+        // (10) and, to frame 16, the 決 emblem (62); then the hand closes (241..) as the icon flies in, then 属性
+        // (46) at 37; side 1's 紙 held throughout
+        assert_eq!(
+            cards(&s, Some(card(0, 0)), 2.0),
+            [(0, 126.0), (10, 10.0), (62, 6.0), (26, 48.0)]
+        );
+        assert_eq!(
+            cards(&s, Some(card(0, 0)), 20.0),
+            [(0, 144.0), (10, 10.0), (26, 48.0)]
+        );
+        assert_eq!(
+            cards(&s, Some(card(0, 0)), 30.0),
+            [(0, 244.0), (13, 3.0), (26, 48.0)]
+        );
         assert_eq!(
             cards(&s, Some(card(0, 0)), 40.0),
             [(13, 13.0), (46, 3.0), (47, 3.0), (26, 48.0)]
@@ -1267,7 +1319,50 @@ mod tests {
         assert_eq!(cards(&s, None, 5.0), [(26, 48.0)]);
         // the round's start drops it
         s.set(Meters::default(), true, None);
-        assert_eq!(cards(&s, Some(card(0, 0)), 20.0), []);
+        assert_eq!(cards(&s, None, 20.0), []);
+    }
+
+    #[test]
+    fn hand_decide_anchors() {
+        let v = |combo, cut_in, t| View {
+            fx: Shown::default().fx(),
+            meters: Meters::default(),
+            under: [0; 2],
+            chr: 9,
+            hand: None,
+            subtitle: false,
+            round: None,
+            banner: Some((
+                Banner {
+                    side: 0,
+                    kind: 1,
+                    matchup: 0,
+                    pct: 100,
+                    combo,
+                    next: false,
+                    cut_in,
+                },
+                t,
+            )),
+            prompt: None,
+            carried: None,
+            t: 0.0,
+        };
+        // the anchor says which node and frame were asked: x = node × 1000 + frame
+        let at = |v: &View, file, anim| {
+            items(v, |_, _, f, n| [n.unwrap_or(0) as f32 * 1000.0 + f, 0.0])
+                .iter()
+                .find(|i| i.file == file && i.anim == anim)
+                .map(|i| i.at)
+        };
+        // the decide: text and emblem on node 1 at the decide's frame; the close: the text on node 3
+        assert_eq!(at(&v(0, false, 2.0), CARD_TEXT, 0), Some([1126.0, -100.0]));
+        assert_eq!(at(&v(0, false, 2.0), CARDS, 62), Some([1126.0, 0.0]));
+        assert_eq!(at(&v(0, false, 30.0), CARD_TEXT, 0), Some([3244.0, -100.0]));
+        // gone from scene frame 40, and not drawn for a combo's lines or a cut-in card
+        assert_eq!(at(&v(0, false, 40.0), CARD_TEXT, 0), None);
+        assert_eq!(at(&v(1, false, 2.0), CARD_TEXT, 0), None);
+        assert_eq!(at(&v(0, true, 2.0), CARDS, 0), None);
     }
 
     #[test]
