@@ -132,13 +132,20 @@ impl Shown {
             // a cut belongs to the scene it was set with (cut_at follows set)
             (self.target, self.round, self.frame, self.cut) = (m, false, 0, None);
         }
-        // shortcut: side 1 playing no card hides its icon in the game (FUN_00075f50); here it stays
         if let Some(b) = banner.filter(|b| b.side == 1 && (0..=2).contains(&b.kind)) {
             self.fx.held = Some(b.kind);
         }
         // FUN_0003c5dc: a combo line with a next line queued plays 23 as it starts, either side (test 55)
         if banner.is_some_and(|b| b.next) {
             self.tones.push(23);
+        }
+    }
+
+    /// A turn of `side` with no card (battle::NO_CARD_LINE) was just set: side 1's last type icon goes (FUN_00075f50;
+    /// seen live, test 96). Side 0's held icons are already gone by then.
+    pub fn no_card(&mut self, side: usize) {
+        if side == 1 {
+            self.fx.held = None;
         }
     }
 
@@ -543,6 +550,11 @@ fn item(file: u32, anim: usize, frame: f32) -> Item {
 /// here, until the font renderer's pace is read
 pub const SUBTITLE_SHOWS: f32 = 5.0;
 
+/// The round's title and 開始 (FUN_000710c0), 30 frames each, play before the round's start line, which then
+/// starts from its frame 0. Seen live (test 96, round 3): 參試合目 drawn on 29 updates, 開始 on 31, one update of a
+/// flat colour, then the start line.
+pub const TITLE: f32 = 60.0;
+
 /// The subtitle's page `frames` into its line (FUN_00022320 splits, FUN_000214b0 turns the pages): the text splits
 /// at every second line break into at most 3 pages (the rest is dropped); each page but the last shows until the
 /// page counter passes `time` (line +0x0A, 12 when 0 or less). The counter runs 2 ahead of the line's scene frame
@@ -882,7 +894,7 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     }
     // FUN_000710c0 (story battles): the round's title for 30 frames, then 開始 for 30, over the letterbox; shown,
     // not played, so each stays on frame 0 (FUN_00070e94). A free battle opens with "×" first (not reachable here)
-    if let Some((round, t)) = v.round.filter(|r| r.1 < 60.0) {
+    if let Some((round, t)) = v.round.filter(|r| r.1 < TITLE) {
         let anim = if t < 30.0 { round.min(2) + 1 } else { 4 };
         out.push(item(ROUND, anim, 0.0));
         out.push(item(ROUND, 5, 0.0));
@@ -1386,6 +1398,13 @@ mod tests {
             [(13, 13.0), (46, 3.0), (47, 3.0), (26, 48.0)]
         );
         // a scene with no card (a reply, the choice) shows only the held icon
+        assert_eq!(cards(&s, None, 5.0), [(26, 48.0)]);
+        // side 1 playing no card drops it (FUN_00075f50, test 96); side 0 playing none keeps it
+        s.no_card(0);
+        assert_eq!(cards(&s, None, 5.0), [(26, 48.0)]);
+        s.no_card(1);
+        assert_eq!(cards(&s, None, 5.0), []);
+        s.set(Meters::default(), false, Some(&card(1, 2)));
         assert_eq!(cards(&s, None, 5.0), [(26, 48.0)]);
         // the round's start drops it
         s.set(Meters::default(), true, None);

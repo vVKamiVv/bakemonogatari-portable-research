@@ -144,9 +144,11 @@ The cards are a tall strip at the left of the screen. The 3D view and the subtit
   +0x54, with integer division (`FUN_00075b00`). From frame 0 to 100 the bar grows up the card's frame, from
   nothing to 207 pixels (drawn from ID13711). In test 95's game captures it is green early in the count, then
   orange, and red near the end. At 0, `FUN_000748b8` reports the time-out, and the battle posts the front card's
-  slot event, as ○ does (`FUN_0003f0b8`). **Checked** (test 95, every update logged): while the CPU's card played
-  with side 0's hand open (the defender's mode 4, [battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)),
-  +0x50 was 0 and +0x54 stayed 150. At the first logged update with the battle in state 1 (the attacker chooses,
+  slot event, as ○ does (`FUN_0003f0b8`). On an empty front slot, the time-out plays a turn with no card (seen live
+  in test 96, [battle-flow.md](battle-flow.md#scene-slots)). The engine's window does the same (from its code; the
+  window was not run in test 96). **Checked** (test 95, every update logged): while the CPU's card played with side
+  0's hand open (the defender's mode 4, [battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)), +0x50 was 0
+  and +0x54 stayed 150. At the first logged update with the battle in state 1 (the attacker chooses,
   [battle-flow.md](battle-flow.md#the-round)) and side 0 attacking, +0x50 was 1 and +0x54 was 149. +0x54 then fell
   by 1 each update, down to 74 at the last update logged. In another run with no key pressed, the hand went to the
   decide (state 5) 152 updates after the battle entered state 1 with side 0 attacking.
@@ -265,7 +267,8 @@ state 0xB.
 
 So the wait before the fly-in is the decide. It runs 30 frames from the pick, and the card's scene starts 4 frames
 into it (read from the code and logged at every update). When the chosen slot (+0x40) is 3, event 4 plays anim 0
-frames 20–24 and holds 25 instead (read from the code). Which choice leaves +0x40 at 3 is not yet known.
+frames 20–24 and holds 25 instead (read from the code). A pick on an empty slot leaves it at 3 (read from the code;
+test 96's log agrees, see [Not yet known](#not-yet-known)). Which other choices leave it at 3 is not yet known.
 
 Until scene frame 27 the game shows the chosen card, its text and its type icon at the hand's place, with the 決
 emblem over the card's middle (test 94's captures). The emblem is fully shown from about scene frame 0 to 12, very
@@ -331,24 +334,36 @@ gone (not re-checked). The
 HUD switch (↑, save +0x11E0; `FUN_0003b590` → `FUN_0006a104`) sets the hidden flag
 of the name plates, gauges, bar-tip icon, and bar only, not of the hand, so it leaves the banners shown (read from
 the code). The engine draws each banner during its card or combo scene. It keeps side 1's last type icon on frame
-48 in every later scene until side 1's next card or the round's start (`hud::Fx::held`, test 91). Unlike the game
-(`FUN_00075f50`), the engine does not hide that icon when side 1 plays no card.
+48 in every later scene until side 1's next card or the round's start (`hud::Fx::held`, test 91). It also hides
+that icon on a turn where side 1 plays no card, as `FUN_00075f50` does (`hud::Shown::no_card`). **Checked** live
+(test 96, run h1, every update logged): side 1's held type icon (紙) stayed shown through side 0's card and the
+start of side 1's next turn. With side 1's hand emptied, the icon was gone from the update the battle entered
+state 3, one update before the turn's scene showed its frame 0, and it stayed gone through side 0's next card. The
+engine hides it with the scene's first frame. The turn showed no banner, only the subtitle "……".
 
 ## Other widgets (read)
 
 - **Round title** (`FUN_000710c0`, from `FUN_00043398` at each round's start): in a free battle (setup words 7
   and 8, chapter and other battle, both −1) "×" with both player cards for 30 frames, then 壹/貳/參試合目 for 30
   frames, then 開始 for 30, each over the letterbox (anim 5) and with sound effect 0x1C on its second frame (heard
-  live in test 53; the engine plays it). Other battles start at the round's title. These animations are shown, not played (`FUN_00070e94` only counts down), so each stays on its
-  frame 0, a full-screen colour card. **Checked** (tests 34 and 85): shot 42 of test 30 is the olive 壹試合目 card with
-  the letterbox, and test 85 matched the 貳試合目 card (mean 0.39 levels), as the engine draws them. The engine draws the title, then 開始, over the first 60 frames of each
-  round's start line; it does not draw the free battle's "×". **Checked** live (test 91): a free battle starts with
-  both characters' intro scenes. Next come "×" (吸血鬼 koyomi vamp. × 蟹 hitagi crab.) for about 0.9 s, 壹試合目 for
-  about 0.8 s, and 開始 for about 1.3 s, followed by rock-paper-scissors. ID13709's anims 0 and 5 draw the × mark
-  and the card's colour; the two titles come from the player cards (`FUN_000710c0`, read from the code). Drawn from
-  the file, anims 0 and 5 differ from the "×" capture by a mean of 4.3 levels over the frame, and the only pixels
-  more than 16 levels apart (3 % of the frame) are the two titles (test 91). Anims 4 and 5 drawn on frame 0 match
-  test 90's capture of 開始 to a mean difference of 0.002 levels (drawn from the file, test 91).
+  live in test 53; the engine plays it). Other battles start at the round's title. These animations are shown, not
+  played (`FUN_00070e94` only counts down), so each stays on its frame 0, a full-screen colour card. **Checked**
+  (tests 34 and 85): shot 42 of test 30 is the olive 壹試合目 card with the letterbox, and test 85 matched the 貳試合目
+  card (mean 0.39 levels), as the engine draws them. The engine draws the title, then 開始, 30 frames each, before
+  each round's start line, which then plays from its frame 0 (`hud::TITLE`); it does not draw the free battle's
+  "×". **Checked** live (test 96, every update logged): in round 3 of the tutorial the game drew 參試合目 on 29 updates and
+  開始 on 31 (counted on the newest of the two screen buffers). Then came 1 update of one flat colour, RGB (90, 35, 0),
+  the colour also drawn on the 2 updates before 參試合目, and then the start line from its first frame. The CPU's first card
+  cut the start line after its frame 52 ([battle-flow.md](battle-flow.md#the-round)). The engine draws each title for 30
+  frames and starts the start line right after 開始, without the update of flat colour. Between the letterbox bars (rows
+  32–239), the 參試合目 capture matches ID13709 anim 3 drawn from the file to a mean of 0.004 levels, with no pixel more
+  than 16 levels apart. The bars cover rows 0–31 and 240–271 in both the capture and the engine's frames. **Checked**
+  live (test 91): a free battle starts with both characters' intro scenes. Next come "×" (吸血鬼 koyomi vamp. × 蟹 hitagi
+  crab.) for about 0.9 s, 壹試合目 for about 0.8 s, and 開始 for about 1.3 s, followed by rock-paper-scissors. ID13709's anims
+  0 and 5 draw the × mark and the card's colour; the two titles come from the player cards (`FUN_000710c0`, read from
+  the code). Drawn from the file, anims 0 and 5 differ from the "×" capture by a mean of 4.3 levels over the frame, and
+  the only pixels more than 16 levels apart (3 % of the frame) are the two titles (test 91). Anims 4 and 5 drawn on
+  frame 0 match test 90's capture of 開始 to a mean difference of 0.002 levels (drawn from the file, test 91).
   The steps (read from the code, 2026-12-10): `FUN_000710c0` is given the round (battle +0x2C) and a flag for a
   battle with a chapter or other-battle number. Without the flag it shows anim 0, anim 5 and the two player cards
   (anim 2 and 3 of their files) and counts 30 (state 1); with it, it starts at the round's card. The round's card is
@@ -599,6 +614,10 @@ the code). The engine draws each banner during its card or combo scene. It keeps
   read from the code, test 95; see the subtitle above). So the subtitle's first frame is only
   measured: scene frame 4 or 5 with every update logged, and frame 2 or 4 when polled without pauses (test 94). The
   engine shows it from frame 5 (`hud::SUBTITLE_SHOWS`, a shortcut).
-- Which of side 0's choices leaves the hand's chosen slot (+0x40) at 3 is not yet known. Event 4 then plays anim 0
-  frames 20–24 instead of the 30-frame decide, and state 0xE skips the close and the fly-in (read from the code).
-  The engine draws the decide for every plain card of side 0's.
+- Which of side 0's choices leave the hand's chosen slot (+0x40) at 3 is only partly known. Event 4 then plays
+  anim 0 frames 20–24 instead of the 30-frame decide, and state 0xE skips the close and the fly-in (read from the
+  code). A pick on an empty slot is one such choice: `FUN_0003f5e8` does not call `FUN_00069c34` for it (read from
+  the code). In test 96's log, after the time-out picked an empty slot, the hand's state 5 lasted 5 updates, then
+  came state 0xE for one update and then 0x10, with no state 10 or 0xB. Whether other choices (✕, △) also leave it
+  at 3 is not yet known. The engine draws the decide for every plain card of side 0's, and no hand on a turn with
+  no card.

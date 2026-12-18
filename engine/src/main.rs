@@ -72,6 +72,10 @@ const TALK_TEXT: [u32; 12] = [
 ];
 /// The system line a round starts with (slots 17/18): the screen shows its meters at once.
 const ROUND_START_LINE: usize = 8;
+/// The round's first card starts 53 frames into the start line: a CPU waits 45 updates before its first choice of a
+/// round (player +0x5B0 = 45 from FUN_0003c538 while +0x5C4 is clear, which its interrupt decision sets later in the
+/// round). Seen live in test 96: the start line's frame 52 was its last in two rounds.
+const ROUND_START_CUT: u32 = 53;
 const PSP_W: u32 = 480;
 const PSP_H: u32 = 272;
 
@@ -396,8 +400,9 @@ impl Data {
                     battle::interrupt(b, 1, cpu_specials, l, combo, &ai, hand, rng)
                 };
             println!("round {}", won[0] + won[1] + 1);
-            // slots 17/18: the first attacker's system line 8
-            show(1, ROUND_START_LINE, meters(&b), None, None, None);
+            // slots 17/18: the first attacker's system line 8, after the round's title (hud::TITLE), cut by the
+            // CPU's first card
+            show(1, ROUND_START_LINE, meters(&b), None, None, Some((ROUND_START_CUT, false)));
             // state 0xF skips the win check while a cut-in waits: the cut-in card plays first
             while b.winner().is_none() || cut_next.is_some() {
                 let say = |side: usize, card: i32, kind: &str, f: f32, b: &battle::Battle| {
@@ -666,8 +671,7 @@ impl Data {
                     _ if side == 1 => hands[side].oldest(),
                     _ => None,
                 };
-                if let Some(slot) = slot {
-                    let card = hands[side].play(slot).unwrap();
+                if let Some(card) = slot.and_then(|slot| hands[side].play(slot)) {
                     hands[side].refill(&mut rng);
                     let gauge = b.gauge;
                     let l = line_of(side, card);
@@ -710,6 +714,18 @@ impl Data {
                     if let Some(battle::Cut::CutIn(c)) = cut {
                         cut_next = Some(c);
                     }
+                } else {
+                    // no card: the turn plays NO_CARD_LINE and the bar stays; FUN_0003c98c sets +0x324 = −1, so the
+                    // next card against this side wins its matchup (Battle::last)
+                    // shortcut: side 0 with no card left plays it at once; the game opens the hand until ○ or the
+                    // time-out
+                    // shortcut: the game also starts the CPU defender's interrupt decision on side 0's turn with no
+                    // card (FUN_0003829c -> FUN_0003c654, read from the code, not seen live); the engine draws none of
+                    // its random numbers and never interrupts there, so later rolls of the seed differ from the game
+                    hands[side].refill(&mut rng);
+                    b.last[side] = None;
+                    println!("{} plays no card", name[side]);
+                    show(side, battle::NO_CARD_LINE, meters(&b), None, None, None);
                 }
                 side ^= 1;
             }
@@ -731,6 +747,11 @@ impl Data {
     /// The text of battle character `chr`'s talk line `line` (line +0x08: a string of its text file, from 1), line
     /// breaks kept, and its subtitle's page time (line +0x0A).
     fn line_text(&self, chr: usize, line: usize) -> (String, i16) {
+        // a turn with no card shows text 1:7 (FUN_0003706c with line −1; system text group 1, ID14266), not line
+        // 32's own (none)
+        if line == battle::NO_CARD_LINE {
+            return (strings(&self.file(14266)).get(7).cloned().unwrap_or_default(), -1);
+        }
         let lines = talk_lines(&self.file(TALK_LINES[chr]));
         let (n, page) = lines.get(line).map_or((0, -1), |l| (l.text, l.page));
         let text = strings(&self.file(TALK_TEXT[chr]));
@@ -1879,6 +1900,7 @@ fn main() {
         &mut scene,
         frames,
         frames,
+        0,
         name,
         &mut |_, _| vec![],
     );
@@ -1896,6 +1918,7 @@ fn write_frames(
     scene: &mut Scene,
     frames: u32,
     held: u32,
+    lead: u32,
     name: impl Fn(i32) -> String,
     overlay: &mut dyn FnMut(&mut render::Renderer, u32) -> Vec<SpriteDraw>,
 ) -> Vec<(u32, scene::Sound)> {
@@ -1906,11 +1929,14 @@ fn write_frames(
         w * 4 % 256 == 0,
         "--scale must make the width a multiple of 64 (use an even scale)"
     );
-    // frames past `held` show the scene's last one
+    // the first `lead` frames show the scene's frame 0 (under the round's title), its sounds held back; frames past
+    // `held` show the scene's last one
     for i in 0..frames as i32 {
-        let f = scene.first + i.min(held as i32 - 1);
+        let f = scene.first + (i - lead as i32).clamp(0, held as i32 - 1);
         scene.advance_to(data, f);
-        heard.extend(scene.player.sounds.drain(..).map(|s| (i as u32, s)));
+        if i >= lead as i32 {
+            heard.extend(scene.player.sounds.drain(..).map(|s| (i as u32, s)));
+        }
         let posed = scene.posed(f);
         let mut sprites = scene.sprites(data, r, f);
         sprites.extend(overlay(r, i as u32));
@@ -2005,6 +2031,9 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         screen.set(meters, starts, banner.as_ref());
         screen.special(special);
         screen.cut_at(cut.filter(|c| c.1).map(|c| c.0));
+        if line == battle::NO_CARD_LINE {
+            screen.no_card(side);
+        }
         round += starts as usize;
         let held = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line)
             .min(cut.map_or(u32::MAX, |c| c.0));
@@ -2014,10 +2043,8 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         let race = input.clone().and_then(|p| hud::Prompt::landed(p).race_over());
         // a timed press decided by a key ends its scene 2 frames later (test 73)
         let ends = input.clone().and_then(|p| hud::Prompt::landed(p).ends());
-        let frames = race
-            .map_or(held, |e| e as u32)
-            .min(ends.map_or(u32::MAX, |e| e as u32))
-            .min(left);
+        let lead = if starts { hud::TITLE as u32 } else { 0 };
+        let frames = (lead + race.map_or(held, |e| e as u32).min(ends.map_or(u32::MAX, |e| e as u32))).min(left);
         let base = n;
         println!("  frames {base}-{}", base + frames - 1);
         let name = |f| format!("frame_{:05}", base + f as u32);
@@ -2044,7 +2071,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
             // a card's text is its line's (the hand's decide shows it)
             hud.draws(data, r, &v, shown, [&subtitle, ""])
         };
-        let h = write_frames(a, data, &mut r, &mut sc, frames, held, name, &mut overlay);
+        let h = write_frames(a, data, &mut r, &mut sc, frames, held, lead, name, &mut overlay);
         carried = input.clone().map(|p| (hud::Prompt::landed(p), frames as f32));
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
         let se = |id| scene::Sound::Se { chr: None, id };
@@ -2228,15 +2255,18 @@ mod window {
         fn frame(&mut self, sc: &mut Scene, data: &Data) -> i32 {
             // side 0's time limit: once it has run out, the front card plays as ○ does (hud::TIME_LIMIT). The game
             // checks it only in the hand's states 0xC and 0xD (FUN_0003f0b8), so not during a turn.
-            // shortcut: taken once; with an empty front slot nothing plays and the turn waits for △ (what the game
-            // does then is not yet known)
+            // Taken once; an empty front slot plays no card (battle::NO_CARD_LINE), as in the game (test 96).
             let up = self.asked.is_some_and(|a| a.elapsed().as_secs_f32() * 30.0 >= hud::TIME_LIMIT);
             if self.ask.is_some() && up && !self.turning() {
                 println!("time up: the front card plays (○)");
                 self.asked = None;
                 self.choose(Choice::Card(self.cursor));
             }
-            let mut f = (self.start.elapsed().as_secs_f32() * 30.0) as i32;
+            // a round's start line plays after its title
+            // shortcut: the scene's frame-0 sounds play as the title starts (--out holds them back); CMN scene 135,
+            // the start line's in every setup tried, has none there
+            let lead = if self.starts { hud::TITLE as i32 } else { 0 };
+            let mut f = (self.start.elapsed().as_secs_f32() * 30.0) as i32 - lead;
             // the prompt's result goes to the battle thread as soon as it is decided, at the latest at the line's end
             if let Some(p) = &mut self.prompt {
                 // a race runs to its own end, the scene held on its last frame
@@ -2270,6 +2300,9 @@ mod window {
                         self.screen.set(meters, starts, banner.as_ref());
                         self.screen.special(special);
                         self.screen.cut_at(cut.filter(|c| c.1).map(|c| c.0));
+                        if line == battle::NO_CARD_LINE {
+                            self.screen.no_card(side);
+                        }
                         self.rounds += starts as usize;
                         (self.starts, self.banner) = (starts, banner);
                         self.subtitle = data.line_text(self.setup.chr[side], line);
@@ -2478,7 +2511,8 @@ mod window {
             }
             // FUN_0003f5e8: a card plays its tone, □ starting a combo 23; △ none, as in the game (test 55)
             match c {
-                Choice::Card(i) => self.hand_tones.extend(hand[i].as_ref().map(|c| c.tone())),
+                // an empty slot plays tone 0 (FUN_0003f5e8 with no deck position)
+                Choice::Card(i) => self.hand_tones.push(hand[i].as_ref().map_or(0, |c| c.tone())),
                 Choice::Combo(_) => self.hand_tones.push(23),
                 Choice::Special => {}
             }

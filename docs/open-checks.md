@@ -88,8 +88,10 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
   [battle-screen.md](battle-screen.md#hand-cards-id13711)) and played CMN scene 135 with no subtitle (test 92).
   When side 0's deck was filled with card 517 (KYM line 571), the test PPSSPP stopped answering its debugger about
   70 s later (test 92); line 571's first byte is 0, whereas the 11 other lines checked have 1 (read from the line
-  file ID14294 in test 92). Why either happened is not yet known. Check: read where the hand takes a deck entry's
-  text (`FUN_00074740`) and what makes an entry count as empty.
+  file ID14294 in test 92). Why either happened is not yet known. A turn with no card plays the same scene, CMN 135
+  (system line 32; read from the code and the line files), but it shows the subtitle "……" (seen in test 96,
+  [battle-flow.md](battle-flow.md#scene-slots)). Check: read where the hand takes a deck entry's text
+  (`FUN_00074740`) and what makes an entry count as empty.
 - **A combo longer than 15 lines.** The result page names a round's longest combo only for 2 to 15 lines
   (貮連撃 … 拾伍連撃, [battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)), and the rank's combo bonus
   covers 2 to 15 lines (10–15 → 500, [menus.md](menus.md#after-a-story-battle)). Test 88 played a 16-line combo,
@@ -97,18 +99,35 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
 
 ## Battle screen
 
-- **The banners on a combo and on a turn with no card.** Side 0's card plays are settled with every update logged
-  (test 94). The hand's decide (its animation after a pick), its close, the fly-in on frame 27, 属性 on 37, and the
-  icon's fade over 88–91 match the engine frame by frame ([battle-screen.md](battle-screen.md#hand-cards-id13711)).
-  Two parts of that were not compared. The picked card's text: test 94 had overwritten side 0's deck in the game, so
-  the game's card kept the text of the card dealt before, while the engine shows the played line's text. And the
-  engine's window: its decide was seen for one pick only, not compared with a game frame. Not yet seen live: side
-  0's combo next-line banner (event 5, `FUN_0007689c`; the engine times it as a card), the hand on a combo starter,
-  and a turn where side 1 plays no card. The game hides side 1's held icon on such a turn (`FUN_00075f50`, read
-  from the code), while the engine keeps it (`hud::Fx::held`, test 91). Test 94 saw neither a combo nor a CPU turn
-  without a card: every CPU turn played a card, and side 1's held icon stayed through side 0's replies. Check: log
-  every update through a combo (deal a starter and its next lines as test 37 did), through a CPU turn with no card,
-  and through a card picked from a hand dealt normally (its text during the decide).
+- **The banners on a combo.** Side 0's card plays are settled with every update logged (test 94). The hand's
+  decide (its animation after a pick), its close, the fly-in on frame 27, 属性 on 37, and the icon's fade over
+  88–91 match the engine frame by frame ([battle-screen.md](battle-screen.md#hand-cards-id13711)). In test 96 a
+  card picked by the time-out from a hand dealt normally kept its own text through the decide, as the engine
+  draws it. Test 96 also saw turns with no card: they show no banner ([battle-flow.md](battle-flow.md#scene-slots)).
+  The engine's window decide was seen for one pick only, not compared with a game frame. Not yet seen live: side 0's
+  combo next-line banner (event 5, `FUN_0007689c`; the engine times it as a card) and the hand on a combo starter.
+  Check: log every update through a combo (deal a starter and its next lines as test 37 did).
+- **A turn with no card, as the game reaches it.** Test 96 emptied hand slots at a turn's start, after the slots'
+  scenes had been preloaded, so the scene that played was the old card's
+  ([battle-flow.md](battle-flow.md#scene-slots)). From the code, a hand that runs out plays system line 32 (CMN scene
+  135), as the engine does. When side 0 has no card left, the game still starts its turn as with cards: `FUN_0003c538`
+  sends the hand event 0 (`FUN_00069b94`) and starts the time limit (`FUN_00069d68`) without checking any slot (read
+  from the code). So the game's turn waits for ○ or the time-out, while the engine plays such a turn at once, unless a
+  special can start. Four more things were not seen live. ○ on an empty slot: test 96 used the time-out, and the code
+  takes both through the same slot event. □ on an empty slot: `FUN_0003f5e8` takes the empty slot's path before it
+  looks at □ (read from the code), and the engine refuses it. The pick's tone 0: read from the code, and the engine's
+  window plays it. The CPU's interrupt decision during side 0's turn with no card: in test 96's log the defender went
+  to mode 4 (defending, [battle-flow.md](battle-flow.md#the-player-object)), but the engine draws none of the
+  decision's random numbers there, so a seeded match drifts from the game after such a turn. Check: in the test
+  PPSSPP, before a state 3, mark every deck entry of one side as dealt (entry +8), so that its hand runs out the
+  game's own way. Log the turns that follow, and during side 0's turn with no card log the CPU's mode (+0x2C), its
+  countdown (+0x5B0) and the calls of `FUN_0003e3a4`.
+- **The flat colour around the round title.** In test 96's round 3 captures, the game drew one flat colour, RGB
+  (90, 35, 0), on 1 update between 開始 and the round's start line, and on the 2 updates before the title
+  ([battle-screen.md](battle-screen.md#other-widgets-read)). Which code draws it is not yet known. The engine draws
+  neither: the title starts the round, and the start line follows 開始 at once. Check: with a breakpoint on each
+  update as in test 96, find what the game draws on those updates and what starts slot 17/18 once the title is
+  hidden (`FUN_00043398`).
 - **The hand's turn, arrows and time bar against game frames.** Test 95 logged the hand's turn (← / →) once per
   update, and read the turn, the arrows (anims 6 and 7), the time bar (anim 2) and the 150-update time limit from
   the code. The engine's window plays them as read ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Its
@@ -121,19 +140,11 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
   darken the card more than one pass would (read from `Hud::text` in `main.rs` in test 95's code review). Check:
   capture a turn and the bar at a few counts frame-exact in the window, and compare them with test 95's captures,
   including the fading texts over a light part of the card.
-- **The time-out with an empty front slot.** At the time-out the game posts the front slot's event, as ○ does
-  (`FUN_000748b8`, `FUN_0003f0b8`; read from the code). What it does when that slot is empty (a short deck) is not
-  yet known; the engine then plays nothing and waits for △ (test 95). Check: in the test PPSSPP, empty the front
-  slot of side 0's hand with a full gauge and let the time run out.
 - **The bar-tip icon and the gauges' anims, against game frames.** The icon's states and their anims, and the
   gauges' anims at 250, 500 and 1000, are read from the code and drawn by the engine since 2026-12-09
   ([battle-screen.md](battle-screen.md#bar)); test 85's `--out` render shows them (the icon's anims, a full gauge's
   burst). Not compared with a game frame. Check: screenshots of the icon after a push and with a full gauge in the
   test PPSSPP, compared with `--out`.
-- **Round 3's title.** Game captures of the 壹試合目 and 貳試合目 cards (tests 34 and 85), 開始 with the letterbox
-  (test 91), and the free battle's "×" over the pixels covered by anims 0 and 5 (test 91; the two titles come from
-  the player cards, read from the code) match the sprite files. Round 3's 參試合目 card has not been compared with a
-  game capture. Check: compare a screenshot of round 3's start with `--out`.
 - **The combo counter's play-in and side 1.** The digits' 20-frame play-in is not compared frame by frame, and side
   1's counter, drawn 300 pixels to the right, is checked by eye in the engine only (test 37). Check: screenshots
   during a CPU combo (seen live in test 66) compared with `--out`.
@@ -190,9 +201,11 @@ Test 92 settled the subtitle's row layout and page timing; the engine follows bo
   ([battle-screen.md](battle-screen.md#hand-cards-id13711)). The engine has drawn the texts' cross-fade during the
   hand's turn since test 95; its frame-by-frame check is listed under Battle screen above. Two things remain
   uncompared. First, a card with a line break and under 14 characters (the break is dropped, read from the code).
-  Second, the window's card text against a game frame (the window draws it with the same `Hud::text` as `--out`,
-  which test 32 compared). Check: deal such a card in the test PPSSPP, and capture the window's hand at a known
-  frame.
+  Of the 11 battle characters' card lines, only SNB line 50 is such a card (read from the line files, test 96).
+  SNB is side 1 in every story and other battle ([battle-flow.md](battle-flow.md#models)), so the check needs a
+  free battle with SNB on side 0. Second, the window's card text against a game frame (the window draws it with the
+  same `Hud::text` as `--out`, which test 32 compared). Check: deal such a card in the test PPSSPP, and capture the
+  window's hand at a known frame.
 
 ## Scenes and sprites
 
@@ -356,7 +369,7 @@ list held were read from the code on 2026-12-10; what is left:
 - Battle screen and font: what sets the font's pace, which decides a subtitle's first frame (scene frame 4 or 5
   with every update logged, 2 or 4 polled without pauses, test 94; what fills the list `FUN_0002d804` checks for
   each run, test 95) and a dialog's (test 93: a dialog shows after 8–18 updates, more for longer texts); and which
-  of side 0's choices leaves the hand's chosen slot (+0x40) at 3 (test 94)
+  of side 0's choices other than a pick on an empty slot leave the hand's chosen slot (+0x40) at 3 (tests 94, 96)
   ([battle-screen.md](battle-screen.md#not-yet-known), [font-format.md](font-format.md),
   [menus.md](menus.md#the-dialog-box-page-22)).
 - Talk lines: which screen shows the id list built from field +0x7A ([talk-lines.md](talk-lines.md#not-yet-known)).

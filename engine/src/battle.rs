@@ -825,10 +825,11 @@ pub enum Choice {
     Special,
 }
 
-/// Whether `c` can be played: a card in that slot, a slot that can start a combo, or a full gauge.
+/// Whether `c` can be played: any hand slot, a slot that can start a combo, or a full gauge. An empty slot can be
+/// picked: ○ or the time-out on it plays no card (FUN_0003f5e8, NO_CARD_LINE; the time-out seen live, test 96).
 pub fn allowed(c: Choice, hand: &[Option<Card>; 3], combos: &[usize], full: bool) -> bool {
     match c {
-        Choice::Card(s) => hand.get(s).is_some_and(|c| c.is_some()),
+        Choice::Card(s) => s < hand.len(),
         Choice::Combo(s) => combos.contains(&s),
         Choice::Special => full,
     }
@@ -893,6 +894,12 @@ pub fn parse_picks(s: &str) -> std::collections::VecDeque<Choice> {
         })
         .collect()
 }
+
+/// FUN_0003a0ec: a turn with no card (an empty slot picked, or no card left) plays slot 15/16 or the picked slot,
+/// loaded with line −1, which FUN_00031a94 turns into system line 32. Its subtitle is "……" (text 1:7, FUN_0003706c),
+/// with no banner, and the bar does not move (seen live, test 96). Battle character 9 would get line 21 instead; no
+/// setup uses it (BATTLE[9] is empty).
+pub const NO_CARD_LINE: usize = 32;
 
 /// FUN_0004d0cc: system lines before the first deck line of a battle character (KYM 54, KAN 47, others 45).
 pub fn first_card_line(chr: usize) -> usize {
@@ -1338,6 +1345,7 @@ mod tests {
         assert_eq!(me.choose(&hand, &[], false), Choice::Card(1));
         assert_eq!(me.choose(&hand, &[2], false), Choice::Combo(2));
         assert_eq!(me.choose(&hand, &[2], true), Choice::Special);
-        assert!(!allowed(Choice::Card(0), &[None, None, None], &[], false));
+        assert!(allowed(Choice::Card(0), &[None, None, None], &[], false));
+        assert!(!allowed(Choice::Card(3), &[None, None, None], &[], false));
     }
 }

@@ -580,6 +580,30 @@ The battle preloads its scenes into 39 slots of 0x1C bytes at `*(battle + 0x20)`
 
 Slots in pairs are side 0, side 1. The line numbers are the ones preloaded for KYM and TUB in the tutorial.
 
+**A turn with no card** (read from the code; seen live in test 96, below). ○ or the time-out on an empty slot of
+side 0's hand still picks that slot. `FUN_0003f5e8` sets the player's chosen hand card (+0x31C) to the slot, its
+deck position (+0x320) to −1 and the choice (+0x30) to 1, a normal card. The pick plays tone 0, where a card plays
+its own tone. It does not call `FUN_00069c34`, which sets the hand's chosen slot (widget +0x40), so the hand plays
+anim 0 frames 20–24 instead of the decide and skips the fly-in
+([battle-screen.md](battle-screen.md#not-yet-known)). A CPU with an empty hand picks one of its empty slots (at
+random in story and other battles, `FUN_000407b4`). The turn then runs states 2, 3 and 0xF, as a card with no
+reply does. Its subtitle is "……", entry 7 of system text group 1 (ID14266; `FUN_0003706c` and `FUN_000370c0` with
+line −1). `FUN_0003c98c` sets the side's last line played (+0x324) to −1, so the next card played against that
+side wins its matchup. `FUN_00075f50` hides side 1's held type icon on such a turn
+([battle-screen.md](battle-screen.md#hand-cards-id13711)).
+
+Live in test 96 (every update logged), two of side 0's turns (the time-out on an emptied front slot) and three of side
+1's turns (an emptied hand) each played such a turn. No banner showed, the bar did not move, the defender went to mode 4
+(defending, [the player object](#the-player-object)) as for a card, and state 3 refilled the emptied slots. ○ on an
+empty slot was not tried. In the last run (h1), side 1 played a card first. On its next turn, with its hand emptied, its
+held type icon (紙) was gone from the update the battle entered state 3, one update before the turn's scene showed its
+frame 0 ([battle-screen.md](battle-screen.md#hand-cards-id13711)). The test emptied the slots at the turn's start, after
+state 3 had already preloaded slots 2–7 with the old cards, so the scene that played was the old card's. When the game
+reaches such a turn itself, the slot it plays holds line −1, and `FUN_00031a94` loads line −1 as system line 32 (read
+from the code). Every character's line 32 uses common scene 34 (CMN 135), as its line 8, the round's start line, does
+(read from the line files). Test 92 saw CMN 135 play for a deck card that the hand showed as empty. The engine plays
+system line 32 (`battle::NO_CARD_LINE`).
+
 ### System lines
 
 What picks each system line (read from the code, 2026-12-10: the getters `FUN_0004b6a4`–`FUN_0004c550` and their
@@ -611,7 +635,7 @@ KAN's 45 and 46 are its two extra lines; KYM's nine extra lines are 45–53 of t
 reader was found for lines 15–17 and 22, for line 21 but as character 9's line 32, nor for line 43 of the other
 characters. Live in test 88, memory read watches on KYM's lines 15–17 and 22 and TUB's lines 15–17, 22 and 43 saw
 no read from the tutorial's first round to its match end. As a control, the same watches on KYM's lines 4 and 53
-and TUB's lines 4 and 44 caught the preload (`FUN_00031a94`). The engine plays lines 0–3, 8 (also for KAB), 33–42 and the reply; it does not play line 4, lines
+and TUB's lines 4 and 44 caught the preload (`FUN_00031a94`). The engine plays lines 0–3, 8 (also for KAB), 32 (a turn with no card), 33–42 and the reply; it does not play line 4, lines
 9–14 and 18–20, the KAB variants or the reversal yet.
 
 `kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9, each combo line (slot 8) and
@@ -693,6 +717,19 @@ holds +0x38 the attacker's side and +0x3C the defender's. One turn, as traced in
 **Who attacks first** (`FUN_000353a4`): side 1, in every round of a story or other battle. Only a setup with both
 the chapter and the other number at −1 (none in the tables) takes the first attacker from a choice on screen
 (`FUN_000696fc`).
+
+**The CPU's wait** (read from the code; seen live in test 96). At each turn's start (state 0, `FUN_00035b24` →
+`FUN_0003c538`), a CPU's countdown (player +0x5B0) is set to 45, but only while player +0x5C4 is clear. The
+countdown falls by 1 each update (`FUN_0003e1f8`), and the CPU's choice (`FUN_0003f0b8`) waits until it reaches 0.
++0x5C4 is cleared at the round's set-up (`FUN_0003c18c`) and when the other side starts a card (`FUN_0003c654`).
+The CPU's interrupt decision sets it, 45 frames into that card (`FUN_0003e3a4`). So a CPU waits 45 updates before
+its first choice of a round. After a card of the other side that ran 45 frames, +0x5C4 is set and the CPU does not
+wait again. Live in rounds 2 and 3 of the tutorial, state 1 lasted 47 updates on the round's first turn (the
+CPU's) and 3 updates on the CPU's later turns. The 47 fit the code if the countdown first goes down in state 0,
+the update that sets it: 44 of its 45 steps then fall in state 1, and a choice without a wait takes 3 more, as
+on the CPU's later turns. The countdown was not logged, so this split is not checked. The round's start line
+played its frames 0–52, and TUB's first card started on the next update. The engine cuts the start line there
+(`ROUND_START_CUT` in `main.rs`).
 
 States 8–0xB run a special (slots 23–30 and 10; seen in the whole-battle trace), 0xC–0xE a counter: 0xC as it
 lands, 0xD the race (set by `FUN_00036064`), 0xE its result (test 65). 0x10–0x13 are the tutorial's lesson steps.

@@ -161,7 +161,8 @@ text) (read from the code, 2026-12-09). The engine drops line breaks and cuts at
 tags are not stripped, and none is known in a card's text). Live (test 92), the 15-character card
 その手の期待はするだけ無駄だぞ showed its first 13 characters and "…". The card どうもしない　続けて kept its
 full-width space as a gap (U+3000, glyph 107, read from the font file in test 92). A card with a line break and
-under 14 characters has not been compared with a game frame.
+under 14 characters has not been compared with a game frame. Of the 11 battle characters' card lines, only SNB
+line 50 is such a card: 12 characters, in two rows of "………………" (read from the line files, test 96).
 The general vertical layout (`FUN_00024088`; read from the code) sets columns right to left, each the glyph
 size T wide, T + gap + 8 · T / cell apart (gap 2 by default).
 
