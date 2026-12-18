@@ -1716,14 +1716,15 @@ impl Hud {
         }
     }
 
-    /// The battle screen's sprites, with `subtitle` as the playing line's text and `card` as the front card's.
+    /// The battle screen's sprites, with `subtitle` as the playing line's text and `cards` as the front card's and,
+    /// during a turn of the hand, the old front card's.
     fn draws(
         &mut self,
         data: &Data,
         r: &mut render::Renderer,
         v: &hud::View,
         subtitle: &str,
-        card: &str,
+        cards: [&str; 2],
     ) -> Vec<SpriteDraw> {
         // the anchors' files first, so the anchor lookup only reads
         for id in hud::anchors(v) {
@@ -1760,8 +1761,15 @@ impl Hud {
                 continue;
             }
             if it.file == hud::CARD_TEXT {
-                let col = hud::card_column(card);
+                let col = hud::card_column(cards.get(it.anim).copied().unwrap_or(""));
+                let n = out.len();
                 self.text(data, r, &col, true, CARD_TEXT_SIZE, it.at, &mut out);
+                // the item's frame is the text's opacity (hud::Item)
+                for d in &mut out[n..] {
+                    for v in &mut d.0 {
+                        v.col[3] = it.frame;
+                    }
+                }
                 continue;
             }
             self.load(data, r, it.file);
@@ -2034,7 +2042,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
             };
             let shown = hud::subtitle_page(&subtitle, i as f32, page);
             // a card's text is its line's (the hand's decide shows it)
-            hud.draws(data, r, &v, shown, &subtitle)
+            hud.draws(data, r, &v, shown, [&subtitle, ""])
         };
         let h = write_frames(a, data, &mut r, &mut sc, frames, held, name, &mut overlay);
         carried = input.clone().map(|p| (hud::Prompt::landed(p), frames as f32));
@@ -2167,7 +2175,8 @@ mod window {
     /// A battle in the window: the scenes the battle thread sends play one after another; then side 0's turn waits
     /// for the keys. ←/→ move the cursor, Z plays the card (○), X starts a combo with it (□), C a special (△). The
     /// button prompts take Z ○, X □, C △, V ✕, A L, S R, A and S held together L + R.
-    /// shortcut: the hand's lines are printed to the terminal; the battle screen draws only the front card's text
+    /// shortcut: the hand's lines are printed to the terminal; the battle screen draws the front card's text and,
+    /// during a turn, the old front card's, but not the spread view (L)
     pub struct Live {
         setup: battle::Setup,
         ev: mpsc::Receiver<Ev>,
@@ -2180,6 +2189,10 @@ mod window {
         len: i32,
         ask: Option<Ask>,
         cursor: usize,
+        /// when side 0's turn started, which starts its time limit (FUN_0003c538, FUN_0007484c), or None once the
+        /// time-out was taken; and the hand's last turn: the old front card, whether it turned to the right, and when
+        asked: Option<Instant>,
+        turn: Option<(usize, bool, Instant)>,
         /// the hand's tones not yet played (FUN_00078278: the cursor 0; FUN_0003f5e8: the card's choice), and the
         /// choice's own tone 3 to start (true) or stop (false) (FUN_0007484c, stopped when the choice ends)
         hand_tones: Vec<i32>,
@@ -2213,6 +2226,16 @@ mod window {
     impl Live {
         /// The scene frame to draw now: the current line's, held at its end until the next event arrives.
         fn frame(&mut self, sc: &mut Scene, data: &Data) -> i32 {
+            // side 0's time limit: once it has run out, the front card plays as ○ does (hud::TIME_LIMIT). The game
+            // checks it only in the hand's states 0xC and 0xD (FUN_0003f0b8), so not during a turn.
+            // shortcut: taken once; with an empty front slot nothing plays and the turn waits for △ (what the game
+            // does then is not yet known)
+            let up = self.asked.is_some_and(|a| a.elapsed().as_secs_f32() * 30.0 >= hud::TIME_LIMIT);
+            if self.ask.is_some() && up && !self.turning() {
+                println!("time up: the front card plays (○)");
+                self.asked = None;
+                self.choose(Choice::Card(self.cursor));
+            }
             let mut f = (self.start.elapsed().as_secs_f32() * 30.0) as i32;
             // the prompt's result goes to the battle thread as soon as it is decided, at the latest at the line's end
             if let Some(p) = &mut self.prompt {
@@ -2292,6 +2315,7 @@ mod window {
                     Ok(Ev::Meters(m)) => self.screen.set(m, false, None),
                     Ok(Ev::Ask(ask)) => {
                         self.cursor = (0..3).find(|&i| ask.0[i].is_some()).unwrap_or(0);
+                        (self.asked, self.turn) = (Some(Instant::now()), None);
                         self.choosing = Some(true);
                         self.ask = Some(ask);
                         self.prompt();
@@ -2311,15 +2335,23 @@ mod window {
 
         /// The battle screen's sprites now: the meters, and the hand while side 0 chooses.
         fn hud(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
-            let hand = self
-                .ask
-                .as_ref()
-                .map(|(hand, _, _)| (hand.clone().map(|c| c.map(|c| c.kind)), self.cursor));
-            // while side 0 chooses, the front card's text ("" for an empty slot); after the choice, the played
-            // card's, which is its line's (the hand's decide shows it)
-            let card = match &self.ask {
-                Some(a) => a.0[self.cursor].as_ref().map_or("", |c| &c.text),
-                None => self.subtitle.0.as_str(),
+            let hand = self.ask.as_ref().map(|(hand, _, _)| hud::Hand {
+                kinds: hand.clone().map(|c| c.map(|c| c.kind)),
+                front: self.cursor,
+                turn: self
+                    .turn
+                    .map(|(old, right, at)| (old, right, at.elapsed().as_secs_f32() * 30.0)),
+                open: self.asked.map_or(hud::TIME_LIMIT, |a| a.elapsed().as_secs_f32() * 30.0),
+            });
+            // while side 0 chooses, the front card's text ("" for an empty slot) and, during a turn, the old front
+            // card's; after the choice, the played card's, which is its line's (the hand's decide shows it)
+            let text = |i: usize| {
+                let card = self.ask.as_ref().and_then(|a| a.0[i].as_ref());
+                card.map_or("", |c| c.text.as_str())
+            };
+            let cards = match &self.ask {
+                Some(_) => [text(self.cursor), self.turn.map_or("", |t| text(t.0))],
+                None => [self.subtitle.0.as_str(), ""],
             };
             let line_t = self.start.elapsed().as_secs_f32() * 30.0;
             // one step per line frame from its start, as --out does, so a line's load time is not stepped
@@ -2344,7 +2376,7 @@ mod window {
                 t: self.shown.elapsed().as_secs_f32() * 30.0,
             };
             let shown = hud::subtitle_page(&self.subtitle.0, line_t, self.subtitle.1);
-            let mut out = self.hud.draws(data, r, &v, shown, card);
+            let mut out = self.hud.draws(data, r, &v, shown, cards);
             // port-only: the match's result over the last scene (the game's end scenes are not yet known)
             if let Some((won, _)) = self.over {
                 let result = if won[0] > won[1] { "勝利" } else { "敗北" };
@@ -2382,7 +2414,7 @@ mod window {
             if !down {
                 return;
             }
-            let Some((hand, combos, full)) = &self.ask else {
+            let Some((hand, _, _)) = &self.ask else {
                 // a button for the prompt: △ ○ ✕ □ L R L+R as 0-6
                 let key = match k {
                     KeyCode::KeyC => 0,
@@ -2400,14 +2432,26 @@ mod window {
                 }
                 return;
             };
+            // a turn takes 4 updates (states 1 and 2): the game drops ← and → then (FUN_00074c54, FUN_00074d9c) and
+            // reads ○ and □ only in states 0xC and 0xD (FUN_0003f0b8, FUN_000748e0); △ has no such check
+            // (FUN_0003dac4)
+            if self.turning() && k != KeyCode::KeyC {
+                return;
+            }
             let c = match k {
                 KeyCode::ArrowLeft | KeyCode::ArrowRight => {
                     let step = if k == KeyCode::ArrowLeft { 2 } else { 1 };
                     // the next slot with a card, skipping empty ones
+                    // shortcut: the game moves one place, onto an empty slot too (its text "……", FUN_00078278), so
+                    // a turn past an empty slot draws the new text on the wrong card for 4 updates; rare (a short deck)
                     let next = (1..=3)
                         .map(|n| (self.cursor + n * step) % 3)
                         .find(|&i| hand[i].is_some());
+                    let old = self.cursor;
                     self.cursor = next.unwrap_or(self.cursor);
+                    if self.cursor != old {
+                        self.turn = Some((old, k == KeyCode::ArrowRight, Instant::now()));
+                    }
                     self.hand_tones.push(0);
                     return self.prompt();
                 }
@@ -2415,6 +2459,19 @@ mod window {
                 KeyCode::KeyX => Choice::Combo(self.cursor),
                 KeyCode::KeyC => Choice::Special,
                 _ => return,
+            };
+            self.choose(c);
+        }
+
+        /// Whether side 0's hand is turning (the 4 updates after ← or →).
+        fn turning(&self) -> bool {
+            self.turn.is_some_and(|t| t.2.elapsed().as_secs_f32() * 30.0 < 4.0)
+        }
+
+        /// Plays side 0's choice, if its hand allows it.
+        fn choose(&mut self, c: Choice) {
+            let Some((hand, combos, full)) = &self.ask else {
+                return;
             };
             if !battle::allowed(c, hand, combos, *full) {
                 return println!("{c:?} can't be played now");
@@ -3125,6 +3182,8 @@ mod window {
             len: 0,
             ask: None,
             cursor: 0,
+            asked: None,
+            turn: None,
             hand_tones: vec![],
             choosing: None,
             hud: Hud::default(),

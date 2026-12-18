@@ -23,6 +23,17 @@ Scenes are lists of 0x30-byte commands (layout in [formats.md](formats.md#scene-
   (test 94). Each update draws the frame it leaves in +0x10 (test 94's VRAM captures against
   `--line KYM:151 --out`). KYM scene 61's cuts to white (frame 50) and to TUB (frame 72) landed on the same
   frames as in `--line KYM:151 --out` (test 94). Frames 0–49 are a still shot, so only the cuts could be timed.
+  TUB scene 52 (line 49, played in the tutorial with the tutorial flag set) went from frame 0 to 200 in 200
+  updates, then held (test 95). Each capture was compared with the frames of `--line TUB:49 --role 1 --out`, below
+  the HUD bar and right of the hand (x 60–480, y 60–230). Over frames 0–119 the closest engine frame was the same
+  frame or the one before. The mean difference there was 5.3–8.1 levels per channel (5.8 on average). It comes from
+  parts of the game's matchup banner, the outlines of TUB and the room's furniture, and a brighter stage in the game
+  (seen in a difference map of frames 30 and 90; [lighting.md](lighting.md#not-yet-known)). From frame 120 the
+  line's movie plays, a close-up of TUB's lips (`MOVIE_START`, below; `movie/TUB/w02_tub_mouth.pmf`, test 7). The
+  mean difference was 1.9 levels per channel over the movie (frames 120–169) and 2.4 over frames 170–199. Over
+  frames 120–199 the closest engine frame lay between 4 frames before and 2 after, but these frames cannot time the
+  scene. Neighbouring engine frames are often identical while the movie holds a picture, and over frames 175–199
+  they differ from each other by under 0.9 levels per channel, less than the difference left against the game.
 - **Playing scenes natively:** the PC engine's scene interpreter (`engine/src/scene.rs`, [engine.md](engine.md))
   runs the motion, placement, visibility, camera, preset, random-motion and `SPRITE_SHOW` commands, and matches the game frame
   for frame in Hanekawa's scene 52. It also collects the sounds `VOICE_START` and `SE_PLAY` start, for
@@ -205,6 +216,25 @@ past the end of its file (read); the engine takes it modulo the count.
 offset (mirrored for side 1). Each frame it moves 1/16 of the way to that point (`FUN_0005ff10`; `DAT_00177810` =
 16.0). `FUN_0000b678` sets the target and rebuilds the view with the last eye, roll and FOV
 ([camera-format.md](camera-format.md#playing-a-shot)).
+
+**Checked** (test 95, every update logged, KYM line 151 in the tutorial). At frame 71 of KYM scene 61,
+`RANDOM_MOTION(1)` took TUB's row 6 of category 0. Player +0x984 held 6.0, and the row has shot 156, motions 12 and
+13, upper face and mouth 0, +0x40 = 0 and preset 71. Shot 156 lasts 2 frames (camera +0x114 = 2). On frame 72 it
+had ended (+0x118 set, the anchor back to identity, the lock cleared). The eye and the FOV then held, while the task
+went on easing the target towards TUB's face. Each frame the task (`FUN_0005fc68`) eases the target
+(`FUN_0005ff10`) while the row's +0x40 is 0 (`FUN_000603c8`), whether the target lock (camera +0x980) is set or
+not (read from the code). The shot's FOV, 25°, replaced the 35° that `CAMERA_FOV2` had set earlier on the same
+frame.
+
+The engine was then run with a seed that picks the same row: `--line KYM:151 --seed 393216`. Its eye matched the
+game's to 0.01: (−8.91, 11.97, 4.74), which is the logged eye (camera +0x90: −6.48, 11.97, 13.18) placed by the
+shot's anchor (+0x890) at frame 71. Its FOV matched, and its target was within 0.03 of the game's over frames
+71–100. Its frames differed from the captures by a mean of 1.3–2.2 levels per channel, the best-matching engine
+frame being 1–3 frames before the captured one (a capture holds the frame drawn before its breakpoint stop). With
+the default seed the engine takes row 0 (shot 155), a shot of TUB from the front (seen in the engine's frame 80
+rendered with each seed, test 95). So after frame 71 the view comes from the random row, not from the scene's
+camera commands. The camera differences seen in tests 90 and 94 fit this, but the rows the game took in those
+tests were not logged.
 
 ## Checked in the running game
 

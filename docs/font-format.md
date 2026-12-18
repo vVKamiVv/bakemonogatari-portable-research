@@ -99,12 +99,15 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   2026-12-10). Game frames confirm this layout: two rows sit 29 pixels apart and share their left edge (test 92).
   Test 33's fit, 26 pixels apart and centred, was wrong. The subtitle does not appear until the font has rendered
   the page (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code). `FUN_00021ee8` checks
-  each run in the page's run list (text object +0x14 to +0x18 for page 0), and `FUN_0002d804` checks ready
-  flags that other code sets; what sets them is not yet known. With every update logged in the test PPSSPP (test
-  94), the page was marked rendered on scene frame 4 of the line when it held one run, and on frame 5 when it held
-  two or three. Polled without pauses, it was marked on frame 2 for a line with one run and on frame 4 for one with
-  three ([battle-screen.md](battle-screen.md#other-widgets-read)). A row can hold several runs: each row in the
-  page's row list (text object +0x20 to +0x24 for page 0) gives how many runs it takes (`FUN_00023d88`). KYM line
+  each run in the page's run list (text object +0x14 to +0x18 for page 0). `FUN_0002d804` follows the run's +0x10
+  to an object whose +0x14 holds a list, and reports the run ready once every entry of that list is non-zero. Each
+  entry points to an object with a width at +0x10 and a height at +0x12, which `FUN_0002d874` and `FUN_0002d998`
+  read to size the run (read from the code, test 95). What fills the list, and at what pace, is not yet known.
+  With every update logged in the test PPSSPP (test 94), the page was marked rendered on scene frame 4 of the line
+  when it held one run, and on frame 5 when it held two or three. Polled without pauses, it was marked on frame 2
+  for a line with one run and on frame 4 for one with three
+  ([battle-screen.md](battle-screen.md#other-widgets-read)). A row can hold several runs: each row in the page's row
+  list (text object +0x20 to +0x24 for page 0) gives how many runs it takes (`FUN_00023d88`). KYM line
   151 shows one row, but its page held two runs (test 94). Test 92 had counted 8–14 frames, from captures about 6
   frames apart. Since test 92, the engine uses this row layout. Since test 94 it shows the subtitle from scene frame 5
   (`hud::SUBTITLE_SHOWS`, a shortcut). The engine skips characters the font lacks.

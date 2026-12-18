@@ -15,7 +15,8 @@ const CARDS: u32 = 13711;
 const ROUND: u32 = 13709;
 /// Not a file: where the subtitle (the playing line's text) is drawn among the sprites.
 pub const SUBTITLE: u32 = 0;
-/// Not a file: the front card's text, a column whose centre line's top is at `at`.
+/// Not a file: a hand card's text (anim 0 the front card's, 1 the old front card's during a turn), a column whose
+/// centre line's top is at `at`; the item's frame is the text's opacity.
 pub const CARD_TEXT: u32 = 1;
 /// The bar-tip icon file by the player side's battle character (FUN_0006a3a0, HUD +0x64).
 const ICONS: [u32; 12] = [
@@ -475,14 +476,33 @@ impl Prompt {
     }
 }
 
-/// What the screen shows: the meters, side 0's battle character, side 0's hand while it chooses (each card's
-/// type and the cursor), and `t`, frames since the HUD appeared (for its looping animations).
+/// The time limit for side 0's choice, in updates: the hand's +0x54 starts at 150 (`FUN_000743bc`) and counts
+/// down once an update from side 0's turn start (`FUN_0003c538` → `FUN_0007484c`, `FUN_000745ec`; the hand can
+/// stand open before that with the count stopped, test 95); at 0 the battle plays the front card as ○ does
+/// (`FUN_000748b8`, `FUN_0003f0b8`; read from the code, logged in test 95)
+pub const TIME_LIMIT: f32 = 150.0;
+
+/// Side 0's hand while it chooses (the hand widget's state 0xC and its turns, states 1 and 2).
+#[derive(Clone, Copy, Debug)]
+pub struct Hand {
+    /// each slot's card type, `None` for an empty slot
+    pub kinds: [Option<i16>; 3],
+    /// the front card's slot
+    pub front: usize,
+    /// the last turn: the old front card's slot, whether the hand turned to the right (→), and frames since the key
+    pub turn: Option<(usize, bool, f32)>,
+    /// frames since side 0's turn started (the engine's hand opens then), for the time bar
+    pub open: f32,
+}
+
+/// What the screen shows: the meters, side 0's battle character, side 0's hand while it chooses, and `t`, frames
+/// since the HUD appeared (for its looping animations).
 pub struct View {
     pub meters: Meters,
     /// per gauge, the last value under 500 shown (`Shown::under`)
     pub under: [i32; 2],
     pub chr: usize,
-    pub hand: Option<([Option<i16>; 3], usize)>,
+    pub hand: Option<Hand>,
     /// whether a line's text is shown
     pub subtitle: bool,
     /// the round (0-based) and frames since it started
@@ -499,8 +519,9 @@ pub struct View {
     pub t: f32,
 }
 
-/// One sprite: file (`.ama` ID; its `.amt` is the next ID), animation, frame, and a screen offset.
-#[derive(Debug, PartialEq)]
+/// One sprite: file (`.ama` ID; its `.amt` is the next ID), animation, frame, and a screen offset. For
+/// `CARD_TEXT` the animation picks the text (0 the front card's, 1 the old front card's) and the frame is its opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item {
     pub file: u32,
     pub anim: usize,
@@ -686,20 +707,69 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     if v.subtitle {
         out.push(item(SUBTITLE, 0, 0.0));
     }
-    // the hand while choosing: the stack (anim 0's idle loop 10..19), the cursor and the front card's type icon
-    if let Some((kinds, cursor)) = v.hand {
-        let f = looped(v.t, 10.0, 20.0);
+    // the hand while choosing: the stack (anim 0's idle loop 10..19), the cursor (anim 1), the arrows (anims 6 and
+    // 7, held on frame 0) and the time bar (anim 2) on anim 1's node 6 (FUN_0007597c), the front card's type icon,
+    // and the texts. A card text item's anim is 0 for the front card's text, 1 for the old front card's during a
+    // turn; its frame is its opacity.
+    // ← and → (events 2 and 1 in state 0xC, FUN_00078278) turn the hand for 4 updates (states 1 and 2): anim 0
+    // plays 41–44 or 31–34, moving every card's node one place back or forward, and that side's arrow plays from
+    // frame 10 (10–13 show) until the turn's end puts it back on 0 (FUN_0007597c). The old front card's icon fades out (its frames 20–25, FUN_00079728), and the texts cross-fade: the
+    // new front card's, on node 4 or 2, comes in by 32 / 255 an update while the old one's, on node 3, goes
+    // (+0x48, FUN_0007577c, FUN_00075444, FUN_00079134). Then the hand idles again, its loop restarted on frame 10
+    // (FUN_00074c54, FUN_00074d9c), and the new front card's icon fades in (frames 0–5, FUN_00079554). Logged once
+    // per update (test 95).
+    if let Some(h) = v.hand {
+        let turn = h.turn.map(|(old, right, t)| (old, right, t.floor()));
+        let turning = turn.filter(|&(_, _, u)| u < 4.0);
+        let f = match turn {
+            Some((_, right, u)) if u < 4.0 => (if right { 31.0 } else { 41.0 }) + u,
+            Some((_, _, u)) => looped(u - 4.0, 10.0, 20.0),
+            None => looped(v.t, 10.0, 20.0),
+        };
         out.push(item(CARDS, 0, f));
         out.push(item(CARDS, 1, 10.0));
-        if let Some(k @ 0..=2) = kinds[cursor] {
-            out.push(item(CARDS, 10 + 6 * k as usize, 10.0));
-        }
-        // FUN_00075444: the front card's text, top-aligned and centred 100 above node 3 of anim 0 (FUN_00079134)
-        let [x, y] = anchor(CARDS, 0, f, Some(3));
+        // FUN_00075b00: the bar shows frame 100 − left × 100 / 150 (integer division), left being the updates left;
+        // it grows up the card's frame as the time runs. It lies under the arrows, as in the game's frames (test 95)
+        let at = anchor(CARDS, 1, 10.0, Some(6));
+        let left = (TIME_LIMIT - h.open.floor()).max(0.0);
         out.push(Item {
-            at: [x, y - 100.0],
-            ..item(CARD_TEXT, 0, 0.0)
+            at,
+            ..item(CARDS, 2, 100.0 - (left * 100.0 / TIME_LIMIT).floor())
         });
+        for (anim, right) in [(6, false), (7, true)] {
+            let fa = match turning {
+                Some((_, r, u)) if r == right => 10.0 + u,
+                _ => 0.0,
+            };
+            out.push(Item {
+                at,
+                ..item(CARDS, anim, fa)
+            });
+        }
+        let (slot, frame) = match turn {
+            Some((old, _, u)) if u < 4.0 => (old, 20.0 + u),
+            Some((_, _, u)) if u < 9.0 => (h.front, u - 4.0),
+            _ => (h.front, 10.0),
+        };
+        if let Some(k @ 0..=2) = h.kinds[slot] {
+            out.push(item(CARDS, 10 + 6 * k as usize, frame));
+        }
+        // FUN_00075444: a text is top-aligned and centred 100 above its node of anim 0
+        let text = |which: usize, node: u32, opacity: f32| {
+            let [x, y] = anchor(CARDS, 0, f, Some(node));
+            Item {
+                at: [x, y - 100.0],
+                ..item(CARD_TEXT, which, opacity)
+            }
+        };
+        match turning {
+            Some((_, right, u)) => {
+                let a = ((u + 1.0) * 32.0).min(255.0) / 255.0;
+                out.push(text(0, if right { 2 } else { 4 }, a));
+                out.push(text(1, 3, 1.0 - a));
+            }
+            None => out.push(text(0, 3, 1.0)),
+        }
     }
     // FUN_00075f50: the matchup banner, each part played once from the card and held on its last frame (faded
     // out). Side 1's: the type icon (anim 14 + 6 × type, frames 0–48), 属性 (54) with ○ / ✕ / △ (55–57) and 相性
@@ -741,7 +811,7 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             let [x, y] = anchor(CARDS, 0, f, Some(node));
             out.push(Item {
                 at: [x, y - 100.0],
-                ..item(CARD_TEXT, 0, 0.0)
+                ..item(CARD_TEXT, 0, 1.0)
             });
             if t + 4.0 < 21.0 {
                 out.push(Item {
@@ -776,10 +846,10 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         }
     }
     // side 1's last icon, held on its last frame through the scenes that are not its own card's
-    if let Ok(k @ 0..=2) = usize::try_from(v.fx.held.unwrap_or(-1)) {
-        if !v.banner.is_some_and(|(b, _)| b.side == 1) {
-            out.push(item(CARDS, 14 + 6 * k, 48.0));
-        }
+    if let Ok(k @ 0..=2) = usize::try_from(v.fx.held.unwrap_or(-1))
+        && !v.banner.is_some_and(|(b, _)| b.side == 1)
+    {
+        out.push(item(CARDS, 14 + 6 * k, 48.0));
     }
     // the bar-tip icon: anims 1.. drawn at anim 0's node, which the bar's frame moves (FUN_0006eccc)
     // shortcut: the widget's shake offset (+0x18 / +0x1C) is not added
@@ -1498,7 +1568,12 @@ mod tests {
             meters: Meters::default(),
             under: [0; 2],
             chr: 9,
-            hand: Some(([Some(0), None, None], 0)),
+            hand: Some(Hand {
+                kinds: [Some(0), None, None],
+                front: 0,
+                turn: None,
+                open: 0.0,
+            }),
             subtitle: false,
             round: None,
             banner: None,
@@ -1512,6 +1587,78 @@ mod tests {
         });
         let card = it.iter().find(|i| i.file == CARD_TEXT).unwrap();
         assert_eq!(card.at, [200.0, 150.0]);
+        assert_eq!(card.frame, 1.0);
+    }
+
+    #[test]
+    fn hand_turn() {
+        let v = |turn, open| View {
+            fx: Default::default(),
+            meters: Meters::default(),
+            under: [0; 2],
+            chr: 9,
+            hand: Some(Hand {
+                kinds: [Some(0), Some(1), Some(2)],
+                front: 1,
+                turn,
+                open,
+            }),
+            subtitle: false,
+            round: None,
+            banner: None,
+            prompt: None,
+            carried: None,
+            t: 0.0,
+        };
+        // the anchor's x is node × 1000 + frame, so the items show which node and frame they sit on
+        let anchor = |id, anim, f: f32, node: Option<u32>| match (id, anim, node) {
+            (CARDS, 0, Some(n)) => [n as f32 * 1000.0 + f, 200.0],
+            (CARDS, 1, Some(6)) => [5.0, 6.0],
+            _ => [0.0; 2],
+        };
+        let find = |it: &[Item], file, anim| {
+            it.iter()
+                .find(|i| i.file == file && i.anim == anim)
+                .copied()
+        };
+        // → from slot 0, 2 updates in: anim 0 on frame 33, the new text on node 2 at 96 / 255, the old one's on
+        // node 3, the right arrow on 12, the old card's icon (石, anim 10) fading on 22
+        let it = items(&v(Some((0, true, 2.5)), 0.0), anchor);
+        assert_eq!(find(&it, CARDS, 0).unwrap().frame, 33.0);
+        let new = find(&it, CARD_TEXT, 0).unwrap();
+        assert_eq!((new.at, new.frame), ([2033.0, 100.0], 96.0 / 255.0));
+        let old = find(&it, CARD_TEXT, 1).unwrap();
+        assert_eq!((old.at, old.frame), ([3033.0, 100.0], 1.0 - 96.0 / 255.0));
+        assert_eq!(find(&it, CARDS, 7).unwrap().frame, 12.0);
+        assert_eq!(find(&it, CARDS, 6).unwrap().frame, 0.0);
+        assert_eq!(find(&it, CARDS, 10).unwrap().frame, 22.0);
+        assert!(find(&it, CARDS, 16).is_none());
+        // ← : frames 41–44 and node 4
+        let it = items(&v(Some((2, false, 0.0)), 0.0), anchor);
+        assert_eq!(find(&it, CARDS, 0).unwrap().frame, 41.0);
+        assert_eq!(find(&it, CARD_TEXT, 0).unwrap().at, [4041.0, 100.0]);
+        assert_eq!(find(&it, CARDS, 6).unwrap().frame, 10.0);
+        // 6 updates after the key the turn is over: one text, on node 3, the idle loop restarted on 10 two updates
+        // ago, and the new icon (鋏) fading in on frame 2
+        let it = items(&v(Some((0, true, 6.0)), 0.0), anchor);
+        assert!(find(&it, CARD_TEXT, 1).is_none());
+        assert_eq!(find(&it, CARD_TEXT, 0).unwrap().at[0], 3012.0);
+        assert_eq!(find(&it, CARDS, 16).unwrap().frame, 2.0);
+        // the time bar on anim 1's node 6: frame 0 at the opening, 100 − 75 × 100 / 150 = 50 after 75 updates
+        let bar = find(&items(&v(None, 0.0), anchor), CARDS, 2).unwrap();
+        assert_eq!((bar.at, bar.frame), ([5.0, 6.0], 0.0));
+        assert_eq!(
+            find(&items(&v(None, 75.0), anchor), CARDS, 2)
+                .unwrap()
+                .frame,
+            50.0
+        );
+        assert_eq!(
+            find(&items(&v(None, 400.0), anchor), CARDS, 2)
+                .unwrap()
+                .frame,
+            100.0
+        );
     }
 
     #[test]

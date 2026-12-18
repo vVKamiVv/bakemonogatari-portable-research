@@ -482,13 +482,18 @@ during a combo plays after the combo and its reply; a cut-in cuts the combo's fi
 press (`FUN_000394d4`). It sets +0x2C = 4, +0x5B0 = 45 (the CPU's countdown, `FUN_0003e1f8`) and +0x5B4 = 3, and
 clears +0x5B8 … +0x5C8. For a human it also marks each hand card on the screen by `FUN_0004b2ac` and
 `FUN_0004b3b0` (the cut-in test; `FUN_00069d2c`) and shows whether the attacker's last line allows a cut-in
-(`FUN_0004b44c`, `FUN_00069ccc`). `FUN_0003c4a8` ends the mode.
+(`FUN_0004b44c`, `FUN_00069ccc`). For a human it also opens the hand (`FUN_00069b94`), without starting its time
+limit ([battle-screen.md](battle-screen.md#hand-cards-id13711)). In test 95 (every update logged), side 0's hand
+stood open and idle (state 0xC) while TUB's card played; its time limit's run flag (+0x50) was clear and its count
+(+0x54) stayed at 150. `FUN_0003c4a8` ends the mode.
 
 **Side 0 interrupting** (read from the code, 2026-12-10). A human defender has no countdown: on every update in mode
-4 (`FUN_0003c2c8`) while the hand widget is ready (`FUN_00069dc8` set, `FUN_00069dbc` clear):
+4 (`FUN_0003c2c8`):
 
 - △ with a full gauge and +0x28 clear (`FUN_0003dac4`) posts event 0xD; `FUN_0003e190` takes it and sets choice 4
-  (`FUN_0003c970`).
+  (`FUN_0003c970`). This check does not look at the hand widget (read from the code, test 95).
+- The buttons below are read only while the hand widget is ready: `FUN_00069dc8` set (the hand in state 0xC or
+  0xD, [battle-screen.md](battle-screen.md#hand-cards-id13711)) and `FUN_00069dbc` clear (`FUN_0003f0b8`).
 - □ on the cursor's card posts the slot's event and 0x16 (`FUN_0003f0b8`). `FUN_0003f5e8` sets choice 3
   (`FUN_0003c964`) when the card passes `FUN_0004b3b0` and the attacker's last card (+0x328) has +0x20 = 0
   (`FUN_0004b44c`). A cut-in card that also starts a combo with a next line sets +0x330 as well.

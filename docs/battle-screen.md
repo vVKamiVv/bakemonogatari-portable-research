@@ -127,11 +127,29 @@ The cards are a tall strip at the left of the screen. The 3D view and the subtit
   (read from the code). Frames 10–19 match the game's idle hand (**checked**). The play (120–149) is called the
   decide below: the hand's animation after side 0 picks a card. The end (241–254) is called the close below: it
   follows the decide (test 94). Frames 20–24 play instead of the decide in one case (below).
-- Anim 1 is the cursor frame, anims 6 / 7 the left / right arrows (read).
+- Anim 1 is the cursor frame. Anims 6 and 7 are the left and right arrows, 16 by 16 pixels, 20 pixels to each side
+  of their anchor and 107 above it (drawn from ID13711). Anim 2 is the time bar (below). `FUN_0007597c` places all
+  three on anim 1's node 6 when the hand opens and after each turn. It holds the arrows on frame 0 and starts the
+  bar on frame 0, where the bar is clear (read from the code). On the hand's turn (← / →, below), the arrow on
+  that side plays frames 10–15, which move it 4 pixels out and back (drawn from ID13711). The turn's end calls
+  `FUN_0007597c` again after 4 updates, so frames 10–13 show (read from the code). In test 95's game captures the
+  arrows lie over the bar, within a pixel of where the engine draws them.
 - The front card's type icon: anim 10 + 6 × type, so 10 石 (type 0), 16 鋏 (1), 22 紙 (2) (**checked**: 石 on the
   tutorial's front card). The spread view uses anims 11–12, 17–18, 23–24 (read).
 - Marks on cards: anims 31–33 a combo starter, 34–39 a gauge line (read).
-- A time limit of 150 frames, shown by anim 2 at frame 100 − t × 100 / 150; at 0 the front card is played (read).
+- A time limit of 150 updates for side 0's choice (read from the code). The hand's count, +0x54, starts at 150.
+  While its run flag, +0x50, is set, `FUN_000745ec` lowers the count by 1 each update. When side 0's turn starts
+  (`FUN_0003c538`), `FUN_0007484c` sets +0x50 and starts tone 3. A pick (event 4) and the hand's reset
+  (`FUN_000743bc`) set +0x54 back to 150. Anim 2, the time bar, shows frame 100 − left × 100 / 150, where left is
+  +0x54, with integer division (`FUN_00075b00`). From frame 0 to 100 the bar grows up the card's frame, from
+  nothing to 207 pixels (drawn from ID13711). In test 95's game captures it is green early in the count, then
+  orange, and red near the end. At 0, `FUN_000748b8` reports the time-out, and the battle posts the front card's
+  slot event, as ○ does (`FUN_0003f0b8`). **Checked** (test 95, every update logged): while the CPU's card played
+  with side 0's hand open (the defender's mode 4, [battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)),
+  +0x50 was 0 and +0x54 stayed 150. At the first logged update with the battle in state 1 (the attacker chooses,
+  [battle-flow.md](battle-flow.md#the-round)) and side 0 attacking, +0x50 was 1 and +0x54 was 149. +0x54 then fell
+  by 1 each update, down to 74 at the last update logged. In another run with no key pressed, the hand went to the
+  decide (state 5) 152 updates after the battle entered state 1 with side 0 attacking.
 
 **Card text**: a text list of 34 entries (read). Entries 0–29 are the player's 30 deck positions, with the card's
 line text from the character's text file. Entries 30–33 are "……" for empty slots. Each is written vertically in
@@ -141,18 +159,51 @@ is centred on a node of ID13711 anim 0, its top 100 pixels above it. The node is
 `FUN_00079134` picks the id: 3 for the front card, but 1 in the hand's states 5 and 0xE (the decide and the update
 after it; read from the code). On anim 0's frames 120–150, node 3 moves to x 148 and is hidden, and node 1 is the
 card shown, at (28, 154), where the idle hand's node 3 stands (drawn from ID13711). So the chosen card's text
-stays in place through the decide, as test 94's frames show. Each text's opacity depends on the hand's mode (widget +0xC);
-in most modes only the front card's is shown (read).
+stays in place through the decide, as test 94's frames show. Each text's opacity depends on the hand's state
+(widget +0xC; `FUN_00075444`, read). In states 4, 5, 6, 0xA and 0xE only the front card's text shows, at full
+opacity. In 0xD (the spread view) all three show. In 1 and 2 (a turn) two texts cross-fade (below). In the other
+states, 0xC included, the text of the card in +0x3C shows at twice its node's alpha.
 **Checked** (test 32): the front card's text lands at the game's place, y 55–222, within about a pixel
 in x, drawn at 0.65 of the font's pixels: 13 / 20, the vertical text's scale
 ([font-format.md](font-format.md#drawing); read from the code, 2026-12-10). The engine draws the front card's text while side 0 chooses
 (`--battle --window`), and the played card's text through the decide and the close (`--out` and the window, test
-94); the other cards' texts are not drawn. Live in a free battle (test 92), the 15-character
+94). During the hand's turn (below) it also draws the old front card's text as it fades out (test 95); the other
+cards' texts are not drawn. Live in a free battle (test 92), the 15-character
 card その手の期待はするだけ無駄だぞ showed its first 13 characters and "…", matching `hud::card_column`. The card
 どうもしない　続けて kept its full-width space as a gap (the font file has U+3000, glyph 107; read from the
-character map in test 92), matching how the engine sets it. When the hand turned (← / →), the old front card's text
-faded out as the next card's text came in, within about 0.15 s (test 92, captures about 0.07 s apart). The engine
-switches the front card's text at once.
+character map in test 92), matching how the engine sets it.
+
+**The turn** (← / → while side 0 chooses; read from the code, logged once per update in test 95). In state 0xC,
+→ is event 1 and ← event 2 (`FUN_00078278`). The front slot (+0x38) moves one up (→) or down (←), wrapping. Anim 0
+plays frames 31–35 (→) or 41–45 (←) once (`FUN_0006ba64`), so 31–34 or 41–44 show. The arrow on that side plays
+its frames 10–15. The old front card's type icon plays its fade-out, frames 20–25 (`FUN_00079728`); drawn from
+ID13711, it is at half opacity on frame 21 and gone from frame 22. The hand then goes to state 2 (→) or 1 (←).
++0x48 starts at 0, and `FUN_0007577c` adds 32 to it each update before the texts are drawn, up to 255. In states
+1 and 2 the new front card's text has opacity +0x48 / 255, the old front card's (the slot in +0x3C)
+(255 − +0x48) / 255, and the other texts are hidden (`FUN_00075444`). The new text sits on node 2 (→) or node 4
+(←), and the old one on node 3 (`FUN_00079134`). Over anim 0's frames 31–35 every node moves one place, 6 pixels
+up and to the right; over 41–45, 6 pixels down and to the left. So the new card slides into the front place (node
+positions drawn from ID13711). Once anim 0 stops, after 4 updates, `FUN_00074d9c` (state 2) or `FUN_00074c54`
+(state 1) sets +0x3C to the new front slot, starts the new front card's icon (frames 0–5, `FUN_00079554`) and
+returns to state 0xC, where only the front card's text shows. It also restarts anim 0's idle loop on frame 10
+(`FUN_0006bb64`) and resets the arrows and the bar's place (`FUN_0007597c`).
+
+**Keys during the turn** (read from the code): ← and → are dropped (`FUN_000749b0`). ✕, ○, □ and the time-out
+are read only in states 0xC and 0xD: `FUN_0003f0b8` returns at once in any other state (`FUN_000748e0`). It tests
+bits 0x4000 (✕), 0x2000 (○) and 0x8000 (□) of `DAT_0023f09c`, which holds only the presses new in this update
+([menus.md](menus.md)). So one of these buttons pressed during the turn is lost, and the time-out waits for the
+turn's end. △ (bit 0x1000) is read by `FUN_0003dac4`. `FUN_0003c2c8` calls it before `FUN_0003f0b8`, in the
+player's modes 2 (choosing a card) and 4 (defending; [battle-flow.md](battle-flow.md#the-player-object)). Besides
+the button, `FUN_0003dac4` checks only that the player is human (+0x04 = 0), its gauge is full and its +0x28 is
+clear (`FUN_0003d564`; +0x28 is set once the side has started a special or countered). It does not check the
+hand's state, so △ starts a special during a turn too.
+
+In test 95's log, state 2 came 2 updates after → was sent (the pad's 2-update delay, test 89), with +0x38 one up
+and +0x48 at 32. Over the next updates +0x48 was 64, 96 and 128, and on the fifth update the state was 0xC with
++0x3C equal to +0x38. ← gave the same with state 1. In test 95's game captures the two texts overlap in one
+column as one fades into the other, and the type icon changes the same way. Test 92's "within about 0.15 s" fits
+the 4 updates. The engine plays the turn in the window, as read from the code (`hud::items`, unit test
+`hand_turn`).
 
 **Buttons while choosing** (read): ←/→ rotate the hand, L toggles the spread view, ○ plays the front card, □ plays
 it as a combo (or a cut-in card), ✕ puts the front card back and draws a new one, ending the turn with no
@@ -457,10 +508,20 @@ the code). The engine draws each banner during its card or combo scene. It keeps
   Each run is drawn into an image of its own ([font-format.md](font-format.md#drawing)). The page's row list
   follows at +0x20 to +0x24. Each row's first word gives how many runs it takes, in order from the run list
   (`FUN_00023d88`), so one row can hold several runs. `FUN_00021ee8` reports the page ready once `FUN_0002d804`
-  finds every run ready, and `FUN_0002d804` only checks flags that other code sets. `FUN_000214b0` then sets the
-  page's flag at +0x68, and
-  `FUN_00021628` draws nothing while that flag is clear (read from the code). KYM line 151 shows one row, but its
-  page 0 held two runs (test 94); where its text is split is not yet known.
+  finds every run ready. `FUN_0002d804` follows the run's +0x10 to an object whose +0x14 holds a list, and reports
+  the run ready once every entry of that list is non-zero. Other code fills that list. `FUN_0002d874` (the run's
+  width) and `FUN_0002d998` (its height) treat each entry as an object with a 16-bit width at +0x10 and height at
+  +0x12 (read from the code, test 95):
+  - With the run's +0x1C at 0 or below and its +0x40 not 1, the width is the widest entry's. The height is the
+    first entry's height times the number of entries, plus the run's +0x20 between entries.
+  - With +0x1C above 0 and +0x40 not 1, the widest entry's width is scaled by +0x1C / the first entry's height,
+    and each entry's height counts as +0x1C.
+  - With +0x40 = 1, only the first entry counts. When +0x1C is above 0, the width is +0x1C and the height is the
+    first entry's height times +0x1C / the first entry's width; otherwise both are the first entry's.
+
+  Once the page is ready, `FUN_000214b0` sets its flag at +0x68, and `FUN_00021628` draws nothing while that flag
+  is clear (read from the code). KYM line 151 shows one row, but its page 0 held two runs (test 94); where its text
+  is split is not yet known.
 
   With every update logged (test 94, 6 lines), the subtitle object's page 0 flag cleared on the update before the
   new scene's frame 0, while the old scene still showed its last frame. The flag was set on scene frame 4 when the
@@ -534,7 +595,8 @@ the code). The engine draws each banner during its card or combo scene. It keeps
 
 ## Not yet known
 
-- What sets the ready flags that `FUN_0002d804` checks is not yet known. So the subtitle's first frame is only
+- What fills the list that `FUN_0002d804` checks for each run, and at what pace, is not yet known (the check is
+  read from the code, test 95; see the subtitle above). So the subtitle's first frame is only
   measured: scene frame 4 or 5 with every update logged, and frame 2 or 4 when polled without pauses (test 94). The
   engine shows it from frame 5 (`hud::SUBTITLE_SHOWS`, a shortcut).
 - Which of side 0's choices leaves the hand's chosen slot (+0x40) at 3 is not yet known. Event 4 then plays anim 0

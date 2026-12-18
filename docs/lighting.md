@@ -69,8 +69,14 @@ within a few levels per channel.
 
 ## Not yet known
 
-- At scene frames 71–120 the classroom wall is still about 7 % brighter in the game than in the engine (exact at
-  frames 15 and 35).
+- In Hanekawa's (TUB's) scene 52 the game's stage is brighter than the engine's in places. At scene frames 71–120
+  the classroom wall is still about 7 % brighter in the game (equal at frames 15 and 35; see
+  [Stage sunlight: additive parts](#stage-sunlight-additive-parts) below). In test 95 (the tutorial, every update captured),
+  the game's frames 0–119 differed from `--line TUB:49 --role 1` by a mean of 5.3–8.1 levels per channel right of
+  the hand and below the HUD bar (x 60–480, y 60–230). That area includes parts of the game's matchup banner, which
+  the engine's render lacks. At frames 30 and 90 the game was brighter there by about 4, 3–4 and 2 levels in red,
+  green and blue, mostly in the sunlit floor and wall (seen in a difference map of the two frames). Why is not yet
+  known.
 
 ## Stage sunlight: additive parts
 
