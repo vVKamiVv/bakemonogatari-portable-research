@@ -61,18 +61,24 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 
 Test 88 settled these checks: L and R, the race line after a won attack, a CPU's landed press, the cut-in
 threshold, side 0's interrupt timing, what sets battle +0xC, setup word 12, the system lines with no reader, and a
-combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen.md)). Still open:
+combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen.md)). Test 97 settled a CPU press
+that misses and side 0's line after a lost attack ([battle-flow.md](battle-flow.md#specials)). Still open:
 
 - **The free battle's events by number.** Test 88 logged a free battle's slot plays and ambience starts, and they
   fit the intro read from the code. Breakpoints on `FUN_00037eac`, `FUN_00031a94` and `FUN_00042390` did not fire
   in that run, so events 0–4 and the intro's steps are still known from the code only. The engine has no free
   battles. Check: break inside those functions rather than on their first instruction.
-- **A CPU press that misses.** After a CPU's miss the engine plays the press scene to its end, because a failed
-  roll leaves the widget undecided (`FUN_00030efc`, read from the code). In test 88, TUB landed every press. Check:
-  lower TUB's press odds (AI record +8 / +0xA / +0xC) and watch when the scene ends.
-- **A race the defender wins.** Side 0's line after a lost attack or a won defence (`FUN_00036abc`, line 42 or
-  39) was not seen live. In test 88, side 0 attacked and won all three races. Check: hold the race keys
-  back, or start the race as the defender.
+- **Side 0 as the defender in a race.** Test 97 saw side 0 attack and lose a race (line 42) and win one (line 41,
+  also seen in test 88). Side 0's lines after a defence were not seen live: line 39 after a won race
+  (`FUN_00036abc`) and line 40 after a lost one (`FUN_00036b3c`). The engine never counters for side 0 (a
+  shortcut), so it plays neither line. Check: in the test PPSSPP, give side 0 a full gauge during a CPU special,
+  counter the CPU's press, and log the race's end and the line that follows.
+- **Answering a missed special press.** After a missed press, line 4 plays (state 0xB) and the defender is in
+  mode 4. Test 97 saw a CPU that could not start a special (gauge 125, +0x28 set) count down and not answer, and
+  saw side 0's hand open during line 4 ([battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)). Not seen: a
+  CPU answering with its special (choice 4, which cuts line 4), and side 0 answering with △. The engine has
+  neither answer, and keeps side 0's hand closed during line 4. Check: miss a press against a CPU with a full gauge
+  and +0x28 clear, and press △ during line 4 as the defender.
 - **The CPU's interrupt frame.** `FUN_0003e3a4` decides when its 45-update countdown (+0x5B0) runs out. Test 88
   logged, by the scene counter the battle reads, the roll at frame 43 of the attacker's card, the choice at 45 and
   state 0xF at 46; why the roll comes 2 frames early is not yet known. Test 94 (run r3, every update logged) saw
@@ -143,16 +149,29 @@ combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen
 - **The bar-tip icon and the gauges' anims, against game frames.** The icon's states and their anims, and the
   gauges' anims at 250, 500 and 1000, are read from the code and drawn by the engine since 2026-12-09
   ([battle-screen.md](battle-screen.md#bar)); test 85's `--out` render shows them (the icon's anims, a full gauge's
-  burst). Not compared with a game frame. Check: screenshots of the icon after a push and with a full gauge in the
-  test PPSSPP, compared with `--out`.
+  burst). These were not compared with a game frame. Of the used-up marks (anims 14 / 15), test 97 compared KYM's
+  fade-in: 4 updates in the game, 4 frames in the engine ([battle-screen.md](battle-screen.md#gauges)). Not
+  compared: TUB's mark (anim 15) frame by frame, and a used mark at a later round's start, where the game plays
+  frames 0–5 again (`FUN_00035510`, read from the code) and the engine shows frame 5 at once; test 97 stayed in
+  round 1. A gauge written through the debugger (player +0x10) is not redrawn (test 97), because the gauge widget
+  draws its own copy of the value (widget +0x20, set by `FUN_00073bb0`; read from the code). Check: screenshots of
+  the icon after a push and of a gauge filled by play in the test PPSSPP, compared with `--out`; a round 2 after a
+  special, logged at every update from the round's set-up.
+- **Line 4 and the used-up marks in the window.** The engine drew line 4 after a missed press and the used-up
+  marks with `--out` only; the window was not run after the change (test 97). The window takes the same scenes and
+  meters (read from the code). Check: run `--battle 0:0 --seed 1 --window` with posted keys, start a special with
+  C, miss a press, and watch the mark and line 4.
 - **The combo counter's play-in and side 1.** The digits' 20-frame play-in is not compared frame by frame, and side
   1's counter, drawn 300 pixels to the right, is checked by eye in the engine only (test 37). Check: screenshots
   during a CPU combo (seen live in test 66) compared with `--out`.
 - **Name plates in other battles.** Test 38 saw the plates stay hidden in the tutorial only (the code path is the
   same). Check: test 38's polling with another CPU swapped in, as in test 68.
-- **The race's frames.** The race's start, prompts, markers and result are drawn on test 69's frames and from the
-  code, not compared with a game frame (tests 70, 71). Check: screenshots of a race in the test PPSSPP (test 65's
-  set-up) compared with `--battle 0:0 --seed 1 --out` frames 3385–3693.
+- **The race's frames.** Test 97 compared a race that the game ran to its end (no key pressed) with frames
+  3377–3624 of `--battle 0:0 --seed 1 --out`, every 10 frames from the counter line's last frame. The look and the
+  order matched: the backdrop, 一周セヨ and 釦ヲ押シテ, the ring, 開始 and the prompts. Counted from the counter
+  line's first frame, the ring came in on frame 79 in the game and on frame 78 in the engine. Not compared: the
+  other fades, the markers' moves, and the result (勝 / 負), each frame by frame. Check: the frames around 開始 and
+  the result, one by one.
 - **The prompt's hit and 成功 / 失敗 in the next scene.** The prompt widget belongs to the battle screen, so a landed
   press's hit (anims 19 / 20) and its flash, and a sequence's 成功 / 失敗, play on into the next scene (read from the
   code); the engine draws them so since test 81 (`hud::View::carried`). Not compared with a game frame (test 39

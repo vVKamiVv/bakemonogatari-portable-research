@@ -73,6 +73,9 @@ pub struct Fx {
     /// side 1's last card type: its icon stays on its last frame until side 1's next card (FUN_00075f50) or the
     /// round's start (FUN_000743bc); test 91 saw it through side 0's next scenes
     pub held: Option<i16>,
+    /// per side, frames since its used-up mark (🚫) last started (gauge anim 14 the player's, 15 the other's,
+    /// FUN_00073cc8): frames 0–5 once, then held (`Shown::mark`)
+    pub used: [Option<f32>; 2],
 }
 
 /// The bar-tip icon's widget (FUN_0006eccc; its state at +0x10): what it plays and frames since it started, and
@@ -101,6 +104,9 @@ impl Shown {
     /// (test 53)
     pub fn set(&mut self, m: Meters, jump: bool, banner: Option<&Banner>) {
         if jump {
+            // shortcut: a started used-up mark stays on its last frame; the game plays it again after the round's
+            // title (FUN_00043398 case 0xE -> FUN_00035510, read from the code), on an update not seen live
+            let used = self.fx.used.map(|u| u.map(|_| 5.0));
             *self = Shown {
                 target: m,
                 bar: m.bar,
@@ -116,6 +122,7 @@ impl Shown {
             };
             // its first step() counts the idle anim to frame 0
             self.fx.icon.t = -1.0;
+            self.fx.used = used;
         } else {
             if m.bar != self.target.bar {
                 self.wait = 30;
@@ -139,6 +146,14 @@ impl Shown {
         if banner.is_some_and(|b| b.next) {
             self.tones.push(23);
         }
+    }
+
+    /// A special's start line or a counter line of `side` was just set (`battle::marks_used`): its used-up mark
+    /// plays from frame 0, again if it already showed (FUN_0003cdc0 at a special's step 0, FUN_0003ceac; seen live,
+    /// test 97: a mark already on went back to frame 0 at TUB's counter and at her special after a lost race). The
+    /// game starts it one update before the line's frame 0.
+    pub fn mark(&mut self, side: usize) {
+        self.fx.used[side] = Some(0.0);
     }
 
     /// A turn of `side` with no card (battle::NO_CARD_LINE) was just set: side 1's last type icon goes (FUN_00075f50;
@@ -186,6 +201,9 @@ impl Shown {
         }
         for g in fx.gauge.iter_mut().flatten() {
             g.1 += 1.0;
+        }
+        for u in fx.used.iter_mut().flatten() {
+            *u += 1.0;
         }
         if self.cut.is_some_and(|c| self.frame + 6 == c) {
             self.tones.push(0x1A);
@@ -678,6 +696,10 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             (0, true) => out.push(item(GAUGES, 12, looped(v.t, 0.0, 10.0))),
             (0, false) => out.push(item(GAUGES, 10, 0.0)),
             _ => out.push(item(GAUGES, 11, 2.0)),
+        }
+        // the used-up mark (🚫) over the label: frames 0–5 once, then held
+        if let Some(t) = v.fx.used[side] {
+            out.push(item(GAUGES, 14 + side, t.min(5.0)));
         }
     }
     // FUN_0006f2e4: the strip (anim 0) and its fill (anim 1), frame (v + 1000) * 200 / 2000
@@ -1578,6 +1600,39 @@ mod tests {
         assert_eq!(it[0], item(GAUGES, 2, 20.0));
         assert_eq!(it[1], item(GAUGES, 12, 0.0));
         assert_eq!(it[5], item(BAR, 1, 0.0));
+    }
+
+    #[test]
+    fn used_up_mark_plays_once_and_stays() {
+        let mut s = Shown::default();
+        s.set(Meters::default(), true, None);
+        assert_eq!(s.fx.used, [None, None]);
+        // side 1 counters: its mark (anim 15) starts at frame 0, plays to 5 and holds
+        s.mark(1);
+        for _ in 0..8 {
+            s.step();
+        }
+        let view = View {
+            fx: s.fx,
+            meters: Meters::default(),
+            under: [0; 2],
+            chr: 0,
+            hand: None,
+            subtitle: false,
+            round: None,
+            banner: None,
+            prompt: None,
+            carried: None,
+            t: 0.0,
+        };
+        let it = items(&view, |_, _, _, _| [0.0; 2]);
+        assert!(it.contains(&item(GAUGES, 15, 5.0)));
+        assert!(!it.iter().any(|i| i.file == GAUGES && i.anim == 14));
+        // a new round keeps it on its last frame; its special's start plays it again
+        s.set(Meters::default(), true, None);
+        assert_eq!(s.fx.used, [None, Some(5.0)]);
+        s.mark(1);
+        assert_eq!(s.fx.used, [None, Some(0.0)]);
     }
 
     #[test]

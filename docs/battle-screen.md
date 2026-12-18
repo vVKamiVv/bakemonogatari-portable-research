@@ -112,10 +112,35 @@ Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 
 壹 and 敵 in the tutorial). Each side's label is 敵 when that side is marked a CPU, else 壹 for side 0 and 貳 for
 side 1 (`FUN_000738f8`). Only side 1 is ever marked, and only in modes 0 (free battle) and 2 (story)
 (`FUN_0006a93c`, `FUN_00073b9c`). So in mode 1 (net battle) side 1's label is 貳; a player on side 1 sees 貳 at the
-left (anim 10) and 壹 at the right (read from the code, 2026-12-10). The engine has no net battles. With a full gauge the player's label is hidden and anim 12, a △ glow, loops frames
-0–9. The shown value crossing 250 or 500 upwards plays anim 6 (the player's) or 8 over 17 frames; reaching 1000
-plays anim 7 or 9 over 21 frames and sound effect 0x16 (`FUN_00073fd4`). Anims 14 / 15 mark a side whose special is
-used up (player +0x28) (read from the code; the engine draws anims 6–9 since 2026-12-09, not 14 / 15).
+left (anim 10) and 壹 at the right (read from the code, 2026-12-10). The engine has no net battles. With a full
+gauge the player's label is hidden and anim 12, a △ glow, loops frames 0–9. The shown value crossing 250 or 500
+upwards plays anim 6 (the player's) or 8 over 17 frames; reaching 1000 plays anim 7 or 9 over 21 frames and sound
+effect 0x16 (`FUN_00073fd4`; read from the code). The engine draws anims 6–9 since 2026-12-09.
+
+Anims 14 / 15 (🚫) mark a side whose special is used up: anim 14 on the player's side, 15 on the other side
+(`FUN_00073cc8`). The mark plays frames 0–5 once and holds frame 5. Its colour key fades it in from frame 0
+(clear) to frame 5 (full; read from the file). `FUN_00073cc8` runs when a special starts (`FUN_0003cdc0`) or a
+counter line starts (`FUN_0003ceac`, from `FUN_00036a44`). Both functions set player +0x28 and show the mark, but
+only while player +0x34 is clear (outside the tutorial). Every round's set-up also runs `FUN_00073cc8` for
+both sides (`FUN_00043398` step 0xE → `FUN_00035510`): it shows or hides each mark by +0x28 and plays frames 0–5
+again. As +0x28 lasts the battle, a used mark shows in every later round (read from the code).
+
+Test 97 saw the marks live, with the tutorial flags cleared. KYM's mark faded in over the 壹 label in 4 updates,
+starting on the update that set +0x28, and was full on the fifth. A mark that already shows plays again from
+frame 0. TUB's mark, on from an earlier counter, went back to its first frame and faded in again at a later
+counter and at TUB's special after a lost race, each time on the update before the line's frame 0. TUB could
+counter again only because the test's logger had cleared its +0x28; its special after the race started with +0x28
+still set. Both sides' marks stayed on through the later turns of round 1. Test 97 did not reach round 2.
+
+The engine draws the marks since test 97 (`hud::Fx::used`, `hud::Shown::mark`). A side's mark starts from frame 0
+on the first frame of its special's start line or its counter line (system lines 33–38, `battle::marks_used`),
+also when the mark already shows. That is one update later than the game, which starts the mark on the update
+before the line's frame 0. In `--battle 0:0 --seed 1 --out`, KYM's mark faded in over frames 2965–2968, the start
+line's first 4 frames: the same 4-frame fade as the game's. TUB's faded in over frames 3377–3380, the counter
+line's first 4. In `--battle 1:1 --seed 5 --out`, HTG's mark faded in at its special's start over frames
+7918–7921 and stayed through line 4. As a shortcut, a started mark stays on frame 5 through a new round's start,
+where the game plays frames 0–5 again in the round's set-up, after the round's title (read from the code; not
+seen live).
 
 ## Hand cards (ID13711)
 

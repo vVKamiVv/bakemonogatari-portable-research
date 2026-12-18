@@ -635,6 +635,13 @@ pub fn counter_line(side: usize, cpu: bool) -> usize {
     special_line(side, cpu) - 3
 }
 
+/// Whether `line` is a special's start line or a counter line (`special_line`, `counter_line`: 33–38), which start
+/// the speaker's used-up mark on the gauge (FUN_0003cdc0, FUN_0003ceac; `hud::Shown::mark`). Card lines come after
+/// the system lines, so none of them falls in this range.
+pub fn marks_used(line: usize) -> bool {
+    (33..=38).contains(&line)
+}
+
 /// FUN_00036abc / FUN_00036b3c: the line the local side's character says after a race (slots 31–38, FUN_00037608:
 /// lines 39–42, FUN_0004b9bc–FUN_0004ba40): 41 for a won race and 42 for a lost one when it attacked, 39 for a won
 /// one and 40 for a lost one when it defended. State 0xE waits for its end.

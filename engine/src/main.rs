@@ -392,8 +392,8 @@ impl Data {
             // the CPU's interrupt, decided during side 0's turn (battle::interrupt): a special starts side 1's next
             // turn, a cut-in card (the hand slot) is played as it (choice 3 is kept through the swap)
             let (mut special_next, mut cut_next) = (false, None);
-            // port-only: side 0, the engine's or a human player, never interrupts; nor does a CPU answer side 0's
-            // missed special press (state 10 puts it in mode 4 again)
+            // port-only: side 0, the engine's or a human player, never interrupts (a missed special press: see the
+            // shortcut at talk line 4 below)
             let interrupt =
                 |b: &battle::Battle, l: &TalkLine, combo: bool, rng: &mut battle::Rng, h: &battle::Hand| {
                     let hand = [0, 1, 2].map(|i| h.slots[i].map(|p| line_of(1, h.deck[p])));
@@ -549,8 +549,15 @@ impl Data {
                     });
                     // a lost race: the CPU's special plays next (FUN_0003c970, state 0xF), then side 0 attacks
                     special_next = lost;
+                    // line 3 after press 3; after a missed press the attacker's line 4 (slots 27/28, FUN_000394d4:
+                    // state 0xA -> 0xB), played to its end once the press's scene has ended (test 97: KYM's press 2
+                    // after a won race, TUB's press 1); none after a lost race, where the defender's special starts
+                    // shortcut: the defender never answers the miss with its special (state 0xB: a CPU's decision,
+                    // FUN_0003e3a4, or side 0's △)
                     if landed == 3 {
                         show(side, 3, meters(&b), None, None, None);
+                    } else if !lost {
+                        show(side, 4, meters(&b), None, None, None);
                     }
                     println!(
                         "{} special: {landed} of 3 presses  bar {:>5}  gauge {:>4} {:>4}",
@@ -2034,6 +2041,9 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         if line == battle::NO_CARD_LINE {
             screen.no_card(side);
         }
+        if battle::marks_used(line) {
+            screen.mark(side);
+        }
         round += starts as usize;
         let held = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line)
             .min(cut.map_or(u32::MAX, |c| c.0));
@@ -2302,6 +2312,9 @@ mod window {
                         self.screen.cut_at(cut.filter(|c| c.1).map(|c| c.0));
                         if line == battle::NO_CARD_LINE {
                             self.screen.no_card(side);
+                        }
+                        if battle::marks_used(line) {
+                            self.screen.mark(side);
                         }
                         self.rounds += starts as usize;
                         (self.starts, self.banner) = (starts, banner);
