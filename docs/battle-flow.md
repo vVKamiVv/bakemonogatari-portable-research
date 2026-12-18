@@ -203,8 +203,8 @@ advances the step (`FUN_0003cdc0`); the battle runs states 9–0xB meanwhile (`F
    the press (see below), a landed press pushes the bar
    (`FUN_0003a7e0`): 667 toward the opponent after presses 1 and 2, stopping at ±999, and 2000 after press 3, which
    wins. Each push adds 125 to the defender's gauge (`FUN_0003d490`). A missed press ends the special, and the
-   attacker's system line 4 (the 失敗 scene) plays in state 0xB (see
-   [A CPU answering a missed special press](#drawing-and-the-cpus-choice)).
+   attacker's system line 4 (the 失敗 scene) plays in state 0xB. The defender can cut that line short with a
+   special of its own ([A CPU answering a missed special press](#drawing-and-the-cpus-choice)).
 3. After press 3, system line 3 plays and the special is over. The turn passes either way.
 
 The press scenes fit their presses: KYM's lines 0–2 run 241, 125 and 211 frames, for presses due on frame 240, 124
@@ -283,8 +283,17 @@ the code, seen live in test 65):
   (240) and `RACE_RESULT` (45). KYM won the first race and lost the second. After the won race, line 41 (阻止成功
   on cyan, frames 0–60) played, and press 2 started 3 updates after its last frame. After the lost race, side 0's
   line 42 (阻止失敗 on pink, frames 0–60) played in state 0xE. State 0xF came 3 updates after its last frame, and
-  TUB's special started 2 updates after that (state 8, then state 9 on the next update). Side 0's lines as the
-  defender (line 39 after a won race, 40 after a lost one) were not seen live.
+  TUB's special started 2 updates after that (state 8, then state 9 on the next update).
+- Side 0 as the defender, live in test 98 (every update logged). In three of TUB's specials in the tutorial, once
+  the special had started, the test cleared the tutorial flags, gave KYM a full gauge with +0x28 clear, and pressed
+  △ at frame 95 of TUB's press 1 scene (the press was due at 100). KYM's counter landed each time. State 0xC came
+  2 updates after the press scene's last frame, KYM's line 33 (frames 0–16) played from the next update, and state
+  0xD came 3 updates after the line's last frame. In races 1 and 3 no key was pressed, and KYM lost: state 0xD held
+  for 438 updates, then line 40 (超必殺技返シ 失敗 on pink, frames 0–60) played. TUB's countered press 1 counted as
+  landed (bar −667), and its press 2 started (state 0xA) 3 updates after line 40's last frame. In race 2 the test
+  pressed the face buttons in turn, one every 3 updates from the race's update 150, and KYM won: state 0xD held for
+  325 updates. Line 39 (超必殺技返シ 成功 on cyan, frames 0–60) played, state 0xF came 3 updates after its last
+  frame, and KYM's special started 2 updates after that (state 8, then state 9).
 - Both gauges empty and the defender's +0x28 is set. If the attacker wins, the press counts as landed
   (`FUN_0003a7e0` with 1). If the defender wins, the attacker's special ends, the defender's starts
   (`FUN_0003c970`, state 0xF) and the bar stops at ±999 short of the attacker's end.
@@ -539,10 +548,42 @@ defender, and side 0's hand opened while line 4 played. The hand's state went to
 to 0xC 5 updates later (mode 4's set-up, `FUN_0003c654`, calls `FUN_00069b94`). The hand's time limit did not
 run: its +0x50 stayed 0 and its +0x54 150.
 
-The engine does neither yet: side 0 never interrupts, and no defender answers a missed special press. Since
-test 97 the engine plays line 4 after a missed press, to its end, and then the turn passes. After a lost race it
-plays no line 4, as the game does, because the defender's special follows. Side 0's hand stays closed during
-line 4, where the game's opens.
+Test 98 saw both answers live, with every update logged. For that run the CPU's AI records (ID14282) were patched
+in memory to press odds 0, counter odds 0 and special odds 100, so that TUB would miss its presses, never counter,
+and start a special whenever it could.
+
+- Side 0's △: TUB missed press 1 of a special. State 0xB came 3 updates after the press scene's last frame, and
+  line 4 showed frame 0 on the next update. On the update of state 0xB the test gave KYM a full gauge with +0x28
+  clear, and it sent △ on line 4's frame 19. State 0xF came 4 updates later, on line 4's frame 23, and KYM's
+  special start line showed frame 0 after line 4's frame 26.
+- A CPU's special: KYM then missed press 1 of the special that its △ had started. On the update of state 0xB the
+  test gave TUB a full gauge with +0x28 clear. On that update TUB went to mode 4 with +0x5B0 = 45, and the count
+  reached 0 on line 4's frame 44. State 0xF came on frame 46, and TUB's special start line showed frame 0 after
+  frame 49. So line 4 played 50 frames (0–49), as the card cut by TUB's special did in test 94
+  ([open-checks.md](open-checks.md#battle-rules)).
+
+The engine plays the CPU's answer since test 98. After side 0 misses a press, a CPU defender decides once, as on
+a card (`battle::interrupt`): with a full gauge and +0x28 clear, it starts its special at the odds in its AI
+record's +6. Only a special acts: a cut-in it picks is dropped, as the game's choice 3 drops to 1 in state 0xB. A
+CPU that does not start its special still draws the cut-in roll, as the game's CPU does, so the roll uses up random
+numbers. As on a card, the CPU draws that roll only when side 0's last card in the round (the CPU's +0x328,
+`Battle::seen`) has +0x20 = 0, or when side 0 has played no card yet in the round (read from the code). The
+special cuts line 4 after 52 frames (`battle::CUT`, 2 more than the game's 50) and plays next. The engine's own
+side 0 lands every press, so only a player in the window can miss one. To check the answer, a local build whose
+side 0 missed every press (not committed) rendered `--battle 0:0 --seed 7 --out`. TUB answered KYM's missed press
+1, line 4 showed over frames 3707–3758 (52 frames), and TUB's start line (line 38) followed.
+
+Without an answer, line 4 plays to its end, and then the turn passes. After a lost race the engine plays no line
+4, as the game does, because the defender's special follows. Four shortcuts remain:
+
+- Side 0 never answers a CPU's missed press, because the engine's side 0 never interrupts.
+- Side 0's hand stays closed during line 4, where the game's opens (test 97).
+- The cut-in roll takes the card odds (AI +0x10), where the game picks the odds by the CPU's +0x32C, the last
+  line's combo flag (read from the code).
+- After side 0's turn with no card, the game's +0x328 is −1 (`FUN_0003d6b8`), while `Battle::seen` keeps side 0's
+  last card. So the engine can skip a cut-in roll that the game draws (read from the code).
+
+The last two change only the seed's later draws, because the cut-in is dropped either way.
 
 ## The player object
 
@@ -660,12 +701,13 @@ no read from the tutorial's first round to its match end. As a control, the same
 and TUB's lines 4 and 44 caught the preload (`FUN_00031a94`). In a match the engine plays lines 0–4, 8 (also for
 KAB), 32 (a turn with no card), 35, 36, 38, 41 and 42, and the reply. It never plays lines 33, 34, 37, 39 and 40:
 they belong to a counter by side 0 or to a side 1 played by hand, and the engine has neither (`battle::counter_line`,
-`special_line`, `race_line`). It does not play lines 9–14 and 18–20, the KAB variants or the reversal yet.
+`special_line`, `race_line`). In the game, side 0's lines 33, 39 and 40 played live in test 98
+([Specials](#specials)). The engine does not play lines 9–14 and 18–20, the KAB variants or the reversal yet.
 
 `kamimashita_engine --battle … --out DIR` renders slots 17/18, each card's slot, slot 9, each combo line (slot 8),
-each special's lines in turn (the start line, the press scenes, then line 3, or line 4 after a missed press), and
-after a CPU's counter slot 30 and slot 33 or 34 ([engine.md](engine.md)). `kamimashita_engine --battle … --window`
-plays the same scenes in a window and asks for side 0's choice on its
+each special's lines in turn (the start line, the press scenes, then line 3, or line 4 after a missed press, cut
+when a CPU answers with its special), and after a CPU's counter slot 30 and slot 33 or 34 ([engine.md](engine.md)).
+`kamimashita_engine --battle … --window` plays the same scenes in a window and asks for side 0's choice on its
 turn: ←/→ move the cursor over the hand, Z plays the cursor's card (○), X starts a combo with it (□) and C a special
 (△). During side 0's press scenes and combo lines it takes the presses and button sequences from the keys (Z ○, X □,
 C △, V ✕, A L, S R, A and S together L + R) and judges them by the rules above. The battle screen, side 0's hand and

@@ -132,15 +132,25 @@ counter and at TUB's special after a lost race, each time on the update before t
 counter again only because the test's logger had cleared its +0x28; its special after the race started with +0x28
 still set. Both sides' marks stayed on through the later turns of round 1. Test 97 did not reach round 2.
 
+Test 98 saw a used mark play again at round 2's start, with every update logged and the tutorial flags clear
+through the round's set-up. KYM's mark had shown since its counter in round 1. It went with the HUD at the round's
+end and stayed off through the title. One update of flat colour followed 開始's last update, and then round 2's
+start line (TUB's line 8) showed its frame 0. The HUD came back on the line's frame 2, and the mark with it.
+Measured by how red the label's corner was on each update, the mark's frame 1 showed on the line's frame 2 and its
+frame 5 (full) on frame 6: the same fade as at KYM's counter in that run.
+
 The engine draws the marks since test 97 (`hud::Fx::used`, `hud::Shown::mark`). A side's mark starts from frame 0
 on the first frame of its special's start line or its counter line (system lines 33–38, `battle::marks_used`),
 also when the mark already shows. That is one update later than the game, which starts the mark on the update
 before the line's frame 0. In `--battle 0:0 --seed 1 --out`, KYM's mark faded in over frames 2965–2968, the start
 line's first 4 frames: the same 4-frame fade as the game's. TUB's faded in over frames 3377–3380, the counter
 line's first 4. In `--battle 1:1 --seed 5 --out`, HTG's mark faded in at its special's start over frames
-7918–7921 and stayed through line 4. As a shortcut, a started mark stays on frame 5 through a new round's start,
-where the game plays frames 0–5 again in the round's set-up, after the round's title (read from the code; not
-seen live).
+7918–7921 and stayed through line 4. Since test 98, a new round plays a shown mark again (`hud::Shown::set`). Its
+frame 0 falls on the title's last frame, under the title. Its frame 1 falls on the start line's frame 0, the first
+frame on which the title no longer covers the engine's HUD. In `--battle 0:0 --seed 4 --out`, round 2's title
+showed on frames 4501–4560 and its start line began on 4561. KYM's mark (from its special) and TUB's (from its
+counter) faded in over frames 4561–4564, the start line's frames 0–3, and were full on 4565. That is 2 frames
+earlier than the game, whose HUD and mark come back on the line's frame 2.
 
 ## Hand cards (ID13711)
 
@@ -380,7 +390,9 @@ engine hides it with the scene's first frame. The turn showed no banner, only th
   開始 on 31 (counted on the newest of the two screen buffers). Then came 1 update of one flat colour, RGB (90, 35, 0),
   the colour also drawn on the 2 updates before 參試合目, and then the start line from its first frame. The CPU's first card
   cut the start line after its frame 52 ([battle-flow.md](battle-flow.md#the-round)). The engine draws each title for 30
-  frames and starts the start line right after 開始, without the update of flat colour. Between the letterbox bars (rows
+  frames and starts the start line right after 開始, without the update of flat colour. In round 2 of test 98 the game
+  again drew 1 update of that colour after 開始. Its HUD came back on the start line's frame 2 ([Gauges](#gauges)),
+  where the engine's HUD shows from the line's frame 0. Between the letterbox bars (rows
   32–239), the 參試合目 capture matches ID13709 anim 3 drawn from the file to a mean of 0.004 levels, with no pixel more
   than 16 levels apart. The bars cover rows 0–31 and 240–271 in both the capture and the engine's frames. **Checked**
   live (test 91): a free battle starts with both characters' intro scenes. Next come "×" (吸血鬼 koyomi vamp. × 蟹 hitagi

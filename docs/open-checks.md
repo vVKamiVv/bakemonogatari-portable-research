@@ -62,32 +62,30 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
 Test 88 settled these checks: L and R, the race line after a won attack, a CPU's landed press, the cut-in
 threshold, side 0's interrupt timing, what sets battle +0xC, setup word 12, the system lines with no reader, and a
 combo past 9 ([battle-flow.md](battle-flow.md), [battle-screen.md](battle-screen.md)). Test 97 settled a CPU press
-that misses and side 0's line after a lost attack ([battle-flow.md](battle-flow.md#specials)). Still open:
+that misses and side 0's line after a lost attack ([battle-flow.md](battle-flow.md#specials)). Test 98 settled side
+0's counter, its lines after a race as the defender (39, 40), and both answers to a missed press: side 0's △, and a
+CPU's special with its AI odds patched in memory ([battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)).
+Still open:
 
 - **The free battle's events by number.** Test 88 logged a free battle's slot plays and ambience starts, and they
   fit the intro read from the code. Breakpoints on `FUN_00037eac`, `FUN_00031a94` and `FUN_00042390` did not fire
   in that run, so events 0–4 and the intro's steps are still known from the code only. The engine has no free
   battles. Check: break inside those functions rather than on their first instruction.
-- **Side 0 as the defender in a race.** Test 97 saw side 0 attack and lose a race (line 42) and win one (line 41,
-  also seen in test 88). Side 0's lines after a defence were not seen live: line 39 after a won race
-  (`FUN_00036abc`) and line 40 after a lost one (`FUN_00036b3c`). The engine never counters for side 0 (a
-  shortcut), so it plays neither line. Check: in the test PPSSPP, give side 0 a full gauge during a CPU special,
-  counter the CPU's press, and log the race's end and the line that follows.
-- **Answering a missed special press.** After a missed press, line 4 plays (state 0xB) and the defender is in
-  mode 4. Test 97 saw a CPU that could not start a special (gauge 125, +0x28 set) count down and not answer, and
-  saw side 0's hand open during line 4 ([battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)). Not seen: a
-  CPU answering with its special (choice 4, which cuts line 4), and side 0 answering with △. The engine has
-  neither answer, and keeps side 0's hand closed during line 4. Check: miss a press against a CPU with a full gauge
-  and +0x28 clear, and press △ during line 4 as the defender.
+- **A CPU's answer at its own odds.** Test 98 saw TUB answer KYM's missed press with its special, but with the AI
+  records patched in memory (special odds 100; [battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)). That
+  the answer uses the same roll as on a card (AI +6, `FUN_0003e3a4`) is read from the code, and the engine rolls it
+  the same way. Check: miss presses against a CPU with a full gauge, +0x28 clear and its record unpatched, count
+  the answers, and compare their rate with the record's AI +6.
 - **The CPU's interrupt frame.** `FUN_0003e3a4` decides when its 45-update countdown (+0x5B0) runs out. Test 88
   logged, by the scene counter the battle reads, the roll at frame 43 of the attacker's card, the choice at 45 and
   state 0xF at 46; why the roll comes 2 frames early is not yet known. Test 94 (run r3, every update logged) saw
   the same timing when TUB interrupted with her special (choice 4; 敵 発動 and the 超必殺技 prompts showed). State
   0xF came on KYM scene 61's frame 46, and the attacker swapped on 47. TUB's scene 111 showed frame 0 on the update
   after frame 49, so the cut card played 50 frames (0–49). The engine plays 52 (`battle::CUT`, from the code's
-  2-frame sync and test 55, which put state 0xF on frame 48). Not yet known: whether a CPU cut-in card (choice 3)
-  also starts 2 frames before `CUT`. Check: log +0x5B0 and the scene frame from the update that sets mode 4, and log
-  every update through a CPU cut-in card.
+  2-frame sync and test 55, which put state 0xF on frame 48). Test 98 saw a CPU's answer cut line 4 the same way:
+  state 0xF came on line 4's frame 46, and line 4 played 50 frames. The engine cuts line 4 at `CUT` too. Not yet
+  known: whether a CPU cut-in card (choice 3) also starts 2 frames before `CUT`. Check: log +0x5B0 and the scene
+  frame from the update that sets mode 4, and log every update through a CPU cut-in card.
 - **Cards a free battle does not play.** In a free battle against HTG (test 92), side 0's deck was filled with
   card 461 (KYM line 515). Although line 515 appears in KYM's deck tables (read from ID14293 in test 92), the front
   card showed "……" (the text of an empty slot; read from the code,
@@ -119,21 +117,26 @@ that misses and side 0's line after a lost attack ([battle-flow.md](battle-flow.
   135), as the engine does. When side 0 has no card left, the game still starts its turn as with cards: `FUN_0003c538`
   sends the hand event 0 (`FUN_00069b94`) and starts the time limit (`FUN_00069d68`) without checking any slot (read
   from the code). So the game's turn waits for ○ or the time-out, while the engine plays such a turn at once, unless a
-  special can start. Four more things were not seen live. ○ on an empty slot: test 96 used the time-out, and the code
+  special can start. Five more things were not seen live. ○ on an empty slot: test 96 used the time-out, and the code
   takes both through the same slot event. □ on an empty slot: `FUN_0003f5e8` takes the empty slot's path before it
   looks at □ (read from the code), and the engine refuses it. The pick's tone 0: read from the code, and the engine's
   window plays it. The CPU's interrupt decision during side 0's turn with no card: in test 96's log the defender went
   to mode 4 (defending, [battle-flow.md](battle-flow.md#the-player-object)), but the engine draws none of the
-  decision's random numbers there, so a seeded match drifts from the game after such a turn. Check: in the test
-  PPSSPP, before a state 3, mark every deck entry of one side as dealt (entry +8), so that its hand runs out the
-  game's own way. Log the turns that follow, and during side 0's turn with no card log the CPU's mode (+0x2C), its
-  countdown (+0x5B0) and the calls of `FUN_0003e3a4`.
+  decision's random numbers there, so a seeded match drifts from the game after such a turn. The CPU's +0x328 on
+  that turn: it becomes −1 (`FUN_0003d6b8`, read from the code at test 98's review). The engine's `Battle::seen`
+  keeps side 0's last card instead, so when the CPU answers a later missed press, the engine can skip a cut-in roll
+  that the game draws. Check: in the test PPSSPP, before a state 3, mark every deck entry of one side as dealt
+  (entry +8), so that its hand runs out the game's own way. Log the turns that follow, and during side 0's turn
+  with no card log the CPU's mode (+0x2C), its countdown (+0x5B0), its +0x328 and the calls of `FUN_0003e3a4`.
 - **The flat colour around the round title.** In test 96's round 3 captures, the game drew one flat colour, RGB
   (90, 35, 0), on 1 update between 開始 and the round's start line, and on the 2 updates before the title
   ([battle-screen.md](battle-screen.md#other-widgets-read)). Which code draws it is not yet known. The engine draws
-  neither: the title starts the round, and the start line follows 開始 at once. Check: with a breakpoint on each
-  update as in test 96, find what the game draws on those updates and what starts slot 17/18 once the title is
-  hidden (`FUN_00043398`).
+  neither: the title starts the round, and the start line follows 開始 at once. Test 98 saw the update of RGB
+  (90, 35, 0) between 開始 and round 2's start line; the 2 updates before the title were not checked. In that round
+  the HUD and a used-up mark came back on the start line's frame 2, where the engine shows them from frame 0
+  ([battle-screen.md](battle-screen.md#gauges)). Check: with a breakpoint on each update as in test 96, find what
+  the game draws on those updates, what starts slot 17/18 once the title is hidden (`FUN_00043398`), and what
+  brings the HUD back on the start line's frame 2.
 - **The hand's turn, arrows and time bar against game frames.** Test 95 logged the hand's turn (← / →) once per
   update, and read the turn, the arrows (anims 6 and 7), the time bar (anim 2) and the 150-update time limit from
   the code. The engine's window plays them as read ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Its
@@ -150,17 +153,17 @@ that misses and side 0's line after a lost attack ([battle-flow.md](battle-flow.
   gauges' anims at 250, 500 and 1000, are read from the code and drawn by the engine since 2026-12-09
   ([battle-screen.md](battle-screen.md#bar)); test 85's `--out` render shows them (the icon's anims, a full gauge's
   burst). These were not compared with a game frame. Of the used-up marks (anims 14 / 15), test 97 compared KYM's
-  fade-in: 4 updates in the game, 4 frames in the engine ([battle-screen.md](battle-screen.md#gauges)). Not
-  compared: TUB's mark (anim 15) frame by frame, and a used mark at a later round's start, where the game plays
-  frames 0–5 again (`FUN_00035510`, read from the code) and the engine shows frame 5 at once; test 97 stayed in
-  round 1. A gauge written through the debugger (player +0x10) is not redrawn (test 97), because the gauge widget
-  draws its own copy of the value (widget +0x20, set by `FUN_00073bb0`; read from the code). Check: screenshots of
-  the icon after a push and of a gauge filled by play in the test PPSSPP, compared with `--out`; a round 2 after a
-  special, logged at every update from the round's set-up.
-- **Line 4 and the used-up marks in the window.** The engine drew line 4 after a missed press and the used-up
-  marks with `--out` only; the window was not run after the change (test 97). The window takes the same scenes and
-  meters (read from the code). Check: run `--battle 0:0 --seed 1 --window` with posted keys, start a special with
-  C, miss a press, and watch the mark and line 4.
+  fade-in: 4 updates in the game, 4 frames in the engine ([battle-screen.md](battle-screen.md#gauges)), and test 98
+  saw KYM's mark play again at round 2's start, 2 frames later than the engine's. Not compared: TUB's mark (anim
+  15) frame by frame. A gauge written through the debugger (player +0x10) is not redrawn (test 97), because the
+  gauge widget draws its own copy of the value (widget +0x20, set by `FUN_00073bb0`; read from the code). Check:
+  screenshots of the icon after a push and of a gauge filled by play in the test PPSSPP, compared with `--out`.
+- **Line 4, the used-up marks and the CPU's answer in the window.** The engine drew line 4 after a missed press,
+  the used-up marks and their replay at a round's start with `--out` only (tests 97 and 98), and the CPU's answer to
+  a missed press only through a test build whose side 0 missed every press (test 98). The window was not run after
+  these changes. It takes the same scenes and meters (read from the code). Check: run `--battle 0:0 --window` with
+  posted keys, start a special with C, and miss a press while the CPU's gauge is full and its +0x28 clear. Watch
+  the mark, line 4 and the answer; then play into round 2.
 - **The combo counter's play-in and side 1.** The digits' 20-frame play-in is not compared frame by frame, and side
   1's counter, drawn 300 pixels to the right, is checked by eye in the engine only (test 37). Check: screenshots
   during a CPU combo (seen live in test 66) compared with `--out`.

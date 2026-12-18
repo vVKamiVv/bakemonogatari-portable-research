@@ -551,13 +551,28 @@ impl Data {
                     special_next = lost;
                     // line 3 after press 3; after a missed press the attacker's line 4 (slots 27/28, FUN_000394d4:
                     // state 0xA -> 0xB), played to its end once the press's scene has ended (test 97: KYM's press 2
-                    // after a won race, TUB's press 1); none after a lost race, where the defender's special starts
-                    // shortcut: the defender never answers the miss with its special (state 0xB: a CPU's decision,
-                    // FUN_0003e3a4, or side 0's △)
+                    // after a won race, TUB's press 1); none after a lost race, where the defender's special starts.
+                    // Line 4 puts the defender in mode 4: a CPU decides as on a card (FUN_0003e3a4), but only its
+                    // special acts (FUN_00035fa8: choice 3 drops to 1). It cuts line 4 and plays next (test 98: state
+                    // 0xF on line 4's frame 46, the special's line after frame 49; battle::CUT is 2 frames more).
+                    // The cut-in roll is gated, as on a card, by the CPU's +0x328: still side 0's last card
+                    // (Battle::seen); none rolls, as line 4's +0x20 = 0 would.
+                    // shortcut: side 0 never answers a CPU's miss (△ does in the game, test 98)
+                    // shortcut: the cut-in roll takes the card odds (+0x10); the game picks them by +0x32C, the last
+                    // line's combo flag (read from the code). Its cut-in is dropped either way.
                     if landed == 3 {
                         show(side, 3, meters(&b), None, None, None);
                     } else if !lost {
-                        show(side, 4, meters(&b), None, None, None);
+                        let last = b.seen[1].map_or(&lines[0][4], |i| &lines[0][i as usize]);
+                        let answer = (side == 0)
+                            .then(|| interrupt(&b, last, false, &mut rng, &hands[1]))
+                            .flatten()
+                            .filter(|c| matches!(c, battle::Cut::Special));
+                        show(side, 4, meters(&b), None, None, answer.map(|_| (battle::CUT, false)));
+                        if answer.is_some() {
+                            println!("{} answers the missed press with a special", name[1]);
+                            special_next = true;
+                        }
                     }
                     println!(
                         "{} special: {landed} of 3 presses  bar {:>5}  gauge {:>4} {:>4}",
@@ -728,7 +743,9 @@ impl Data {
                     // time-out
                     // shortcut: the game also starts the CPU defender's interrupt decision on side 0's turn with no
                     // card (FUN_0003829c -> FUN_0003c654, read from the code, not seen live); the engine draws none of
-                    // its random numbers and never interrupts there, so later rolls of the seed differ from the game
+                    // its random numbers and never interrupts there, so later rolls of the seed differ from the game.
+                    // That set-up also sets the CPU's +0x328 to −1 (FUN_0003d6b8, read at test 98's review), while
+                    // Battle::seen keeps side 0's last card: only the draws of a later missed press's answer differ
                     hands[side].refill(&mut rng);
                     b.last[side] = None;
                     println!("{} plays no card", name[side]);

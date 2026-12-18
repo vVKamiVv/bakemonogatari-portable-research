@@ -74,7 +74,7 @@ pub struct Fx {
     /// round's start (FUN_000743bc); test 91 saw it through side 0's next scenes
     pub held: Option<i16>,
     /// per side, frames since its used-up mark (🚫) last started (gauge anim 14 the player's, 15 the other's,
-    /// FUN_00073cc8): frames 0–5 once, then held (`Shown::mark`)
+    /// FUN_00073cc8): frames 0–5 once, then held (`Shown::mark`); negative while a round's title hides it
     pub used: [Option<f32>; 2],
 }
 
@@ -104,9 +104,10 @@ impl Shown {
     /// (test 53)
     pub fn set(&mut self, m: Meters, jump: bool, banner: Option<&Banner>) {
         if jump {
-            // shortcut: a started used-up mark stays on its last frame; the game plays it again after the round's
-            // title (FUN_00043398 case 0xE -> FUN_00035510, read from the code), on an update not seen live
-            let used = self.fx.used.map(|u| u.map(|_| 5.0));
+            // a round's set-up plays a shown used-up mark again (FUN_00043398 case 0xE -> FUN_00035510): test 98
+            // saw KYM's fade in again with the HUD, its frames 1–5 on the start line's frames 2–6; here from the
+            // title's end, with the engine's HUD (its frame 1 on the start line's frame 0)
+            let used = self.fx.used.map(|u| u.map(|_| -TITLE));
             *self = Shown {
                 target: m,
                 bar: m.bar,
@@ -698,7 +699,7 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             _ => out.push(item(GAUGES, 11, 2.0)),
         }
         // the used-up mark (🚫) over the label: frames 0–5 once, then held
-        if let Some(t) = v.fx.used[side] {
+        if let Some(t) = v.fx.used[side].filter(|&t| t >= 0.0) {
             out.push(item(GAUGES, 14 + side, t.min(5.0)));
         }
     }
@@ -1612,7 +1613,7 @@ mod tests {
         for _ in 0..8 {
             s.step();
         }
-        let view = View {
+        let mut view = View {
             fx: s.fx,
             meters: Meters::default(),
             under: [0; 2],
@@ -1628,9 +1629,17 @@ mod tests {
         let it = items(&view, |_, _, _, _| [0.0; 2]);
         assert!(it.contains(&item(GAUGES, 15, 5.0)));
         assert!(!it.iter().any(|i| i.file == GAUGES && i.anim == 14));
-        // a new round keeps it on its last frame; its special's start plays it again
+        // a new round plays it again from the title's end; its special's start plays it again
         s.set(Meters::default(), true, None);
-        assert_eq!(s.fx.used, [None, Some(5.0)]);
+        assert_eq!(s.fx.used, [None, Some(-TITLE)]);
+        view.fx = s.fx;
+        let it = items(&view, |_, _, _, _| [0.0; 2]);
+        assert!(!it.iter().any(|i| i.file == GAUGES && i.anim == 15));
+        for _ in 0..TITLE as usize {
+            s.step();
+        }
+        view.fx = s.fx;
+        assert!(items(&view, |_, _, _, _| [0.0; 2]).contains(&item(GAUGES, 15, 0.0)));
         s.mark(1);
         assert_eq!(s.fx.used, [None, Some(0.0)]);
     }
