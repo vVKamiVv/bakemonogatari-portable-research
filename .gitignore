@@ -4,6 +4,7 @@
 !/.gitignore
 !/README.md
 !/LICENSE
+!/.recomp.json
 !/docs/
 !/tools/
 /tools/*
