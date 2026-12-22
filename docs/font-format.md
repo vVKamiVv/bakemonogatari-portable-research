@@ -88,7 +88,9 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
 - **Outline**: the text drawn in black one screen pixel left, right, up and down of it, blended under the white
   text (read from the code). The engine draws it so since test 81 (`Hud::text`). Compared by eye at 6× zoom (test
   92: KYM line 211 over a bright window in the game against the engine's tutorial frame 140, TUB line 45), both draw
-  a dark ring one pixel wide around white glyphs. The outline's darkness (pixel level) was not measured.
+  a dark ring one pixel wide around white glyphs. The outline's darkness (pixel level) was not measured. The texts of
+  the main menu, the story list, the dialogs and the button bar have no outline, in the game and in the engine
+  ([menus.md](menus.md#the-menu-manager-and-its-pages)).
 - **Subtitle** ([battle-screen.md](battle-screen.md)): a block centred on x 240. The line box's bottom is at
   y 268, so the last row's baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with the black outline
   above. The text is not typed out: it shows in pages of two rows, each page whole (the page timing is in
@@ -103,14 +105,20 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   to an object whose +0x14 holds a list, and reports the run ready once every entry of that list is non-zero. Each
   entry points to an object with a width at +0x10 and a height at +0x12, which `FUN_0002d874` and `FUN_0002d998`
   read to size the run (read from the code, test 95). What fills the list, and at what pace, is not yet known.
-  With every update logged in the test PPSSPP (test 94), the page was marked rendered on scene frame 4 of the line
-  when it held one run, and on frame 5 when it held two or three. Polled without pauses, it was marked on frame 2
-  for a line with one run and on frame 4 for one with three
+  With every update logged in the test PPSSPP (tests 94, 95 and 99), the page was marked rendered on scene frames 2
+  to 15 of the line, later for a longer text or one with more runs, and once on frame 20. Polled without pauses, it was
+  marked on frame 2 for a line with one run and on frame 4 for one with three
   ([battle-screen.md](battle-screen.md#other-widgets-read)). A row can hold several runs: each row in the page's row
-  list (text object +0x20 to +0x24 for page 0) gives how many runs it takes (`FUN_00023d88`). KYM line
-  151 shows one row, but its page held two runs (test 94). Test 92 had counted 8–14 frames, from captures about 6
-  frames apart. Since test 92, the engine uses this row layout. Since test 94 it shows the subtitle from scene frame 5
-  (`hud::SUBTITLE_SHOWS`, a shortcut). The engine skips characters the font lacks.
+  list (text object +0x20 to +0x24 for page 0) gives how many runs it takes (`FUN_00023d88`). Test 92 had counted 8–14
+  frames, from captures about 6 frames apart. Since test 92, the engine uses this row layout. Since test 99 it shows
+  the subtitle from a frame fitted to the logged ones (`hud::subtitle_shows`, a shortcut). The engine skips characters
+  the font lacks.
+- **Where a row splits into runs** (`FUN_000229d8`; read from the code). A run ends at a line break and at each
+  character `FUN_000226bc` picks, and that character is a run of its own. With the object's +0x74 at 0 (horizontal
+  text) it picks these 52: `（）！：目・中当内口自囘日～｜＋－×÷＝＜＞￥＄％＃＆＊§Ω印円凹画回巨区向甲山旨申占叩同肉白匹冒由呂■`.
+  With +0x74 at 1 (vertical text) it picks 41, listed under [Vertical text](#vertical-text). **Checked** (test 99): the
+  rule gives the run counts logged for KYM lines 151 (2), 150 (4) and 152 (9). The engine counts runs the same way
+  (`hud::subtitle_shows`).
 - **Vertical text** (the hand's card text; see below).
 
 ## Vertical text
@@ -123,6 +131,8 @@ characters itself.
   pixels: 12 pt at 128 dpi) and its vertical advance high. The bitmap's top is the cell's top; its left edge is the
   vertical x bearing from the column's centre line. The metrics are the second (vertical) value of the x adjust and
   advance pairs. For example, お advances 1255 / 64 = 19.6 pixels down, 前 21.
+- **Characters with a run of their own** (`FUN_000226bc` with +0x74 = 1; read from the code):
+  `()、ー「」―…『』（）～ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヶ一口天二八凡。`
 - **Turned characters** (`FUN_000226bc`, `FUN_000229d8`): `( ) （ ） 「 」 『 』 … ― ー ～` turn 90° clockwise about
   their cell's centre. "…" thus becomes three dots down the column.
 - **Shifts** (`FUN_00024088`), as shares of the cell's width (right) and height (down):

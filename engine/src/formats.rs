@@ -19,16 +19,24 @@ fn vec3_at(d: &[u8], o: usize) -> Vec3 {
     Vec3::new(f32_at(d, o), f32_at(d, o + 4), f32_at(d, o + 8))
 }
 
+/// Counts `n` more records of a file against `left`, which starts at the file's size. Records that share their data
+/// would grow a damaged file into gigabytes; no real file comes near its size (all checked, test 99).
+fn count(left: &mut usize, n: usize) {
+    *left = left.checked_sub(n).expect("a damaged file: its records share their data");
+}
+
 /// `#AMB` container -> its entries.
 pub fn amb_entries(d: &[u8]) -> Vec<&[u8]> {
     assert_eq!(&d[..4], b"#AMB", "not an #AMB");
-    let (count, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
-    (0..count)
+    let (entries, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
+    let mut left = d.len();
+    (0..entries)
         .map(|i| {
             let (off, size) = (
                 u32_at(d, table + 16 * i) as usize,
                 u32_at(d, table + 16 * i + 4) as usize,
             );
+            count(&mut left, size);
             &d[off..off + size]
         })
         .collect()
@@ -71,6 +79,8 @@ pub struct Vertex {
 
 pub struct Draw {
     pub node: usize,
+    /// the mesh's middle in its node's space (material +0x00), which the transparent pass sorts by
+    pub centre: Vec3,
     pub texture: i32,
     pub flags: u32,
     /// material ambient colour RGBA (material + 0x18, GE 0x55/0x58), used when lighting is on
@@ -103,12 +113,20 @@ pub struct Model {
     /// (node, slot) -> the meshes of a swappable part's variant (slot list entries outside AMG 0); rigid, drawn
     /// with the node's matrix
     pub variants: HashMap<(usize, i32), Vec<Draw>>,
-    /// nodes named `*_EYE`, `*_FACE`, `*_THIN`, `*_LHAND`, `*_RHAND` (FUN_000292fc, the first 5 of the
-    /// table at 0x1761C8): what FACE_SET and the motions' face keys switch
-    pub parts: [Option<usize>; 5],
+    /// the attach slots: the first node whose name ends with each `PARTS` suffix (FUN_000292fc)
+    pub parts: [Option<usize>; 31],
     /// each node's name, which a motion's nodes are matched by (`Motion::sample`)
     pub names: Vec<Vec<u8>>,
 }
+
+/// The attach slots' node name suffixes (0x1761C8). FACE_SET and the motions' face keys switch the first 5; the
+/// bone cameras and PARTICLE_ATTACH name any.
+const PARTS: [&str; 31] = [
+    "_EYE", "_FACE", "_THIN", "_LHAND", "_RHAND", "_WAIST", "_LLEGROT", "_LLEG2", "_LFOOT1", "_RLEGROT",
+    "_RLEG2", "_RFOOT1", "_STMC", "_CHEST", "_NECK", "_HEAD", "_LCHN", "_LARMROT", "_LARM2", "_LHANDROT",
+    "_RCHIN", "_RARMROT", "_RARM2", "_RHANDROT", "_BODY", "_HAIRF01", "_HAIRF02", "_HAIRF03", "_HAIRF04",
+    "_HAIRF05", "_HAIR",
+];
 
 /// One node's motion values at a frame (absent = bind value).
 #[derive(Default, Clone, Copy)]
@@ -124,9 +142,10 @@ impl Model {
         assert_eq!(&d[..4], b"#AMO", "not an #AMO");
         let a = u32_at(d, u32_at(d, 0x1C) as usize) as usize; // AMG 0
         assert_eq!(&d[a..a + 4], b"#AMG");
-        let (count, rec0) = (u32_at(d, a + 0x10) as usize, u32_at(d, a + 0x14) as usize);
+        let (records, rec0) = (u32_at(d, a + 0x10) as usize, u32_at(d, a + 0x14) as usize);
         let (mut nodes, mut draws) = (Vec::new(), Vec::new());
-        for r in 0..count {
+        let mut left = d.len();
+        for r in 0..records {
             let rec = a + rec0 + 0x50 * r;
             let rot = Quat::from_xyzw(
                 f32_at(d, rec),
@@ -145,12 +164,14 @@ impl Model {
             let mut groups = Vec::new();
             if skin != 0 {
                 for gi in 0..u32_at(d, a + skin) as usize {
+                    count(&mut left, 1);
                     let g = a + u32_at(d, a + skin + 4 + 4 * gi) as usize;
                     let (w, n) = (f32_at(d, g), u32_at(d, g + 4) as usize);
                     let entries = (0..n)
                         .map(|ei| {
                             let e = a + u32_at(d, g + 12 + 4 * ei) as usize;
                             let k = u32_at(d, e + 0x1C) as usize;
+                            count(&mut left, k.max(1));
                             SkinEntry {
                                 pos: vec3_at(d, e),
                                 nrm: vec3_at(d, e + 16),
@@ -169,7 +190,7 @@ impl Model {
                 skin: groups,
             });
             if mats != 0 {
-                draws.extend(mesh(d, a, a + mats, r));
+                draws.extend(mesh(d, a, a + mats, r, &mut left));
             }
         }
         // node table {id, slot list, ...} x 0x20; slot list = slots x {u32 AMG, u32 record id, u32 record, 0}
@@ -180,8 +201,9 @@ impl Model {
             u32_at(d, 0x24) as usize,
         );
         let mut variants = HashMap::new();
-        for n in 0..count.min(u32_at(d, 0x10) as usize) {
+        for (n, node) in nodes.iter().enumerate().take(u32_at(d, 0x10) as usize) {
             let list = u32_at(d, ntab + 0x20 * n + 4) as usize;
+            count(&mut left, slots);
             for s in 0..slots {
                 let (amg, rec) = (
                     u32_at(d, list + 16 * s),
@@ -193,19 +215,22 @@ impl Model {
                 let a = u32_at(d, amgs + 4 * amg as usize) as usize;
                 let mats = u32_at(d, a + u32_at(d, rec + 0x34) as usize + 4) as usize;
                 let mut v = if mats != 0 {
-                    mesh(d, a, a + mats, n)
+                    mesh(d, a, a + mats, n, &mut left)
                 } else {
                     Vec::new()
                 };
+                // a slot's mesh stands at its own record's position, not the node's (FUN_000e760c): the eyes' differ
+                // in height. shortcut: right while the node is not turned or scaled, as no `_EYE` is
+                let shift = vec3_at(d, rec + 0x10) - node.pos;
                 for draw in &mut v {
                     draw.src.iter_mut().for_each(|s| *s = None); // offsets are relative to another AMG
+                    draw.verts.iter_mut().for_each(|v| v.pos = (Vec3::from(v.pos) + shift).into());
                 }
                 variants.insert((n, s as i32), v);
             }
         }
         let node_names: Vec<Vec<u8>> = (0..nodes.len()).map(|n| name_at(d, names + 32 * n)).collect();
-        let parts = [&b"_EYE"[..], b"_FACE", b"_THIN", b"_LHAND", b"_RHAND"]
-            .map(|suffix| (0..nodes.len()).find(|&n| node_names[n].ends_with(suffix)));
+        let parts = PARTS.map(|suffix| (0..nodes.len()).find(|&n| node_names[n].ends_with(suffix.as_bytes())));
         Model {
             nodes,
             draws,
@@ -281,14 +306,15 @@ fn nlerp(a: Quat, b: Quat, t: f32) -> Quat {
     (a * (1.0 - t) + b * t).normalize()
 }
 
-/// Material list at `l` (absolute) -> draws with vertices expanded to triangle lists.
-fn mesh(d: &[u8], amg: usize, l: usize, node: usize) -> Vec<Draw> {
-    let (count, table) = (u32_at(d, l) as usize, u32_at(d, l + 4) as usize);
+/// Material list at `l` (absolute) -> draws with vertices expanded to triangle lists; `left` as for `count`.
+fn mesh(d: &[u8], amg: usize, l: usize, node: usize, left: &mut usize) -> Vec<Draw> {
+    let (materials, table) = (u32_at(d, l) as usize, u32_at(d, l + 4) as usize);
     let mut out = Vec::new();
-    for m in 0..count {
+    for m in 0..materials {
         let mat = l + u32_at(d, l + table + 4 * m) as usize;
         let mut draw = Draw {
             node,
+            centre: vec3_at(d, mat),
             texture: i32_at(d, mat + 0x2C),
             flags: u32_at(d, mat + 0x28),
             ambient: std::array::from_fn(|k| d[mat + 0x18 + k] as f32 / 255.0),
@@ -305,6 +331,7 @@ fn mesh(d: &[u8], amg: usize, l: usize, node: usize) -> Vec<Draw> {
                 u32_at(d, c + 12),
             );
             let (n, kind) = ((prim & 0xFFFF) as usize, (prim >> 16) & 7);
+            count(left, n.max(1));
             // (stride, uv, colour, normal, position) byte offsets; PSP order texcoord, colour, normal, position
             let (stride, uv, col, nrm, pos) = match vtype {
                 0x1E3 => (32, Some(0), None, Some(8), 20),
@@ -362,9 +389,10 @@ fn mesh(d: &[u8], amg: usize, l: usize, node: usize) -> Vec<Draw> {
 /// `#AMT` -> texture id -> (width, height, RGBA8).
 pub fn textures(d: &[u8]) -> HashMap<i32, (u32, u32, Vec<u8>)> {
     assert_eq!(&d[..4], b"#AMT", "not an #AMT");
-    let (count, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
+    let (entries, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
+    let mut left = d.len();
     let mut out = HashMap::new();
-    for i in 0..count {
+    for i in 0..entries {
         let o = u32_at(d, table + 4 * i) as usize;
         let (id, psm) = (i32_at(d, o), u32_at(d, o + 8));
         let (w, h) = (u16_at(d, o + 0x10) as usize, u16_at(d, o + 0x12) as usize);
@@ -381,6 +409,7 @@ pub fn textures(d: &[u8]) -> HashMap<i32, (u32, u32, Vec<u8>)> {
             _ => panic!("pixel format {psm}"),
         };
         let row = w * bpp / 8;
+        count(&mut left, row * h);
         let raw = &d[pix..pix + row * h];
         // swizzled: 16-byte x 8-row blocks
         let byte = |x: usize, y: usize| {
@@ -420,8 +449,10 @@ pub fn textures(d: &[u8]) -> HashMap<i32, (u32, u32, Vec<u8>)> {
 /// A track: (kind, key times, key values as up to 3 floats). Shared by `#AMM` and `#AMC`.
 type Track = (u16, Vec<u32>, Vec<[f32; 3]>);
 
-fn track(d: &[u8], t: usize) -> Track {
+/// The track at `t`; `left` as for `count`.
+fn track(d: &[u8], t: usize, left: &mut usize) -> Track {
     let (kind, width, keys) = (u16_at(d, t), u16_at(d, t + 2), u16_at(d, t + 4) as usize);
+    count(left, keys.max(1));
     let (times, values) = (u32_at(d, t + 8) as usize, u32_at(d, t + 12) as usize);
     let tt = (0..keys)
         .map(|k| match width {
@@ -525,13 +556,14 @@ impl Motion {
             u32_at(d, 0x20),
             u32_at(d, 0x24) as usize,
         );
+        let mut left = d.len();
         let nodes = (0..n)
             .map(|i| {
-                let (count, list) = (
+                let (tracks, list) = (
                     u32_at(d, table + 8 * i) as usize,
                     u32_at(d, table + 8 * i + 4) as usize,
                 );
-                (0..count).map(|t| track(d, list + 16 * t)).collect()
+                (0..tracks).map(|t| track(d, list + 16 * t, &mut left)).collect()
             })
             .collect();
         let names = (0..n).map(|i| name_at(d, u32_at(d, 0x1C) as usize + 32 * i)).collect();
@@ -573,6 +605,23 @@ pub struct CameraState {
     pub fov: f32,
 }
 
+impl CameraState {
+    /// The camera as the game stores it (FUN_0000b744, FUN_0000bc08): the eye's distance, pitch and yaw from the target,
+    /// both angles cut to whole 65536ths of a turn (FUN_0000b9cc, FUN_0000ba78). So each write moves the eye a little.
+    pub fn stored(self) -> CameraState {
+        let d = self.eye - self.target;
+        // the game's own steps, to degrees and back: rounding decides which way an angle that is already whole goes
+        use std::f32::consts::{PI, TAU};
+        let cut = |a: f32| {
+            let steps = (a * 360.0 / TAU * TAU / 360.0 * 32768.0 / PI) as i32;
+            (steps as f32 * PI / 32768.0).sin_cos()
+        };
+        let (pitch, yaw) = (cut(d.y.atan2(d.x.hypot(d.z))), cut(d.x.atan2(d.z)));
+        let v = Vec3::new(yaw.0 * pitch.1, pitch.0, yaw.1 * pitch.1);
+        CameraState { eye: self.target + v * d.length(), ..self }
+    }
+}
+
 pub struct CameraFile {
     shots: Vec<(u32, Vec<Track>)>,
 }
@@ -581,6 +630,7 @@ impl CameraFile {
     pub fn parse(d: &[u8]) -> CameraFile {
         assert_eq!(&d[..4], b"#AMC", "not an #AMC");
         let (n, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
+        let mut left = d.len();
         let shots = (0..n)
             .map(|s| {
                 let (frames, tracks, off) = (
@@ -590,7 +640,7 @@ impl CameraFile {
                 );
                 (
                     frames,
-                    (0..tracks).map(|t| track(d, off + 16 * t)).collect(),
+                    (0..tracks).map(|t| track(d, off + 16 * t, &mut left)).collect(),
                 )
             })
             .collect();
@@ -654,18 +704,21 @@ pub type FaceKey = (u16, usize, i32);
 pub fn bsk_motions(d: &[u8]) -> Vec<Option<(u16, Vec<FaceKey>)>> {
     assert_eq!(&d[..4], b"#BSK", "not a #BSK");
     let (n, table) = (u32_at(d, 0x10) as usize, u32_at(d, 0x14) as usize);
+    let mut left = d.len();
     (0..n)
         .map(|i| match u32_at(d, table + 4 * i) as usize {
             0 => None,
             p => {
-                let (count, lists) = (u32_at(d, p + 0x28) as usize, u32_at(d, p + 0x2C) as usize);
-                let keys = (0..count)
+                let (events, lists) = (u32_at(d, p + 0x28) as usize, u32_at(d, p + 0x2C) as usize);
+                count(&mut left, events);
+                let keys = (0..events)
                     .map(|l| lists + 8 * l)
                     .filter(|&l| u16_at(d, l) == 6)
                     .flat_map(|l| {
                         let e = u32_at(d, l + 4) as usize;
                         (0..u16_at(d, l + 2) as usize).map(move |k| e + 0x14 * k)
                     })
+                    .inspect(|_| count(&mut left, 1))
                     .map(|e| (u16_at(d, e), i32_at(d, e + 4) as usize, i32_at(d, e + 8)))
                     .filter(|k| k.1 < 4)
                     .collect();
@@ -848,11 +901,35 @@ pub struct Placement {
     pub part: usize,
     pub shown: bool,
     pub cam_attached: bool,
-    /// word 2: how a camera-attached part follows the camera (`cam_placement_matrix`)
+    /// word 2: 0, or how the part turns to the camera, and follows it if attached (`placement_matrix`)
     pub mode: i32,
     pub scale: Vec3,
     pub pos: Vec3,
     pub rot_deg: Vec3,
+    /// words 15 and 16 when word 14 is set: the texture offset a drawn frame adds (FUN_0002cb64)
+    pub scroll: [f32; 2],
+}
+
+/// A stage part (32-byte record).
+pub struct StagePart {
+    /// entry in the stage's model bundle
+    pub model: usize,
+    /// its motion's file (registry category 4), looping from `start`
+    pub anim: Option<usize>,
+    /// 0 in every file but CTY's: -1 = where the scene manager's update counter stands (FUN_0002c888)
+    pub start: f32,
+    /// (tone of `es_s_btl`, motion frame) it plays each time round (FUN_000262d8)
+    pub tone: Option<(i32, u32)>,
+}
+
+impl StagePart {
+    /// The frame of its motion (`frames` long) `t` updates after its layout was applied on update `at`: the update
+    /// that applies the layout also moves the motion on, to frame 1 (FUN_0002c438).
+    pub fn frame(&self, frames: u32, at: u32, t: u32) -> u32 {
+        // the remainder is by the timer's end - 1, frames - 2 (FUN_0002c888)
+        let start = if self.start == -1.0 { at % frames.saturating_sub(2).max(1) } else { 0 };
+        (start + t) % frames.max(1)
+    }
 }
 
 pub struct Preset {
@@ -864,8 +941,7 @@ pub struct Preset {
 }
 
 pub struct Stage {
-    /// part -> entry in the stage's model bundle
-    pub part_models: Vec<usize>,
+    pub parts: Vec<StagePart>,
     pub layouts: Vec<Vec<Placement>>,
     pub presets: Vec<Preset>,
     /// camera ranges lo/hi for the 4 camera files
@@ -885,13 +961,19 @@ impl Stage {
     /// + 0x60 layouts.
     pub fn parse(parts: &[u8], data: &[u8], cams: &[u8], presets: &[u8], layouts: &[u8]) -> Stage {
         Stage {
-            part_models: records(parts, 32)
-                .map(|o| i32_at(parts, o + 4) as usize)
+            parts: records(parts, 32)
+                .map(|o| StagePart {
+                    model: i32_at(parts, o + 4) as usize,
+                    anim: usize::try_from(i32_at(parts, o + 8)).ok(),
+                    start: f32_at(parts, o + 16),
+                    tone: (f32_at(parts, o + 20) != 0.0)
+                        .then(|| (f32_at(parts, o + 24) as i32, f32_at(parts, o + 28) as u32)),
+                })
                 .collect(),
             layouts: amb_entries(layouts)
                 .into_iter()
                 .map(|l| {
-                    records(l, 68)
+                    let mut placed: Vec<Placement> = records(l, 68)
                         .map(|o| Placement {
                             part: i32_at(l, o) as usize,
                             shown: i32_at(l, o + 4) != 0,
@@ -900,8 +982,17 @@ impl Stage {
                             scale: vec3_at(l, o + 20),
                             pos: vec3_at(l, o + 32),
                             rot_deg: vec3_at(l, o + 44),
+                            scroll: match i32_at(l, o + 56) {
+                                0 => [0.0; 2],
+                                _ => [f32_at(l, o + 60), f32_at(l, o + 64)],
+                            },
                         })
-                        .collect()
+                        .collect();
+                    // shown is kept per part, so a part's last placement decides for all (FUN_0002c888; NSN layouts
+                    // 18 and 20 place one shown and hidden)
+                    let last: HashMap<_, _> = placed.iter().map(|p| (p.part, p.shown)).collect();
+                    placed.iter_mut().for_each(|p| p.shown = last[&p.part]);
+                    placed
                 })
                 .collect(),
             presets: records(presets, 44)
@@ -927,42 +1018,72 @@ impl Stage {
     }
 }
 
-/// A layout placement's transform: T(pos) * Rz * Ry * Rx (degrees) * S(scale).
-pub fn placement_matrix(p: &Placement) -> Mat4 {
-    Mat4::from_translation(p.pos) * placement_rotation(p) * Mat4::from_scale(p.scale)
-}
-
-/// A placement's rotation, Rz · Ry · Rx (`FUN_000e4c48`, X turns first; both kinds of stage part, FUN_0002cb64).
-/// shortcut: world parts' stage yaw offset (stage +0x5A08, FUN_0002c7a8) is not added
-fn placement_rotation(p: &Placement) -> Mat4 {
-    let r = p.rot_deg * (std::f32::consts::PI / 180.0);
-    Mat4::from_rotation_z(r.z) * Mat4::from_rotation_y(r.y) * Mat4::from_rotation_x(r.x)
-}
-
-/// A camera-attached part (word 3 set) at camera `cam`, each frame (FUN_0002cb64). P = eye + z · forward + y · up +
-/// x · right, with the camera's up and right built from pitch and yaw, then turned by its roll about the world Z
-/// axis (FUN_0000bc08). Mode 0 does not follow: T(pos) · R · S. Mode 1: R · T(P) · S, the placement turned about
-/// the world origin by its own rotation, never by the camera's. Mode 2: as 1 with P's height the placement's y.
+/// A layout placement's transform, T(P) * turn * S (FUN_0002cb64, FUN_000269f0). P is the placement's position; for a
+/// camera-attached part in mode 1 or 2 its offsets go along the camera's forward, up and right axes, up and right
+/// turned by the camera's roll about world Z (FUN_0000bc08), mode 2 takes the height from the file, and P is turned
+/// about the world origin by the placement's rotation. Mode 0 turns the part by its rotation, a world part's Ry with
+/// the stage's yaw added (stage +0x5A08). Modes 1 and 2 leave the rotation out: 1 turns the part to face the camera,
+/// 2 only about the vertical (FUN_000276f0 with 7 and 2).
 /// shortcut: the M · v convention of FUN_0013f504 (vtfm4) is inferred, not run-checked
-pub fn cam_placement_matrix(p: &Placement, cam: &CameraState) -> Mat4 {
-    if p.mode == 0 {
-        return placement_matrix(p);
-    }
+pub fn placement_matrix(p: &Placement, cam: &CameraState, yaw: f32) -> Mat4 {
     let f = (cam.target - cam.eye).normalize_or_zero();
     let right = f.cross(Vec3::Y).normalize_or(Vec3::X);
     let up = right.cross(f);
-    let (s, c) = cam.roll.sin_cos();
-    let roll = |v: Vec3| Vec3::new(c * v.x - s * v.y, s * v.x + c * v.y, v.z);
-    let mut at = cam.eye + p.pos.z * f + p.pos.y * roll(up) + p.pos.x * roll(right);
-    if p.mode == 2 {
-        at.y = p.pos.y;
+    let mut at = p.pos;
+    if p.cam_attached && p.mode != 0 {
+        let (s, c) = cam.roll.sin_cos();
+        let roll = |v: Vec3| Vec3::new(c * v.x - s * v.y, s * v.x + c * v.y, v.z);
+        at = cam.eye + p.pos.z * f + p.pos.y * roll(up) + p.pos.x * roll(right);
+        if p.mode == 2 {
+            at.y = p.pos.y;
+        }
+        at = placement_rotation(p.rot_deg).transform_vector3(at);
     }
-    placement_rotation(p) * Mat4::from_translation(at) * Mat4::from_scale(p.scale)
+    // the axes of the view, which the roll turns by -roll about the forward axis (FUN_000d5d14)
+    let view = Mat3::from_axis_angle(f, -cam.roll) * Mat3::from_cols(right, up, -f);
+    let turn = match p.mode {
+        0 if p.cam_attached => placement_rotation(p.rot_deg),
+        0 => placement_rotation(p.rot_deg + yaw * Vec3::Y),
+        1 => Mat4::from_mat3(view),
+        // both axes lose their height and keep the length that is left
+        _ => {
+            let flat = Vec3::new(1.0, 0.0, 1.0);
+            Mat4::from_mat3(Mat3::from_cols(view.x_axis * flat, Vec3::Y, view.z_axis * flat))
+        }
+    };
+    Mat4::from_translation(at) * turn * Mat4::from_scale(p.scale)
+}
+
+/// A placement's rotation, Rz · Ry · Rx (`FUN_000e4c48`, X turns first; both kinds of stage part, FUN_0002cb64).
+fn placement_rotation(rot_deg: Vec3) -> Mat4 {
+    let r = rot_deg * (std::f32::consts::PI / 180.0);
+    Mat4::from_rotation_z(r.z) * Mat4::from_rotation_y(r.y) * Mat4::from_rotation_x(r.x)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_camera_creeps() {
+        // logged live after a random shot (test 95, KYM scene 61, frames 72-77): the target follows the face, and each
+        // write moves the eye. From an eye that stood still the angles would be 8.0603 and -70.5458
+        let targets = [
+            [5.0322, 14.0681, -0.1361],
+            [5.0353, 14.0678, -0.1398],
+            [5.0406, 14.0672, -0.1474],
+            [5.0472, 14.066, -0.1593],
+            [5.0539, 14.0643, -0.1752],
+        ];
+        let eye = Vec3::new(-8.906639, 11.965024, 4.7379475);
+        let mut c = CameraState { eye, target: Vec3::ZERO, roll: 0.0, fov: 1.0 };
+        for t in targets {
+            c = CameraState { target: t.into(), ..c }.stored();
+        }
+        let d = c.eye - Vec3::new(5.0576, 14.0623, -0.1945);
+        assert!((-d.y.atan2(d.x.hypot(d.z)).to_degrees() - 8.0456).abs() < 0.001);
+        assert!((d.x.atan2(d.z).to_degrees() + 70.5325).abs() < 0.001);
+    }
 
     #[test]
     fn node_names() {
@@ -997,22 +1118,43 @@ mod tests {
             scale: Vec3::ONE,
             pos: Vec3::new(1.0, 2.0, 3.0),
             rot_deg: Vec3::ZERO,
+            scroll: [0.0; 2],
         };
-        let at = |mode| cam_placement_matrix(&p(mode), &cam).w_axis.truncate();
+        let at = |mode| placement_matrix(&p(mode), &cam, 0.0).w_axis.truncate();
         // mode 0 stays in the world; mode 1 is eye + 3 forward + 2 up + 1 right; mode 2 takes word 9 as its height
         assert_eq!(at(0), Vec3::new(1.0, 2.0, 3.0));
         assert!(at(1).abs_diff_eq(Vec3::new(1.0, 7.0, -3.0), 1e-5));
         assert!(at(2).abs_diff_eq(Vec3::new(1.0, 2.0, -3.0), 1e-5));
         // a camera with no direction still gives a finite matrix
         let still = CameraState { target: cam.eye, ..cam };
-        assert!(cam_placement_matrix(&p(1), &still).is_finite());
+        assert!(placement_matrix(&p(1), &still, 0.0).is_finite());
+        // looking up along +X: mode 1 turns the part's front (+Z) and top (+Y) to the camera, mode 2 keeps it upright
+        let cam = CameraState { target: Vec3::new(3.0, 9.0, 0.0), ..cam };
+        let axes = |mode| placement_matrix(&p(mode), &cam, 0.0);
+        assert!(axes(1).z_axis.truncate().abs_diff_eq(Vec3::new(-0.6, -0.8, 0.0), 1e-5));
+        assert!(axes(1).y_axis.truncate().abs_diff_eq(Vec3::new(-0.8, 0.6, 0.0), 1e-5));
+        assert!(axes(2).z_axis.truncate().abs_diff_eq(Vec3::new(-0.6, 0.0, 0.0), 1e-5));
+        assert_eq!(axes(2).y_axis.truncate(), Vec3::Y);
         // the rotation is Rz · Ry · Rx: x then y then z
-        let r = Placement {
-            rot_deg: Vec3::new(90.0, 90.0, 0.0),
-            ..p(0)
-        };
-        let v = placement_rotation(&r).transform_vector3(Vec3::Y);
+        let v = placement_rotation(Vec3::new(90.0, 90.0, 0.0)).transform_vector3(Vec3::Y);
         assert!(v.abs_diff_eq(Vec3::X, 1e-5), "{v}");
+    }
+
+    #[test]
+    fn stage_part_frames() {
+        let part = |start| StagePart {
+            model: 0,
+            anim: Some(0),
+            start,
+            tone: None,
+        };
+        // NSP's swing: frame 1 on the layout's own update, its tone's frame 2 on the next, and again 90 later
+        let swing = part(0.0);
+        assert_eq!([1, 2, 89, 90, 92].map(|t| swing.frame(90, 500, t)), [1, 2, 89, 0, 2]);
+        // CTY's backdrops start where the counter stands, modulo frames - 2
+        assert_eq!(part(-1.0).frame(2700, 2700, 1), 3);
+        // no motion is this short; it must not divide by zero
+        assert_eq!([0, 1, 2].map(|frames| part(-1.0).frame(frames, 5, 1)), [0, 0, 1]);
     }
 
     #[test]

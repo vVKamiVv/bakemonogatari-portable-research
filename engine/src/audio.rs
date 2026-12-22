@@ -22,6 +22,12 @@ fn le32(d: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
 }
 
+/// An ADX file's length in the scenes' frames (30 a second), by its header.
+pub fn adx_frames(d: &[u8]) -> Option<f64> {
+    let known = d.len() >= 0x14 && be16(d, 0) == 0x8000;
+    known.then(|| be32(d, 12) as f64 / be32(d, 8) as f64 * 30.0)
+}
+
 /// CRI ADX, encoding 3 (every file of the game): 18-byte frames per channel, a big-endian scale then 32 signed
 /// 4-bit deltas (high nibble first), predicted from the last two samples with coefficients from the high-pass
 /// frequency. A version-4 header with room for it holds the loop at +0x24: {flag, start sample, start byte, end
@@ -131,7 +137,12 @@ pub struct Voice<P> {
     pub pcm: P,
     x: f64,
     tag: u32,
+    /// fading out: seconds left of `FADE`
+    fade: Option<f64>,
 }
+
+/// A battle's BGM fades out over 30 updates (FUN_00032e38), its level falling linearly (FUN_000112cc).
+const FADE: f64 = 1.0;
 
 impl<P: std::borrow::Borrow<Pcm>> Voice<P> {
     pub fn new(pcm: P) -> Voice<P> {
@@ -139,6 +150,7 @@ impl<P: std::borrow::Borrow<Pcm>> Voice<P> {
             pcm,
             x: 0.0,
             tag: 0,
+            fade: None,
         }
     }
 
@@ -165,34 +177,64 @@ impl<P: std::borrow::Borrow<Pcm>> Voice<P> {
             return None;
         }
         self.x = x + p.rate as f64 / rate;
+        let mut gain = p.gain;
+        if let Some(left) = &mut self.fade {
+            if *left <= 0.0 {
+                return None;
+            }
+            gain *= *left / FADE;
+            *left -= 1.0 / rate;
+        }
         Some([0, 1].map(|ch| {
             let c = ch.min(p.channels - 1);
             let (a, b) = (
                 p.samples[j * p.channels + c] as f64,
                 p.samples[next * p.channels + c] as f64,
             );
-            (a + (b - a) * x.fract()) * p.gain
+            (a + (b - a) * x.fract()) * gain
         }))
     }
 }
 
-/// Mixes sounds started at the given times (seconds) into `secs` seconds of 44,100 Hz stereo.
-pub fn mix(sounds: &[(f64, Pcm)], secs: f64) -> Vec<i16> {
+/// At most this many sounds play at once, port-only: one more ends the oldest. A damaged file could start sounds
+/// without end, or ones that never end; a match has a handful.
+const VOICES: usize = 64;
+
+/// Mixes sounds started at the given times (seconds), each fading out from its second time if it has one, into
+/// `secs` seconds of 44,100 Hz stereo. `load` gives a sound's samples as it starts; they go as it ends.
+pub fn mix<K, P: std::borrow::Borrow<Pcm>>(
+    sounds: &[(f64, Option<f64>, K)],
+    secs: f64,
+    load: impl Fn(&K) -> Option<P>,
+) -> Vec<i16> {
     const RATE: f64 = 44100.0;
     let n = (secs * RATE) as usize;
-    let mut acc = vec![0i32; n * 2];
-    for (t, p) in sounds {
-        let mut v = Voice::new(p);
-        for i in (t * RATE) as usize..n {
-            let Some(f) = v.next(RATE) else { break };
-            for ch in 0..2 {
-                acc[i * 2 + ch] += f[ch] as i32;
+    let mut order: Vec<_> = sounds.iter().collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut order = order.into_iter().peekable();
+    let mut playing: Vec<(Voice<P>, Option<usize>)> = vec![];
+    let mut out = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        while let Some((_, fade, k)) = order.next_if(|s| (s.0 * RATE) as usize <= i) {
+            if playing.len() == VOICES {
+                playing.remove(0);
             }
+            playing.extend(load(k).map(|p| (Voice::new(p), fade.map(|f| (f * RATE) as usize))));
         }
+        let mut acc = [0i32; 2];
+        playing.retain_mut(|(v, fade)| {
+            if *fade == Some(i) {
+                v.fade = Some(FADE);
+            }
+            let f = v.next(RATE);
+            if let Some(f) = f {
+                (acc[0], acc[1]) = (acc[0] + f[0] as i32, acc[1] + f[1] as i32);
+            }
+            f.is_some()
+        });
+        out.extend(acc.map(|s| s.clamp(-32768, 32767) as i16));
     }
-    acc.into_iter()
-        .map(|s| s.clamp(-32768, 32767) as i16)
-        .collect()
+    out
 }
 
 /// What the sound device was handed (--sound-tap): the stereo mix before the volume, so a silent test still
@@ -243,7 +285,7 @@ impl Tap {
 
 /// The sound device's output: the voices playing, mixed in its callback. `volume` 0 keeps it silent (tests).
 pub struct Output {
-    voices: std::sync::Arc<std::sync::Mutex<Vec<Voice<Pcm>>>>,
+    voices: std::sync::Arc<std::sync::Mutex<Vec<Voice<std::sync::Arc<Pcm>>>>>,
     tap: Option<std::sync::Arc<std::sync::Mutex<Tap>>>,
     _stream: cpal::Stream,
 }
@@ -265,7 +307,7 @@ impl Output {
             return None;
         }
         let (rate, channels) = (config.sample_rate() as f64, config.channels() as usize);
-        let voices = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Voice<Pcm>>::new()));
+        let voices = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Voice<std::sync::Arc<Pcm>>>::new()));
         let mixing = voices.clone();
         let tap = tap.then(|| {
             std::sync::Arc::new(std::sync::Mutex::new(Tap {
@@ -333,13 +375,20 @@ impl Output {
     }
 
     /// Starts a sound now.
-    pub fn play(&self, pcm: Pcm) {
+    pub fn play(&self, pcm: std::sync::Arc<Pcm>) {
         self.play_tagged(0, pcm);
     }
 
     /// Starts a sound now that `stop_tagged(tag)` can cut off.
-    pub fn play_tagged(&self, tag: u32, pcm: Pcm) {
-        self.voices.lock().unwrap().push(Voice {
+    pub fn play_tagged(&self, tag: u32, pcm: std::sync::Arc<Pcm>) {
+        let mut voices = self.voices.lock().unwrap();
+        // the BGM and the other tagged sounds stay
+        if voices.len() >= VOICES
+            && let Some(oldest) = voices.iter().position(|v| v.tag == 0)
+        {
+            voices.remove(oldest);
+        }
+        voices.push(Voice {
             tag,
             ..Voice::new(pcm)
         });
@@ -348,6 +397,13 @@ impl Output {
     /// Stops the sounds started with `tag`.
     pub fn stop_tagged(&self, tag: u32) {
         self.voices.lock().unwrap().retain(|v| v.tag != tag);
+    }
+
+    /// Fades the sounds started with `tag` out over `FADE`.
+    pub fn fade_tagged(&self, tag: u32) {
+        for v in self.voices.lock().unwrap().iter_mut().filter(|v| v.tag == tag) {
+            v.fade.get_or_insert(FADE);
+        }
     }
 
     /// Stops every sound playing, the BGM too.
@@ -407,6 +463,18 @@ mod tests {
         assert_eq!(v.next(44100.0), Some([50.0, 50.0]));
     }
 
+    /// Sounds add up from their start, and a damaged file's thousands leave `VOICES` playing.
+    #[test]
+    fn mix_adds_a_limited_number_of_sounds() {
+        let load = |&level: &i16| {
+            let samples = vec![level; 10];
+            Some(Pcm { rate: 44100, channels: 1, samples, loop_start: Some(0), gain: 1.0 })
+        };
+        let m = mix(&[(0.5, None, 5), (0.0, None, 100)], 1.0, load);
+        assert_eq!((m.len(), m[0], m[44098], m[44100], m[88199]), (88200, 100, 100, 105, 105));
+        assert_eq!(mix(&vec![(0.0, None, 1); 1000], 0.01, load)[0], VOICES as i16);
+    }
+
     /// A callback that comes after the frames handed over have run out counts one gap, once; louder than full
     /// scale counts as clipped.
     #[test]
@@ -457,9 +525,25 @@ mod tests {
             loop_start: Some(1),
             gain: 1.0,
         };
-        let m = mix(&[(0.0, p)], 8.5 / 44100.0);
+        let m = mix(&[(0.0, None, std::rc::Rc::new(p))], 8.5 / 44100.0, |p| Some(p.clone()));
         let left: Vec<i16> = m.iter().step_by(2).copied().collect();
         assert_eq!(left, [0, 1, 2, 3, 1, 2, 3, 1]);
+    }
+
+    /// A round's end: the looping BGM falls linearly to silence over 30 updates from the given time, and stays out.
+    #[test]
+    fn mix_fades_out_over_30_updates() {
+        let p = Pcm {
+            rate: 44100,
+            channels: 1,
+            samples: vec![1000; 10],
+            loop_start: Some(0),
+            gain: 1.0,
+        };
+        let m = mix(&[(0.0, Some(1.0), std::rc::Rc::new(p))], 3.0, |p| Some(p.clone()));
+        for (secs, level) in [(0.9, 1000), (1.25, 750), (1.5, 500), (2.1, 0)] {
+            assert!((m[(secs * 44100.0) as usize * 2] - level).abs() <= 1, "{secs} s");
+        }
     }
 
     #[test]

@@ -654,10 +654,65 @@ pub fn race_line(attacked: bool, won: bool) -> usize {
     }
 }
 
-/// The frames of a card or first combo line cut by an interrupt: the CPU decides at frame 45, acts 2 frames later
-/// (FUN_000c2ec4's event delay), state 0xF swaps the sides on frame 48 (test 55), and the cut-in's scene starts
-/// after a 2-frame sync, where the cut card's frame 52 would be (read from the code: S + 53 with frame 0 at S + 1).
+/// FUN_0004bd6c: the defender's reply (slot 9): 53 for KYM, 44 for every other character.
+pub fn reply_line(chr: usize) -> usize {
+    if chr == 0 { 53 } else { 44 }
+}
+
+/// Slot 14's line at a round's end (FUN_00037eac, event 5): the loser's. 18 + `random` % 3 while the match goes on
+/// (FUN_0004c4dc), 12 + `random` % 3 once it is lost (FUN_0004c364), and always 46 for KAN as KAB (model 29).
+/// The reversal (KYM, FUN_0003b210) plays event 7's line instead; the engine has no reversal.
+pub fn lost_line(chr: usize, model: i32, last: bool, random: u32) -> usize {
+    match (chr, model) {
+        (5, 29) => 46,
+        _ => (if last { 12 } else { 18 }) + (random % 3) as usize,
+    }
+}
+
+/// Whether `line` of battle character `chr` is one of `lost_line`'s; no other scene of a match plays them.
+pub fn ends_round(chr: usize, line: usize) -> bool {
+    matches!(line, 12..=14 | 18..=20) || (chr, line) == (5, 46)
+}
+
+/// Updates from the one a scene is finished on (`scene::finished`), every update logged (tests 96–99): to state 6 or
+/// 0xF, which raises the attacker's gauge; to the next turn's state 0, which takes the subtitle down; and to state 1,
+/// which opens side 0's hand. From the choice (state 2) to its scene's frame 0 it is `CHOICE` (84 times), from a
+/// special's (state 8) `SPECIAL` (32 times).
+pub const SETTLE: u32 = 2;
+pub const TURN: u32 = 3;
+pub const HAND: u32 = 4;
+pub const CHOICE: u32 = 4;
+pub const SPECIAL: u32 = 2;
+
+/// Updates from the one a scene is finished on to the next scene's frame 0 (every update logged, tests 96–99).
+/// `last` and `next` are a side and its line, `combo` the next card's place in its combo (0 for a single card).
+/// shortcut: a choice of side 0's takes no longer than a CPU's; the window waits for the player's
+pub fn gap(chr: [usize; 2], last: (usize, usize), next: (usize, usize), combo: usize) -> u32 {
+    let reply = |(side, line): (usize, usize)| line == reply_line(chr[side]);
+    match next.1 {
+        // logged 5 times with 17 and 4 times with 18; the game asks for the line 1 update later in some rounds
+        l if ends_round(chr[next.0], l) => 17,
+        _ if reply(next) => 4,
+        // a special decided before the turn, a CPU's or after a race, skips state 1 (12 of 12 times)
+        38 => 6,
+        36 | 37 if (39..=42).contains(&last.1) => 6,
+        // side 0's own waits for its key, which leads to state 8 as fast as a card's to state 2 (4 updates both)
+        36 | 37 => TURN + CHOICE + SPECIAL,
+        // the same turn's next line: a press, line 3 or 4, a counter, a combo's next line
+        0..=4 | 33..=35 => 3,
+        _ if combo > 1 => 3,
+        // side 1's card after its own reply skips state 1 (3 of 3 times; why is not yet known)
+        _ if next.0 == 1 && last.0 == 1 && reply(last) => 8,
+        _ => 11,
+    }
+}
+
+/// The frames of a card or first combo line cut by a cut-in card, and of a card or a missed press's line 4 cut by a
+/// special. In both, state 0xF swaps the sides on frame 46. The cut-in then goes through state 2, whose card starts
+/// 4 updates later, and the special through state 8, which starts its line 2 later: 52 and 50 frames, with every
+/// update logged (tests 94, 98 and 99).
 pub const CUT: u32 = 52;
+pub const SPECIAL_CUT: u32 = 50;
 
 /// A CPU defender's interrupt.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -761,6 +816,7 @@ pub const RACE: u32 = 240;
 
 /// The race widget's start (FUN_00072370, FUN_0007319c): anim 0x33 and a 30-frame wait, 0x36 and 0x37 for 30,
 /// 0x38 for 60, then 0x39 to its end, 33 frames (test 69): the race's frame 0 is this many frames into its scene.
+/// The prompts and the timer show one frame before it (test 99).
 pub const RACE_INTRO: u32 = 153;
 
 /// How long the race's result (0x34 won, 0x35 lost) shows before the battle goes on (FUN_000724b8: 0x2D).
@@ -1211,6 +1267,40 @@ mod tests {
         assert!(at(-331, 331).replies() && at(-654, -302).replies());
         assert!(!at(-328, 201).replies() && !at(-127, -201).replies());
         assert!(!at(-END, -302).replies());
+    }
+
+    /// The loser's line at a round's end: 18–20 while the match goes on, 12–14 once it is lost, 46 for KAB.
+    #[test]
+    fn round_lost_lines() {
+        let l = |chr, model, last| [0, 1, 2, 3].map(|r| lost_line(chr, model, last, r));
+        assert_eq!(l(0, 0, false), [18, 19, 20, 18]);
+        assert_eq!(l(5, 5, true), [12, 13, 14, 12]);
+        assert_eq!(l(5, 29, false), [46; 4]);
+        for (chr, model) in [(0, 0), (4, 4), (5, 5), (5, 29)] {
+            for line in [l(chr, model, false), l(chr, model, true)].concat() {
+                assert!(ends_round(chr, line));
+            }
+            assert!(!ends_round(chr, reply_line(chr)));
+        }
+    }
+
+    /// The waits logged in tests 96–99, KYM (side 0) against TUB.
+    #[test]
+    fn scene_gaps() {
+        let g = |last, next, combo| gap([0, 4], last, next, combo);
+        assert_eq!(g((0, 71), (1, 44), 0), 4); // a card, its reply
+        assert_eq!(g((1, 44), (1, 60), 0), 8); // the replier's own card
+        assert_eq!(g((0, 53), (0, 71), 0), 11); // side 0's
+        assert_eq!(g((0, 71), (1, 60), 1), 11); // no reply, a combo's first line
+        assert_eq!(g((1, 60), (1, 61), 2), 3);
+        assert_eq!(g((1, 60), (0, 36), 0), 9);
+        assert_eq!(g((0, 71), (1, 38), 0), 6);
+        assert_eq!(
+            [(36, 0), (0, 1), (1, 4), (2, 3)].map(|(a, b)| g((0, a), (0, b), 0)),
+            [3; 4]
+        );
+        assert_eq!(g((0, 42), (1, 38), 0), 6);
+        assert_eq!(g((0, 3), (1, 19), 0), 17);
     }
 
     /// TUB's hands in the same trace: a story CPU draws in order and plays its oldest card.

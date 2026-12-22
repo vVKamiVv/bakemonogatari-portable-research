@@ -67,16 +67,12 @@ and the normals are not reversed; the checks below match the game's screenshots 
 screenshots 7, 16 and 5 levels (out of 255), against 27, 34 and 26 for the unlit render. Her mean colour matches
 within a few levels per channel.
 
-## Not yet known
-
-- In Hanekawa's (TUB's) scene 52 the game's stage is brighter than the engine's in places. At scene frames 71–120
-  the classroom wall is still about 7 % brighter in the game (equal at frames 15 and 35; see
-  [Stage sunlight: additive parts](#stage-sunlight-additive-parts) below). In test 95 (the tutorial, every update captured),
-  the game's frames 0–119 differed from `--line TUB:49 --role 1` by a mean of 5.3–8.1 levels per channel right of
-  the hand and below the HUD bar (x 60–480, y 60–230). That area includes parts of the game's matchup banner, which
-  the engine's render lacks. At frames 30 and 90 the game was brighter there by about 4, 3–4 and 2 levels in red,
-  green and blue, mostly in the sunlit floor and wall (seen in a difference map of the two frames). Why is not yet
-  known.
+**The stage** in the same scene: test 95 captured the game's frames 0–119 in the tutorial. They were compared with
+`--line TUB:49 --role 1` right of the hand and below the HUD bar (x 60–480, y 60–230). With the engine of test 95 the
+game was brighter there, by about 4 levels in red and green (measured on frames 30 and 90). With the engine of test 99
+the mean difference is 2.4 levels (119 frames), and the brightness of frames 71–119 agrees within 0.5 %. Of test 99's
+drawing changes, the alpha test altered the most pixels here: culling alone altered at most 0.83 % of a frame, all of
+them together up to 16.24 %. Whether the alpha test alone closed the gap was not looked at.
 
 ## Stage sunlight: additive parts
 

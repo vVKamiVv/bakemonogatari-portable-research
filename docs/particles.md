@@ -3,7 +3,7 @@
 Scenes start particle effects with the `PARTICLE_*` opcodes ([scene-opcodes.md](scene-opcodes.md)). An effect is
 a `#AME` file in `rom/particle/`: a tree of emitters, drawables and modifiers. All effects draw with one texture
 file, `rom/particle/cmn_texture.amt` (ID08550). Everything here was read from the code (2026-12-10) unless marked
-otherwise. The engine does not do particles yet.
+otherwise. The engine plays all 12 files since test 99 ([below](#in-the-engine)).
 
 ## Which file a scene plays
 
@@ -89,10 +89,12 @@ with no emitter. The "?" effects (resources 3 and 11) are a chain of three such 
 | 0x74–0x7F | zero, not read |
 
 Directions: omni, a random unit vector (`FUN_000e9c98`: a random point in [−0.5, 0.5)³, normalised); directional,
-around +Y with y uniform in [cos A, 1) and a random azimuth; surface, +Y from a point (x in [−W/2, W/2], 0, z in
+around +Y with y uniform in [cos A, 1) and a random azimuth (`FUN_000dceb0`: y from a random byte / 256, the
+azimuth a random byte / 2 in radians); surface, +Y from a point (x in [−W/2, W/2], 0, z in
 [−D/2, D/2]); circle, from a point at radius r · random (or r) in the XZ plane, +Y tilted outwards by A. The last
 three are turned by the quaternion. Flags: surface bit 0 = edge only; circle bit 0 = ring only, bit 1 (with bit 0)
-= evenly spaced angles.
+= evenly spaced angles, counted by spawn attempts (read; no file sets bit 1). The directional emitter's spawn
+distance is not multiplied by the effect's scale; the other three types' is (`FUN_000dceb0`, read).
 
 ### Drawable nodes
 
@@ -154,8 +156,10 @@ bit 1: v is turned by the effect's rotation (identity for scene effects). dt = 1
 
 `FUN_000dc424` updates an effect; dt = 1/60 s (`DAT_001ffd44`) for velocities and per-second rates, and ages grow
 by 1 per update (`DAT_001ffd48`). r is a random byte / 255 (`FUN_000e9aec`); frame choices use `FUN_000cba04`.
-Each effect's slots update in creation order: an emitter before its child slots, so a particle spawned with delay
-0 has its first update in the same pass.
+Each effect's slots update in the order they were linked. An emitter comes before its child slots, so a particle
+spawned with delay 0 has its first update in the same pass. The slot for a drawable's child is linked before the
+drawable's own slot (`FUN_000d9e98`), so it updates first: a particle spawned at a death has its first update in
+the next pass (read from the code, 2026-12-21).
 
 ```
 create (FUN_000dc224):
@@ -180,7 +184,7 @@ emitter E (node e):
     while acc >= 1:
       acc -= 1
       if e.max != -1 and pending + alive < e.max:
-        dir per emitter type; offs = dir * (dist + r * dist_rnd) * scale
+        dir per emitter type; offs = dir * (dist + r * dist_rnd) * scale   # directional: without * scale
         spawn(slot, child, offs, dir * (speed + r * speed_rnd), E.pos, E.vel)   # or a nested emitter
   apply e's modifiers to E
 
@@ -190,12 +194,12 @@ drawable slot (node d):
     p.age += 1; t = p.age / d.life (0 if d.life < 0)
     p.pos += p.vel * dt
     if d.life >= 0 and p.age >= d.life:
-      spawn(child slot, child, 0, 0, p.pos, p.vel) if d has a drawable child
+      spawn(child slot, child, 0, 0, p.pos, p.vel) if d has a drawable child   # keeps p's flips and spin sign
       remove p; next
     sprite, plane: w = lerp(w0, w1, t) * scale * s; h = lerp(h0, h1, t) * scale * s
     line: length, back and front half-widths = lerp(start, end, t) * scale
     0x201: angle += spin * dt      0x203: q = axis_angle(axis, spin * dt) * q
-    colour = lerp(col0, col1, t) per byte (VFPU, rounding not checked); alpha * 0x100 / 256
+    colour = lerp(col0, col1, t) per byte, rounded down; alpha * 0x100 / 256
     frames: timer += 1; at timer >= frame length: timer = 0, next frame (loop or hold); copy uv, re-flip
     scroll: u += su * dt, v += sv * dt (negated when flipped)
   apply d's modifiers to every alive particle
@@ -204,6 +208,8 @@ drawable slot (node d):
 `scale` is the effect's scale, 1 unless the command's mash flag is set ([below](#tasks)). Speeds are not scaled.
 The particle positions are in the effect's own space: the effect's world matrix is a translation to its origin,
 so moving the origin moves the live particles with it.
+
+The colour is rounded down in each byte by `vf2iz` and `vi2uc` (`FUN_000da75c`, read from the disassembly).
 
 Pools (`FUN_000d94f0`, called with 0x80, 0x100, 0x100, 0x400): 128 effects, 256 slot links, 256 emitters and
 slots, 1,024 particle and emitter states.
@@ -224,7 +230,8 @@ world space, from the view matrix at 0x23F200 (read from the disassembly; Ghidra
 Vertices: v0 top-left (u0, v0), v1 top-right (u1, v0), v2 bottom-left (u0, v1); v3 = v2, v4 = v1, v5 bottom-right
 (u1, v1). For the line, the "top" is the front end Q. GE state (`FUN_000d89ec`): depth test from flag 0x1000000,
 no depth write with 0x2000000, blending with 0x1, alpha test with 0x2, texture wrap repeat (0xC7 = 0), texture
-`cmn_texture.amt` image `tex` (`FUN_000e8e30`).
+`cmn_texture.amt` image `tex` (`FUN_000e8e30`). Particles have no fog and no culling (`FUN_000da75c`,
+`FUN_000d89ec`, read).
 
 ## Tasks
 
@@ -235,9 +242,11 @@ The opcodes (`FUN_00051578`, `FUN_00052614`, `FUN_0005270c`) create a scene task
 ([sprite-format.md](sprite-format.md#draw-priorities)).
 
 - **Start:** `FUN_0005e800` / `FUN_0005ec44` create the effect (`FUN_00027a34` → `FUN_000dc224`) and set its
-  origin (task+0xB0).
+  origin (task+0xB0). The scene's commands run at exec priority 4 and the particles at 5, so the effect has its
+  first update on its command's frame (read). KYM 62's "?" fits this live ([below](#in-the-engine)).
 - **Duration > 0:** the task ends after that many frames (`FUN_0005ca78`, `FUN_0005ca0c`, `FUN_0005e7ac`) and the
-  effect goes at once (`FUN_00027914` → `FUN_00027b1c`), live particles included.
+  effect goes at once (`FUN_00027914` → `FUN_00027b1c`), live particles included. It is last drawn on its start
+  frame + duration − 1 (`FUN_000586c4`, read; not seen live).
 - **Duration ≤ 0:** the task ends when no emitter or particle is left (effect+0x64 < 0). An emitter with life −1
   never ends, so such an effect lasts to the scene's end.
 - **Scene end:** as a scene task it ends at the next scene's start.
@@ -262,12 +271,41 @@ Counted in the files (2026-12-10): 27 commands, 14 `PARTICLE_PLAY_REL` and 13 `P
 | SNB 103 | 0x2C, 8 and 9 at 48 | 128 frames |
 | BLK 102, 103 | 0x2C, 10 | 63 and 11 frames |
 
+## In the engine
+
+`engine/src/particle.rs` loads the `.ame` files, updates the effects once for each scene frame and builds their
+triangles. They are drawn after the characters and before the sprite layers. The scene commands
+`PARTICLE_PLAY_REL` and `PARTICLE_ATTACH` run with their duration, mirror, bone, follow and mash arguments
+([engine.md](engine.md#scene-commands)).
+
+The engine leaves out what no file uses (12 files dumped, 2026-12-21): node type 0x204, the modifiers other than
+0x301 and 0x305, modifiers on emitters, the UV scroll, the fixed flips, held UV frames, the alpha test, quads
+without a texture, spinning planes and evenly spaced circle angles. It also leaves out the spin sign that a particle
+spawned at a death keeps, and counts the limit of 1,024 states for each effect, not for all together. An effect that
+has used 4,096 node slots starts no more emitters (port-only; the game's files need 362 at most). Its random
+sequences are its own. A file that links to a node twice, or has more than 1,024 nodes, is refused (port-only).
+
+**Checked** live (test 99, 2026-12-20 and 2026-12-21, PPSSPP at 480 × 272):
+
+- **KYM scene 62**, the "?" (resource 3): the engine's place, look and timing match the game's. It first shows on
+  frame 167. The compared captures are of frames 116–175; through the fade-in they fit best with no offset.
+- **KYM scene 54**, the streaks (resource 0): the look and the colour match. The streaks cover 10.0 % and 11.5 %
+  of the compared box on average in two plays of the game, and 9.6 % in the engine. Their places are random.
+- KYM 54's effect starts with its scene (start −1, the setup pass). In 2 of 3 plays the game showed streaks already on
+  scene frame 0. The engine shows almost none there: 4 particles exist after the first update (24 after the sixth, the
+  mean over 400 seeds).
+
+These scenes were rendered in the engine and looked at, but not compared with the game: MYO 101, HTG 68, SNB 14,
+100, 102 and 103, BLK 102 and KYM 103. The mash scale was only drawn at 1.0.
+
 ## Not yet known
 
-- Whether an effect's first update runs on its command's frame, and on which frame an effect with a duration is
-  last drawn. A live test: breakpoints on `FUN_000dc424` and `FUN_0005e7ac`, noting the scene frame.
-- That `FUN_000dc424` runs once a game frame (count its hits per frame in a live run).
-- The rounding of the colour lerp (`vf2iz`, `vi2uc`); a frame capture of a fading particle would show it.
+- Whether the game gives an effect that starts with its scene (start −1) an extra update (KYM 54, above).
+- On which frame an effect with a duration is last drawn, seen live. A live test: a breakpoint on `FUN_0005e7ac`,
+  noting the scene frame.
+- That `FUN_000dc424` runs once a game frame (count its hits per frame in a live run). KYM 62's timing fits it.
+- Which pose an attached effect reads: by the code's order it is the bone's place from the frame before. No capture
+  tells the two apart.
 - The random sequences cannot be matched frame for frame (an LFSR, `FUN_000e9aec`, and the game's LCG,
   `FUN_000cba04`).
 - The fields marked "not read" above, and flag 0x8000000.

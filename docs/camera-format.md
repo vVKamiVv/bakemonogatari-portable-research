@@ -73,6 +73,11 @@ Shots run 2–400 frames. FOVs are mostly 20–45° (30° is the most common). 4
   ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)).
 - **End of a shot:** when the frame reaches the shot's length, `FUN_0000be58` calls `FUN_0000b1ac(cam, 0, …)`,
   which clears the shot (+0x11C = 0, lock 0, identity anchor); the view holds.
+- **A new scene** stops the shot too: `FUN_0004ef5c`, which ends a scene, calls `FUN_0000b1ac(cam, 0, …)` and
+  `FUN_0000b734(0, cam)`. The view stays where it is and the roll goes to 0, both before the next scene's frame 0.
+  Logged live (test 99, run h6): KYM's press 1 ended with a roll of −13.503°, and line 4 after it started with the
+  same eye, target and FOV and no roll (3 of 3 times). A shot that was still running stopped the same way, on its frame
+  60 of 76.
 - The view is a look-at from eye to target, with the roll and FOV converted to degrees. A height offset (+0x884)
   is added to both y values. `FUN_0000b744` stores the roll and FOV in degrees at +0x7C / +0x80.
 - Output in the camera object: eye +0x90, target +0xA0 (the raw sample, without the anchor), roll +0xC0,
@@ -84,7 +89,9 @@ Shots run 2–400 frames. FOVs are mostly 20–45° (30° is the most common). 4
   in degrees at +0x80; the shot's eye and target stay in +0x90/+0xA0 and are not updated by these commands.
   `FUN_0000b744` writes the shot's roll and FOV to +0x7C / +0x80 on every shot frame, and `CAMERA_EYE_REL` reuses
   both (`FUN_00051d3c` → `FUN_0000b5c8`, `FUN_0000b5d0`). So after a shot, the orbit camera keeps the shot's last
-  roll and FOV (read from the code, 2026-12-10). The engine keeps them too (`scene::Player::orbit`, 2026-12-10).
+  roll and FOV (read from the code, 2026-12-10). The engine keeps them too (`scene::Player::orbit`, 2026-12-10). The
+  roll is kept within one scene only, because the next scene sets it to 0 (above). In the files, no scene has such a
+  command after a shot with a roll (counted in test 90).
 
 ## The view
 
@@ -105,6 +112,28 @@ Read from the code (2026-12-10):
   (1, 0, 0) the same way, then turns them about the world Z axis by the roll: the up and right axes used by
   camera-attached stage parts. The angles become 65,536 steps per turn and go through a sine table
   (`FUN_000e8258`).
+- **Every write moves the eye a little** (read and logged, 2026-12-21). `FUN_0000b9cc` and `FUN_0000ba78` cut the
+  pitch and the yaw down to whole steps (a C cast to int, toward 0; one step is 0.0055°), and the eye that later
+  code reads (`FUN_0000b324`) is the one rebuilt from them. Three things follow:
+  - A playing shot writes the view once a frame from its file, so its error stays below one step.
+  - Setting only the target (`FUN_0000b678`) takes the rebuilt eye and cuts it again. While the random-motion task
+    moves the target every frame after its shot has ended, the errors add up and the eye creeps: by (0.004, 0.027,
+    0.023) in 33 frames in test 95's log. In KYM's line 152 this moves the background by about 3 pixels left and 2
+    up in 88 frames, while the face stays in place (test 99).
+  - `CAMERA_EYE_REL` and `CAMERA_TARGET_REL` each keep the other point from the last view. So the camera after both
+    depends a little on the camera of the scene before. In test 99 the background of KYM scene 61 stood (0.3, 1.0)
+    pixels beside the engine's. The scene before it (71) takes a random stage preset. Of the 21 cameras such a preset
+    can have, only cameras 12 and 35 give this shift: (0.32, 1.06), computed. Scene 71 hides the stage, so which
+    preset the game drew was not seen.
+- **In the engine:** `CameraState::stored` in `src/formats.rs` does the same at each write. The camera was compared
+  with the game's logged one on every update of three stretches. The frames are counted from the scene's frame 0, also
+  past its `END`:
+
+  | Scene | Frames | Largest difference |
+  |---|---|---|
+  | KYM scene 61, after its random motion (`--line KYM:151 --seed 393216`, test 95's log) | 71–104 | 0.0001 |
+  | KYM scene 111, press 1: six shots, two of them with a roll (`--line KYM:0`, test 99's run h6) | 0–239 | 0.00004 |
+  | CMN 133: two random motions at once, up to its `END` on frame 120 and the first 107 updates after it (`--line KYM:152 --seed 196615`, test 99's run h5) | 0–227 | 0.0008 (about one step of the angles) |
 - **The GE view** (`FUN_000d5d14`): the pitch and yaw of target − eye make a quaternion (`FUN_000d5d84`); its
   conjugate gives the rotation, then Rz(−roll) is applied (`FUN_000e4d1c`), then the translation by −eye
   (`FUN_000e4d84`). The projection (`FUN_000d7330`) uses the FOV and the aspect 480 / 272.

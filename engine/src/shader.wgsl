@@ -48,7 +48,8 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     if (d.flags.y != 0u) {
         c = c * t;
     }
-    if (d.flags.x != 0u && c.a < 0.25) {
+    // the GE's alpha test: passes above 0 (command 0xDBFF0006, set once at 0x158B68)
+    if (d.flags.x != 0u && c.a < 1.0 / 255.0) {
         discard;
     }
     if (d.flags.z != 0u && g.fog.z != 0.0) {

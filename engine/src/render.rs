@@ -48,7 +48,8 @@ pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub format: wgpu::TextureFormat,
-    pipelines: [wgpu::RenderPipeline; 6], // opaque, blended, blended w/o depth write, shade map, additive (2)
+    /// drawing every face, then culling: opaque, blended, blended w/o depth write, shade map, additive (2)
+    pipelines: [[wgpu::RenderPipeline; 6]; 2],
     tex_layout: wgpu::BindGroupLayout,
     draw_layout: wgpu::BindGroupLayout,
     globals: wgpu::Buffer,
@@ -110,7 +111,7 @@ impl Renderer {
             bind_group_layouts: &[Some(&globals_layout), Some(&tex_layout), Some(&draw_layout)],
             ..Default::default()
         });
-        let pipeline = |blend: Option<wgpu::BlendState>, depth_write: bool| {
+        let pipeline = |cull_mode: Option<wgpu::Face>, blend: Option<wgpu::BlendState>, depth_write: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: Some(&layout),
@@ -134,7 +135,11 @@ impl Renderer {
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
-                primitive: wgpu::PrimitiveState::default(), // no culling: the GE winding is not checked yet
+                // the front is counter-clockwise on screen, wgpu's default
+                primitive: wgpu::PrimitiveState {
+                    cull_mode,
+                    ..Default::default()
+                },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(depth_write),
@@ -173,14 +178,16 @@ impl Renderer {
                 operation: wgpu::BlendOperation::Add,
             },
         });
-        let pipelines = [
-            pipeline(None, true),
-            pipeline(alpha, true),
-            pipeline(alpha, false),
-            pipeline(shade, false),
-            pipeline(additive, true),
-            pipeline(additive, false),
-        ];
+        let pipelines = [None, Some(wgpu::Face::Back)].map(|cull| {
+            [
+                pipeline(cull, None, true),
+                pipeline(cull, alpha, true),
+                pipeline(cull, alpha, false),
+                pipeline(cull, shade, false),
+                pipeline(cull, additive, true),
+                pipeline(cull, additive, false),
+            ]
+        });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: std::mem::size_of::<Globals>() as u64,
@@ -388,7 +395,11 @@ impl Renderer {
                     (false, true, false, true) => 4,
                     (false, true, true, true) => 5,
                 };
-                pass.set_pipeline(&self.pipelines[p]);
+                // flag bit 1 culls the faces that wind clockwise on screen (FUN_000d8c70, FUN_000d7628; test 90). The
+                // shade-map pass writes no material (FUN_000d86dc), so the bit of the character's last material
+                // holds for it; it is set in every character file
+                let cull = it.shade_map || it.flags >> 1 & 1 != 0;
+                pass.set_pipeline(&self.pipelines[cull as usize][p]);
                 let tex = it
                     .texture
                     .and_then(|k| self.textures.get(&k))

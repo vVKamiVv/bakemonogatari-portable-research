@@ -13,6 +13,8 @@ const GAUGES: u32 = 13713;
 const CARDS: u32 = 13711;
 /// The round titles (ID13709): anim 0 "×", 1–3 壹/貳/參試合目, 4 開始, 5 the letterbox.
 const ROUND: u32 = 13709;
+/// The round card (ID13733): the winner (anims 0 壹 and 1 貳 by side, 2 敵 for a CPU), 3 勝利, 6–8 壹/貳/參試合目.
+const ROUND_CARD: u32 = 13733;
 /// Not a file: where the subtitle (the playing line's text) is drawn among the sprites.
 pub const SUBTITLE: u32 = 0;
 /// Not a file: a hand card's text (anim 0 the front card's, 1 the old front card's during a turn), a column whose
@@ -51,9 +53,10 @@ pub struct Shown {
     pub under: [i32; 2],
     /// the `es_s_btl` tones the battle screen played this frame (`tones()` takes them)
     tones: Vec<i32>,
-    /// the scene's frames stepped, whether it starts a round, and its card's attacker and push
+    /// the scene's frames stepped, whether it starts a round, the rounds started, and its card's attacker and push
     frame: u32,
     round: bool,
+    rounds: usize,
     push: Option<(Banner, i32)>,
     /// the scene frame an interrupt cuts the scene on (`cut_at`)
     cut: Option<u32>,
@@ -73,6 +76,10 @@ pub struct Fx {
     /// side 1's last card type: its icon stays on its last frame until side 1's next card (FUN_00075f50) or the
     /// round's start (FUN_000743bc); test 91 saw it through side 0's next scenes
     pub held: Option<i16>,
+    /// side 0's last card and the frames since: its icon and 属性 row play on through the scenes after its own
+    pub card: Option<(Banner, f32)>,
+    /// the last line of a combo that is over, and the frames since (`Shown::end_combo`)
+    pub out: Option<(Banner, f32)>,
     /// per side, frames since its used-up mark (🚫) last started (gauge anim 14 the player's, 15 the other's,
     /// FUN_00073cc8): frames 0–5 once, then held (`Shown::mark`); negative while a round's title hides it
     pub used: [Option<f32>; 2],
@@ -104,10 +111,10 @@ impl Shown {
     /// (test 53)
     pub fn set(&mut self, m: Meters, jump: bool, banner: Option<&Banner>) {
         if jump {
-            // a round's set-up plays a shown used-up mark again (FUN_00043398 case 0xE -> FUN_00035510): test 98
-            // saw KYM's fade in again with the HUD, its frames 1–5 on the start line's frames 2–6; here from the
-            // title's end, with the engine's HUD (its frame 1 on the start line's frame 0)
-            let used = self.fx.used.map(|u| u.map(|_| -TITLE));
+            // a round's set-up plays a shown used-up mark again as the HUD comes back (FUN_00043398 case 0xE ->
+            // FUN_00035510): test 98 saw KYM's frames 1–5 on the start line's frames 2–6. The first view is one
+            // step in
+            let used = self.fx.used.map(|u| u.map(|_| -hud_back(self.rounds)));
             *self = Shown {
                 target: m,
                 bar: m.bar,
@@ -115,6 +122,7 @@ impl Shown {
                 meters: m,
                 under: m.gauge.map(|g| g.min(499)),
                 round: true,
+                rounds: self.rounds + 1,
                 // tones stepped but not yet taken still play
                 tones: std::mem::take(&mut self.tones),
                 // the next round's start resets the icon (FUN_00043398 case 3 -> FUN_0006e478) and drops side 1's
@@ -130,29 +138,38 @@ impl Shown {
                 // only a new move replaces the push: a reply scene keeps the card's push waiting
                 self.push = banner.map(|b| (*b, m.bar - self.target.bar));
             }
-            // FUN_00073bb0: a gauge's new target plays 20 when it rises, 21 when it falls
-            for k in 0..2 {
-                let d = m.gauge[k] - self.target.gauge[k];
-                if d != 0 {
-                    self.tones.push(if d > 0 { 20 } else { 21 });
-                }
-            }
+            self.gauges(m.gauge);
             // a cut belongs to the scene it was set with (cut_at follows set)
             (self.target, self.round, self.frame, self.cut) = (m, false, 0, None);
         }
         if let Some(b) = banner.filter(|b| b.side == 1 && (0..=2).contains(&b.kind)) {
             self.fx.held = Some(b.kind);
         }
+        if let Some(b) = banner.filter(|b| b.side == 0) {
+            // its first step() counts to frame 0
+            self.fx.card = Some((*b, -1.0));
+        }
+        if banner.is_some_and(|b| b.combo > 0) {
+            self.fx.out = None;
+        }
         // FUN_0003c5dc: a combo line with a next line queued plays 23 as it starts, either side (test 55)
-        if banner.is_some_and(|b| b.next) {
+        if banner.is_some_and(|b| b.next.is_some()) {
             self.tones.push(23);
         }
     }
 
-    /// A special's start line or a counter line of `side` was just set (`battle::marks_used`): its used-up mark
-    /// plays from frame 0, again if it already showed (FUN_0003cdc0 at a special's step 0, FUN_0003ceac; seen live,
-    /// test 97: a mark already on went back to frame 0 at TUB's counter and at her special after a lost race). The
-    /// game starts it one update before the line's frame 0.
+    /// The combo of the playing line `b` is over (FUN_0003cfcc, `battle::SETTLE` updates after its scene is
+    /// finished): its count goes, the screen's border plays out, and a next card still waiting leaves (test 99).
+    pub fn end_combo(&mut self, b: &Banner) {
+        if b.combo > 0 && self.fx.out.is_none() {
+            self.fx.out = Some((*b, 0.0));
+        }
+    }
+
+    /// A special's start line or a counter line of `side` comes on the next update (`battle::marks_used`): its
+    /// used-up mark plays from frame 0, again if it already showed (FUN_0003cdc0 at a special's step 0, FUN_0003ceac;
+    /// seen live, test 97: a mark already on went back to frame 0 at TUB's counter and at her special after a lost
+    /// race).
     pub fn mark(&mut self, side: usize) {
         self.fx.used[side] = Some(0.0);
     }
@@ -188,6 +205,21 @@ impl Shown {
         self.cut = at;
     }
 
+    /// The gauges the shown ones move to.
+    pub fn gauge(&self) -> [i32; 2] {
+        self.target.gauge
+    }
+
+    /// New gauges (FUN_00073bb0): a target plays 20 when it rises, 21 when it falls.
+    pub fn gauges(&mut self, gauge: [i32; 2]) {
+        for (g, was) in gauge.into_iter().zip(self.target.gauge) {
+            if g != was {
+                self.tones.push(if g > was { 20 } else { 21 });
+            }
+        }
+        self.target.gauge = gauge;
+    }
+
     /// The tones played since the last call, in order.
     pub fn tones(&mut self) -> Vec<i32> {
         std::mem::take(&mut self.tones)
@@ -206,12 +238,16 @@ impl Shown {
         for u in fx.used.iter_mut().flatten() {
             *u += 1.0;
         }
+        for c in [&mut fx.card, &mut fx.out].into_iter().flatten() {
+            c.1 += 1.0;
+        }
         if self.cut.is_some_and(|c| self.frame + 6 == c) {
             self.tones.push(0x1A);
-            self.fx.cut = Some(0.0);
+            // the battle sets it, so its first drawn frame is its frame 1 (test 99), as in `prompt_items`' race
+            self.fx.cut = Some(1.0);
         }
-        // FUN_00070e94: the round's title and 開始 each play 28 on their second frame
-        if self.round && (self.frame == 1 || self.frame == 31) {
+        // FUN_00070e94: the round's title plays 28 on its second frame, 開始 on its third (its count 0x1C)
+        if self.round && [1.0, 31.0].contains(&(self.frame as f32 - before_title(self.rounds - 1))) {
             self.tones.push(28);
         }
         self.frame += 1;
@@ -301,8 +337,8 @@ fn push_tones(push: i32, attacker: usize) -> Vec<i32> {
 
 /// A card's matchup banner (FUN_00075f50): the attacker's side, its card's type, the type matchup (0 wins ×1.2,
 /// 1 loses ×0.8, 2 draws) and the card's percent against the defender's character (line +0x28.., 100 = even).
-/// `combo` is the play's count in a combo (player +0x434 + 1, FUN_0003ca84), 0 for a normal card; `next` whether a
-/// next combo line follows it (its button sequence plays during this line).
+/// `combo` is the play's count in a combo (player +0x434 + 1, FUN_0003ca84), 0 for a normal card; `next` the type and
+/// talk line of the combo's next card, if one follows (its button sequence plays during this line).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Banner {
     pub side: usize,
@@ -310,7 +346,7 @@ pub struct Banner {
     pub matchup: usize,
     pub pct: i16,
     pub combo: usize,
-    pub next: bool,
+    pub next: Option<(i16, usize)>,
     /// a CPU's cut-in card (choice 3)
     pub cut_in: bool,
 }
@@ -459,17 +495,18 @@ impl Prompt {
         self.miss.or(self.hits.last().copied())
     }
 
-    /// When a decided race's result has shown (`RACE_RESULT` frames on, FUN_000724b8), from the scene's start.
+    /// The next line's frame 0 after a decided race, from the scene's start: `RACE_RESULT` frames on the result has
+    /// shown (FUN_000724b8) and state 0xE comes, and the line starts 1 update later (5 of 5 logged, tests 97 and 98).
     pub fn race_over(&self) -> Option<f32> {
         self.race_decided()
-            .map(|d| d + crate::battle::RACE_RESULT as f32)
+            .map(|d| d + crate::battle::RACE_RESULT as f32 + 1.0)
     }
 
     /// The `es_s_btl` tones it plays, with their frames, in order. A press: each hit 4 + its number (5–7), or 23 in
     /// the wide window, and a miss by key 8 (FUN_00072088). A sequence: each right button 24, a wrong one 25
     /// (FUN_00071e50), then with 成功 46 or 失敗 47, 15 frames after it was decided (FUN_000727ec). A miss at the
-    /// scene's end plays no tone of its own: the game calls these only on a key. A race: 0x1F as it starts and at
-    /// its frames 30 and 60, 0x20 at 90 (FUN_0007319c), each right press but the 12th 0x17 and each wrong one 0x19
+    /// scene's end plays no tone of its own: the game calls these only on a key. A race: 0x1F as its prompts show and
+    /// at its frames 30 and 60, 0x20 at 90 (FUN_0007319c), each right press but the 12th 0x17 and each wrong one 0x19
     /// (FUN_00031438), and as it is decided 10 for a win or 11 for a loss (FUN_000724b8, given 1 for the winner by
     /// FUN_00039854).
     pub fn sounds(&self) -> Vec<(f32, i32)> {
@@ -488,7 +525,7 @@ impl Prompt {
         }
         if let Input::Race { .. } = &self.input {
             let (intro, decided) = (self.input.race_intro().unwrap() as f32, self.race_decided());
-            for (f, id) in [(0.0, 0x1F), (30.0, 0x1F), (60.0, 0x1F), (90.0, 0x20)] {
+            for (f, id) in [(-1.0, 0x1F), (30.0, 0x1F), (60.0, 0x1F), (90.0, 0x20)] {
                 if decided.is_none_or(|d| intro + f <= d) {
                     s.push((intro + f, id));
                 }
@@ -533,6 +570,8 @@ pub struct View {
     pub subtitle: bool,
     /// the round (0-based) and frames since it started
     pub round: Option<(usize, f32)>,
+    /// at a round's end, the round (0-based), its winner, and frames since the loser's line started
+    pub ended: Option<(usize, usize, f32)>,
     /// the playing card's banner and frames since the card
     pub banner: Option<(Banner, f32)>,
     /// side 0's button prompt and frames since its scene started
@@ -564,24 +603,73 @@ fn item(file: u32, anim: usize, frame: f32) -> Item {
     }
 }
 
-/// shortcut: the game draws a subtitle once the font has drawn each of its rows (FUN_00021628 waits on
-/// FUN_00021ee8); with every update logged in the test PPSSPP, from scene frame 4 or 5 (test 94). A fixed frame
-/// here, until the font renderer's pace is read
-pub const SUBTITLE_SHOWS: f32 = 5.0;
+/// The characters a horizontal text draws as a run of their own (FUN_000226bc with +0x74 = 0).
+const OWN_RUN: &str = "（）！：目・中当内口自囘日～｜＋－×÷＝＜＞￥＄％＃＆＊§Ω印円凹画回巨区向甲山旨申占叩同肉白匹冒由呂■";
 
-/// The round's title and 開始 (FUN_000710c0), 30 frames each, play before the round's start line, which then
-/// starts from its frame 0. Seen live (test 96, round 3): 參試合目 drawn on 29 updates, 開始 on 31, one update of a
-/// flat colour, then the start line.
-pub const TITLE: f32 = 60.0;
+/// The scene frame a subtitle page first shows on: the game draws it once the font has drawn each of its runs
+/// (FUN_00021628 waits on FUN_00021ee8); a row splits into runs at `OWN_RUN`'s characters (FUN_000229d8).
+/// shortcut: the font's pace is a fit, not read: 0.23 frames a character and 0.55 a run give the frames logged for
+/// lines of 12 to 47 characters in 1 to 9 runs (3 to 15, tests 94 and 99); a round's first card once took 20
+pub fn subtitle_shows(page: &str) -> f32 {
+    let (mut chars, mut runs) = (0, 0);
+    for row in page.split('\n') {
+        chars += row.chars().count();
+        runs += row
+            .split(|c| OWN_RUN.contains(c))
+            .filter(|r| !r.is_empty())
+            .count();
+        runs += row.chars().filter(|&c| OWN_RUN.contains(c)).count();
+    }
+    (0.23 * chars as f32 + 0.55 * runs as f32).floor().max(2.0)
+}
+
+/// The round's title and 開始 (FUN_000710c0), 30 frames each by its counts, play before the round's start line, which
+/// then starts from its frame 0. Seen live (test 96, round 3; test 98, round 2): the title is drawn on 29 updates
+/// and 開始 on 31.
+const TITLE: f32 = 60.0;
+const BEGIN: f32 = 29.0;
+
+/// Updates before the title of round `round` (0-based). A round's end empties the scene slots (FUN_000354d8), so
+/// the stage's clear colour shows alone on 2 updates before a later round's title and on 1 between 開始 and the
+/// start line (seen live, tests 96 and 98).
+/// shortcut: not in round 1, whose set-up runs the same code; no capture shows its start
+fn before_title(round: usize) -> f32 {
+    if round == 0 { 0.0 } else { 2.0 }
+}
+
+/// Updates from a round's start to its start line's frame 0.
+pub fn lead(round: usize) -> f32 {
+    before_title(round) + TITLE + if round == 0 { 0.0 } else { 1.0 }
+}
+
+/// Whether update `t` of a round's start shows the stage's clear colour alone (`before_title`).
+pub fn flat(round: usize, t: f32) -> bool {
+    let title = before_title(round);
+    t < title || (title + TITLE..lead(round)).contains(&t)
+}
+
+/// The update of a round's start the battle screen shows on again: hidden from the title on (FUN_00043398 step 3 ->
+/// FUN_000698c0), it comes back on the start line's frame 2 (step 0xE, FUN_00069790; test 98).
+/// shortcut: on frame 0 in round 1, as `before_title`
+fn hud_back(round: usize) -> f32 {
+    lead(round) + if round == 0 { 0.0 } else { 2.0 }
+}
+
+/// A round's end (FUN_00044614), in frames of the loser's line: its timer of 90 starts one update before frame 0.
+/// At 40 (state 3) the battle screen hides (FUN_000698c0) and the round card shows at once (FUN_0006a094). The line
+/// and the timer over, the card goes 2 updates later (states 7 and 0xB), as nothing was recorded for the replay
+/// offer of state 4 (the engine records none). The card's start was seen live on frame 49 (test 98); its end there
+/// came after the offer, so it is read from the code.
+/// shortcut: after a line longer than this the round ends 2 updates after the line is finished; the game waits about
+/// 4 more (read)
+pub const ROUND_END: f32 = 91.0;
+const CARD_SHOWS: f32 = 49.0;
 
 /// The subtitle's page `frames` into its line (FUN_00022320 splits, FUN_000214b0 turns the pages): the text splits
 /// at every second line break into at most 3 pages (the rest is dropped); each page but the last shows until the
 /// page counter passes `time` (line +0x0A, 12 when 0 or less). The counter runs 2 ahead of the line's scene frame
-/// (test 92). Nothing shows before `SUBTITLE_SHOWS`.
+/// (test 92). Nothing shows before the first page is ready (`subtitle_shows`).
 pub fn subtitle_page(text: &str, frames: f32, time: i16) -> &str {
-    if frames < SUBTITLE_SHOWS {
-        return "";
-    }
     let (mut pages, mut start, mut breaks) = (vec![], 0, 0);
     for (i, c) in text.char_indices() {
         if c == '\n' {
@@ -597,6 +685,9 @@ pub fn subtitle_page(text: &str, frames: f32, time: i16) -> &str {
     }
     if pages.len() < 3 && start < text.len() {
         pages.push(&text[start..]);
+    }
+    if pages.first().is_none_or(|p| frames < subtitle_shows(p)) {
+        return "";
     }
     let time = if time <= 0 { 12.0 } else { time as f32 };
     let page = ((frames + 2.0) / (time + 1.0)) as usize;
@@ -652,10 +743,21 @@ pub fn icon_anims(i: &Icon) -> Vec<(usize, f32)> {
     out
 }
 
+/// Updates before a card's frame 0 its first parts show on, over the last scene: the hand's decide on side 0's chosen
+/// card, else the icon, the row and the count (test 99). A cut-in's come with its scene: the overlay before it hides
+/// the battle screen.
+pub fn lead_in(b: &Banner) -> u32 {
+    match b.side {
+        _ if b.cut_in => 0,
+        0 if b.combo <= 1 => 4,
+        _ => 1,
+    }
+}
+
 /// The files `items` asks `anchor` about.
 pub fn anchors(v: &View) -> Vec<u32> {
-    let decide = v.banner.is_some_and(|(b, _)| b.side == 0);
-    let cards = if v.hand.is_some() || decide { CARDS } else { 0 };
+    let card = v.banner.is_some_and(|(b, _)| b.side == 0) || v.fx.out.is_some();
+    let cards = if v.hand.is_some() || card { CARDS } else { 0 };
     let race = v
         .prompt
         .as_ref()
@@ -671,6 +773,25 @@ pub fn anchors(v: &View) -> Vec<u32> {
 /// icon sits on its anim 0's root, the card text on the front card's node).
 pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]) -> Vec<Item> {
     let mut out = vec![];
+    // the round card alone (FUN_0007168c), its anims playing from frame 0: frame 1 on its first update (test 98)
+    // shortcut: a side 1 played by hand would show 貳 (anim 1); the engine's side 1 is always a CPU
+    if let Some((round, winner, t)) = v.ended.filter(|e| e.2 >= CARD_SHOWS) {
+        for anim in [2 * winner, 3, 6 + round.min(2)] {
+            out.push(item(ROUND_CARD, anim, t.floor() - CARD_SHOWS + 1.0));
+        }
+        return out;
+    }
+    if let Some((round, t)) = v.round.filter(|&(round, t)| t < hud_back(round)) {
+        // FUN_000710c0 (story battles): the round's title, then 開始 from `BEGIN`, over the letterbox; shown,
+        // not played, so each stays on frame 0 (FUN_00070e94). A free battle opens with "×" first (not reachable here)
+        let t = t - before_title(round);
+        if (0.0..TITLE).contains(&t) {
+            let anim = if t < BEGIN { round.min(2) + 1 } else { 4 };
+            out.push(item(ROUND, anim, 0.0));
+            out.push(item(ROUND, 5, 0.0));
+        }
+        return out;
+    }
     // FUN_00073d4c: a ring per half; at 1000 the full glow loops and the player's label gives way to the △ glow
     for (side, &g) in v.meters.gauge.iter().enumerate() {
         let base = 3 * side;
@@ -711,9 +832,16 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     // held: the ones digit 壹..玖 (anims 16–24) or, at exactly 10, a red 拾 (anim 5); a white 拾 (anim 25) from 11;
     // small digits below (anim 14 the ones, anim 15 the tens, held frames). The other side's sit 300 to the right.
     // The screen's border glow (anim 2, never moved) fades in over 0–9 from each play (FUN_0006f39c; FUN_0006ba64
-    // restarts it at 0 through FUN_0002b568), then pulses over 10–19 in a loop (FUN_0006eef4).
-    // shortcut: the border's play out (20–29, after the combo), and counts past 19, are not drawn
-    if let Some((b, t)) = v.banner.filter(|(b, _)| (1..20).contains(&b.combo)) {
+    // restarts it at 0 through FUN_0002b568), then pulses over 10–19 in a loop (FUN_0006eef4). The battle starts all
+    // of it on the update before the scene, on frame 1, so it is on 2 at the scene's frame 0 (test 99). Once the combo
+    // is over the count goes and the border plays out over 20–29 (FUN_0006f3f0), again from its second frame.
+    // shortcut: counts past 19 are not drawn
+    let ended = |t: f32| t >= 0.0 && v.fx.out.is_some();
+    if let Some((_, x)) = v.fx.out.filter(|o| o.1 < 10.0) {
+        out.push(item(BAR, 2, 20.0 + x));
+    }
+    if let Some((b, t)) = v.banner.filter(|&(b, t)| (1..20).contains(&b.combo) && t >= -1.0 && !ended(t)) {
+        let t = t + 2.0;
         let glow = if t < 10.0 {
             t
         } else {
@@ -748,8 +876,9 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     // turn; its frame is its opacity.
     // ← and → (events 2 and 1 in state 0xC, FUN_00078278) turn the hand for 4 updates (states 1 and 2): anim 0
     // plays 41–44 or 31–34, moving every card's node one place back or forward, and that side's arrow plays from
-    // frame 10 (10–13 show) until the turn's end puts it back on 0 (FUN_0007597c). The old front card's icon fades out (its frames 20–25, FUN_00079728), and the texts cross-fade: the
-    // new front card's, on node 4 or 2, comes in by 32 / 255 an update while the old one's, on node 3, goes
+    // frame 10 (10–13 show) until the turn's end puts it back on 0 (FUN_0007597c). The old front card's icon fades
+    // out (its frames 20–25, FUN_00079728), and the texts cross-fade: the new front card's, on node 4 or 2, comes in
+    // by 32 / 255 an update while the old one's, on node 3, goes
     // (+0x48, FUN_0007577c, FUN_00075444, FUN_00079134). Then the hand idles again, its loop restarted on frame 10
     // (FUN_00074c54, FUN_00074d9c), and the new front card's icon fades in (frames 0–5, FUN_00079554). Logged once
     // per update (test 95).
@@ -806,15 +935,18 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             None => out.push(text(0, 3, 1.0)),
         }
     }
-    // FUN_00075f50: the matchup banner, each part played once from the card and held on its last frame (faded
-    // out). Side 1's: the type icon (anim 14 + 6 × type, frames 0–48), 属性 (54) with ○ / ✕ / △ (55–57) and 相性
-    // (58) with above / below 100 (59 / 60), frames 0–54; at exactly 100 相性 is hidden. Side 0's are the same
-    // parts on the left: icon 13 + 6 × type and anims 46–52 (FUN_0007689c / FUN_00077b08).
+    // FUN_00075f50: the matchup banner, each part played once from the card, then hidden on the update after its last
+    // frame, but side 1's icon, which holds it (tests 94 and 99). Side 1's parts start on the update before the scene,
+    // so they are on frame 2 at its frame 0 (test 99). Side 1's: the type icon (anim 14 + 6 × type, frames 0–48),
+    // 属性 (54) with ○ / ✕ / △ (55–57) and 相性 (58) with above / below 100 (59 / 60), frames 0–54; at exactly 100
+    // 相性 is hidden. Side 0's are the same parts on the left: icon 13 + 6 × type and anims 46–52
+    // (FUN_0007689c / FUN_00077b08).
     // Side 0's icon flies in from the hand over its frames 0–9 (FUN_000751b8) and plays on over 10–64, which
     // starts the other parts: the fly-in on scene frame 27 and 属性 on 37, logged once per update (test 94).
-    // shortcut: a combo's next line starts side 0's parts through event 5 (FUN_0007689c), not checked live; it is
-    // timed as a card here
+    // A combo's later lines have no decide: event 6 (FUN_00078958) starts the fly-in on the update before the scene,
+    // so everything comes 28 frames sooner (test 99).
     const SIDE0_FLY: f32 = 27.0;
+    let fly = |b: &Banner, t: f32| t - if b.combo > 1 { -1.0 } else { SIDE0_FLY };
     // What waits: once side 0 chooses a card (FUN_00078278, event 4) the hand plays its decide, anim 0 frames
     // 120–150, with the 決 emblem (anim 62) on the chosen card's node (FUN_00079134), and keeps the front card, its
     // text and type icon. The card's scene starts 4 frames in, so the decide ends on scene frame 26 (FUN_000750b8)
@@ -822,10 +954,11 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     // logged). The game then holds the close's end frame, 255; by frame 254 the cards are off screen at alpha 0.04
     // (drawn from ID13711).
     // shortcut: the engine stops drawing the hand from scene frame 40 instead of holding frame 255
-    // shortcut: a combo's lines and the other choices (+0x40 = 3: frames 20–25) are not drawn so, not checked live
+    // A combo's starter plays the same (test 99).
+    // shortcut: a cut-in and the other choices (+0x40 = 3: frames 20–25) are not drawn so, not checked live
     if let Some((b, t)) = v
         .banner
-        .filter(|(b, _)| b.side == 0 && b.combo == 0 && !b.cut_in)
+        .filter(|(b, _)| b.side == 0 && b.combo <= 1 && !b.cut_in)
     {
         let f = if t < SIDE0_FLY {
             (124.0 + t).min(150.0)
@@ -856,22 +989,61 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             }
         }
     }
-    let banner = v.banner.and_then(|(b, t)| match b.side {
-        0 => (t >= SIDE0_FLY).then_some((b, t - SIDE0_FLY)),
-        _ => Some((b, t)),
+    // A combo's cards wait at the hand's place, in their own frame (anim 9, the text on its node 0x21,
+    // FUN_0007569c) with their type icon (15 + 6 × type). The next one comes in over frames 0–5 with event 5
+    // (FUN_00077b08, FUN_00076e34): on scene frame 28 of the starter, or on 4 of a later line, once the played
+    // one's frame is out (20–25, from the update before the scene). Then the frame loops 5–20 and the icon holds.
+    // After a missed sequence it stays to the scene's end, then leaves with its icon over 20–25 before the next turn
+    // (event 6 with +0x74 = 0, test 99).
+    let mut combo_card = |which: usize, frame: f32, icon: Option<(i16, f32)>| {
+        out.push(item(CARDS, 9, frame));
+        if let Some((k @ 0..=2, f)) = icon {
+            out.push(item(CARDS, 15 + 6 * k as usize, f));
+        }
+        let [x, y] = anchor(CARDS, 9, frame, Some(0x21));
+        out.push(Item {
+            at: [x, y - 100.0],
+            ..item(CARD_TEXT, which, 1.0)
+        });
+    };
+    if let Some((b, x)) = v.fx.out.filter(|(b, x)| b.side == 0 && *x < 6.0)
+        && let Some((kind, _)) = b.next
+    {
+        combo_card(1, 20.0 + x, Some((kind, 20.0 + x)));
+    }
+    if let Some((b, t)) = v.banner.filter(|&(b, t)| b.side == 0 && b.combo > 0 && !ended(t)) {
+        if b.combo > 1 && t < 4.0 {
+            combo_card(0, 21.0 + t, None);
+        }
+        let shown = t - if b.combo > 1 { 4.0 } else { 28.0 };
+        if let Some((kind, _)) = b.next.filter(|_| shown >= 0.0) {
+            let frame = if shown < 5.0 {
+                shown
+            } else {
+                looped(shown - 5.0, 5.0, 20.0)
+            };
+            combo_card(1, frame, Some((kind, shown.min(5.0))));
+        }
+    }
+    let banner = v.banner.map(|(b, t)| match b.side {
+        0 => (b, fly(&b, t)),
+        _ => (b, t + 2.0),
     });
-    if let Some((b, t)) = banner {
+    // side 0's last card plays on beside side 1's (test 99) and through the scenes without one
+    let last = (v.fx.card.filter(|_| !v.banner.is_some_and(|(b, _)| b.side == 0))).map(|(b, t)| (b, fly(&b, t)));
+    for (b, t) in [last, banner].into_iter().flatten().filter(|c| c.1 >= 0.0) {
         // FUN_0006ba64's end frame is exclusive
-        let (icon, end, parts, base) = if b.side == 0 {
+        let (icon, end, f, base) = if b.side == 0 {
             (13, 64.0, t - 10.0, 46)
         } else {
             (14, 48.0, t, 54)
         };
-        if let Ok(k @ 0..=2) = usize::try_from(b.kind) {
+        if let Ok(k @ 0..=2) = usize::try_from(b.kind)
+            && (b.side == 1 || t < end + 1.0)
+        {
             out.push(item(CARDS, icon + 6 * k, t.min(end)));
         }
-        if parts >= 0.0 {
-            let f = parts.min(54.0);
+        if (0.0..55.0).contains(&f) {
             out.push(item(CARDS, base, f));
             out.push(item(CARDS, base + 1 + b.matchup.min(2), f));
             if b.pct != 100 {
@@ -915,13 +1087,6 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         carried.sort_by_key(|i| i.anim);
         out.extend(carried);
     }
-    // FUN_000710c0 (story battles): the round's title for 30 frames, then 開始 for 30, over the letterbox; shown,
-    // not played, so each stays on frame 0 (FUN_00070e94). A free battle opens with "×" first (not reachable here)
-    if let Some((round, t)) = v.round.filter(|r| r.1 < TITLE) {
-        let anim = if t < 30.0 { round.min(2) + 1 } else { 4 };
-        out.push(item(ROUND, anim, 0.0));
-        out.push(item(ROUND, 5, 0.0));
-    }
     out
 }
 
@@ -939,8 +1104,8 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
 /// □ 25–48). Button k is i = 3 − n + k: landed, its icon (27 + i) gives way to 32 + i and 37 + i; missed, 42 + i
 /// shows (FUN_00071e50). 15 frames after the last button or the miss, 成功 (47) or 失敗 (48) plays over frames
 /// 0–34 while the slots play out (40–49) and the icons hide (FUN_000727ec); then all of it hides.
-/// shortcut: the prompt shows from the scene's first frame; the game starts it on the previous scene's last frame
-/// (test 55), one update earlier
+/// shortcut: the prompt shows from the scene's first frame; the game starts it one update earlier, on the previous
+/// scene's last frame (tests 55 and 99)
 fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
     let mut out = vec![];
     let mut push = |anim: usize, frame: f32, x: f32| {
@@ -953,40 +1118,42 @@ fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
         Input::Press(press) => {
             let (due, key, wide) = (press.frame as f32, press.key() as usize, press.wide());
             let decided = p.hits.first().or(p.miss.as_ref()).copied();
+            // the battle sets each of these, so each first shows its frame 1 (test 99)
             let gone = match (wide, decided) {
                 (false, Some(d)) => d,
                 _ => press.end() as f32,
             };
             if t < gone && t >= due - 39.0 {
-                push([6, 4, 5, 7, 8, 9, 10][key], t - (due - 39.0), 0.0);
+                push([6, 4, 5, 7, 8, 9, 10][key], t - (due - 40.0), 0.0);
                 push(
                     match key {
                         4 | 5 => 12,
                         6 => 13,
                         _ => 11,
                     },
-                    t - (due - 39.0),
+                    t - (due - 40.0),
                     0.0,
                 );
             }
             if t < gone && t >= due - 22.0 {
                 for a in if wide { &[21][..] } else { &[14, 15] } {
-                    push(*a, t - (due - 22.0), 0.0);
+                    push(*a, t - (due - 23.0), 0.0);
                 }
             }
             for &h in p.hits.iter().filter(|&&h| t >= h) {
                 let (anim, len) = if wide { (20, 22.0) } else { (19, 52.0) };
                 if t < h + len {
-                    push(anim, t - h, 0.0);
+                    push(anim, t - h + 1.0, 0.0);
                 }
-                if t < h + 3.0 {
+                // its count of 3 (FUN_0007276c) goes down once before the first drawn frame: 2 frames show
+                if t < h + 2.0 {
                     push(
                         match key {
                             4 | 5 => 17,
                             6 => 18,
                             _ => 16,
                         },
-                        t - h,
+                        t - h + 1.0,
                         0.0,
                     );
                 }
@@ -995,20 +1162,23 @@ fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
         Input::Sequence(buttons) => {
             let n = buttons.len().clamp(2, 5) - 2;
             let x = [-90.0, -60.0, -30.0, 0.0][n];
+            // like a press, all of it first shows its frame 1; the slots and icons do so on the update before the
+            // scene, so they are on 2 at its frame 0 (test 99)
             let close = p
                 .result()
                 .map(|_| p.miss.or(p.hits.last().copied()).unwrap() + 15.0);
             let after = close.map_or(-1.0, |c| t - c);
-            if after >= 35.0 {
+            // the result's frames 1–34, then all of it hides; its slots are gone after 49 (test 99)
+            if after >= 34.0 {
                 return out;
             }
-            for a in 22..=23 + n {
+            for a in (22..=23 + n).filter(|_| after < 9.0) {
                 push(
                     a,
                     if after < 0.0 {
-                        t.min(38.0)
+                        (t + 2.0).min(38.0)
                     } else {
-                        (40.0 + after).min(49.0)
+                        41.0 + after
                     },
                     x,
                 );
@@ -1017,27 +1187,30 @@ fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
                 let i = 3 - n + k;
                 if after < 0.0 && p.hits.get(k).is_none_or(|&h| t < h) {
                     let s = [50.0, 0.0, 75.0, 25.0][b as usize & 3];
-                    push(27 + i, (s + t).min(s + 23.0), x);
+                    push(27 + i, (s + t + 2.0).min(s + 23.0), x);
                 }
                 if let Some(&h) = p.hits.get(k).filter(|&&h| t >= h) {
-                    push(32 + i, t - h, x);
-                    push(37 + i, t - h, x);
+                    push(32 + i, t - h + 1.0, x);
+                    push(37 + i, t - h + 1.0, x);
                 }
             }
             if let Some(m) = p.miss.filter(|&m| t >= m) {
-                push(42 + 3 - n + p.hits.len(), t - m, x);
+                push(42 + 3 - n + p.hits.len(), t - m + 1.0, x);
             }
             if after >= 0.0 {
-                push(if p.miss.is_some() { 48 } else { 47 }, after.min(34.0), 0.0);
+                push(if p.miss.is_some() { 48 } else { 47 }, after + 1.0, 0.0);
             }
         }
-        // FUN_00072370 / FUN_0007319c: the start (0x33 at once, 0x36 and 0x37 from 30, 0x38 from 60, 0x39 from
-        // 120, test 69), then the 12 prompts (anims 0x3E–0x49) and the timer (0x3A, frame = the race's frame); the
-        // next prompt loops its button's lit frames, the others show its unlit ones, a made one plays frames 40–49
-        // (FUN_00072418). The result (FUN_000724b8, given 1 for the winner by FUN_00039854) hides 0x38–0x3A and
-        // shows 0x34 for a win, 0x35 with the prompts playing frames 50–80 (壊) for a loss, for `RACE_RESULT`
-        // frames; then the widget is done.
-        // The widget starts at its scene's end (`Input::race_intro`).
+        // FUN_00072370 / FUN_0007319c: the start (0x33 at once, 0x36 and 0x37 from 29, 0x38 from 59, 0x39 from
+        // 119, tests 69 and 99), then the 12 prompts (anims 0x3E–0x49) and the timer (0x3A, frame = the race's
+        // frame); the first prompt loops its button's 4 lit frames until it is made, the others their unlit ones,
+        // and a made one plays frames 40–48 (FUN_00072418). They show a frame before the first press counts (test
+        // 99). The result (FUN_000724b8, given 1 for the winner by FUN_00039854) hides 0x38–0x3A and shows 0x34 for a
+        // win, 0x35 with the prompts playing frames 50–79 (壊) for a loss, for `RACE_RESULT` frames; then the widget
+        // is done.
+        // The widget starts at its scene's end (`Input::race_intro`). What the battle sets (a made prompt, the result)
+        // has stepped once by its first drawn frame, so it starts at its frame 1; what the widget sets itself starts
+        // at frame 0 (test 99).
         Input::Race { prompts, start, .. } => {
             let intro = p.input.race_intro().unwrap() as f32;
             let decided = p.race_decided();
@@ -1047,29 +1220,28 @@ fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
                 return out;
             }
             push(0x33, w, 0.0);
-            for (anim, from) in [(0x36, 30.0), (0x37, 30.0), (0x38, 60.0), (0x39, 120.0)] {
+            for (anim, from) in [(0x36, 29.0), (0x37, 29.0), (0x38, 59.0), (0x39, 119.0)] {
                 if w >= from && (anim < 0x38 || after.is_none()) {
                     push(anim, w - from, 0.0);
                 }
             }
-            if t < intro {
+            let shown = t - (intro - 1.0);
+            if shown < 0.0 {
                 return out;
             }
             let won = after.and(p.result());
             match (after, won) {
-                (Some(a), Some(true)) => push(0x34, a, 0.0),
-                (Some(a), _) => push(0x35, a, 0.0),
-                (None, _) => push(0x3A, (t - intro).min(crate::battle::RACE as f32), 0.0),
+                (Some(a), Some(true)) => push(0x34, a + 1.0, 0.0),
+                (Some(a), _) => push(0x35, a + 1.0, 0.0),
+                (None, _) => push(0x3A, shown.min(crate::battle::RACE as f32 - 1.0), 0.0),
             }
             for (k, &b) in prompts.iter().enumerate() {
                 let (lit, unlit) =
                     [(25.0, 20.0), (5.0, 0.0), (35.0, 30.0), (15.0, 10.0)][b as usize & 3];
                 let frame = match p.hits.get(k).filter(|&&h| t >= h) {
-                    _ if won == Some(false) => 50.0 + after.unwrap().min(30.0),
-                    Some(&h) => 40.0 + (t - h).min(9.0),
-                    None if k == p.hits.iter().filter(|&&h| t >= h).count() => {
-                        lit + (t % 5.0).floor()
-                    }
+                    _ if won == Some(false) => (51.0 + after.unwrap()).min(79.0),
+                    Some(&h) => (41.0 + t - h).min(48.0),
+                    None if k == 0 => looped(shown, lit, lit + 4.0),
                     None => unlit,
                 };
                 push(0x3E + k, frame, 0.0);
@@ -1092,7 +1264,7 @@ fn race_markers(
         return vec![];
     };
     let intro = intro as f32;
-    if t < intro || p.race_decided().is_some_and(|d| t >= d) {
+    if t < intro - 1.0 || p.race_decided().is_some_and(|d| t >= d) {
         return vec![];
     }
     let cpu: Vec<f32> = rival.iter().map(|&r| intro + r as f32).collect();
@@ -1108,7 +1280,12 @@ fn race_markers(
                     .map_or(0.0, |i| i.frame);
                 Item {
                     at: anchor(PROMPT, 0x3E + n, prompt, Some(0x124 + n as u32)),
-                    ..item(PROMPT, anim, t - made.last().copied().unwrap_or(intro))
+                    ..item(
+                        PROMPT,
+                        anim,
+                        // a press moves the marker to its frame 1, as above
+                        t + 1.0 - made.last().copied().unwrap_or(intro),
+                    )
                 }
             })
         })
@@ -1120,7 +1297,7 @@ mod tests {
     use super::*;
 
     /// A race (test 69): presses count from the end of the widget's 153-frame start, and the result shows for 45
-    /// frames after the race is decided.
+    /// frames after the race is decided. The prompts show a frame earlier, only the first one lit (test 99).
     #[test]
     fn race_intro_and_result() {
         use crate::battle::RACE_INTRO;
@@ -1137,9 +1314,13 @@ mod tests {
         assert_eq!(p.hits[0], intro);
         assert_eq!(p.result(), Some(true));
         // the engine's side 0 makes its 12th on race frame 33
-        assert_eq!(p.race_over(), Some(intro + 33.0 + 45.0));
+        assert_eq!(p.race_over(), Some(intro + 33.0 + 45.0 + 1.0));
         let s = p.sounds();
-        for tone in [(intro, 0x1F), (intro + 30.0, 0x1F), (intro + 33.0, 10)] {
+        for tone in [
+            (intro - 1.0, 0x1F),
+            (intro + 30.0, 0x1F),
+            (intro + 33.0, 10),
+        ] {
             assert!(s.contains(&tone), "{tone:?} in {s:?}");
         }
         assert!(
@@ -1162,6 +1343,22 @@ mod tests {
         assert_eq!(p.wrong, [intro], "L is not a wrong button");
         assert!(p.sounds().contains(&(intro, 0x19)));
         assert!(prompt_items(&p, 49.0).is_empty());
+        // button 1: lit 5–8, unlit 0, made 40–48; the timer runs with the prompts
+        let frame = |t: f32, anim: usize| {
+            let i = prompt_items(&p, t).into_iter().find(|i| i.anim == anim);
+            i.map(|i| i.frame)
+        };
+        assert_eq!(frame(intro - 2.0, 0x3E), None);
+        assert_eq!(frame(intro - 1.0, 0x3E), Some(5.0));
+        assert_eq!(frame(intro - 1.0, 0x3A), Some(0.0));
+        assert_eq!(frame(intro, 0x3E), Some(6.0));
+        assert_eq!(frame(intro + 1.0, 0x3E), Some(41.0));
+        assert_eq!(frame(intro + 20.0, 0x3E), Some(48.0));
+        assert_eq!(
+            frame(intro + 20.0, 0x3F),
+            Some(0.0),
+            "the next prompt is not lit"
+        );
         // side 0 made 1: its marker on prompt 1; the CPU none: on prompt 0
         let at =
             |_: u32, anim: usize, _: f32, node: Option<u32>| [anim as f32, node.unwrap() as f32];
@@ -1222,6 +1419,10 @@ mod tests {
             None,
         );
         assert_eq!(steps(&mut s, 60), [(1, 28), (31, 28)]);
+        // a later round's title comes 2 updates in
+        let mut later = s.clone();
+        later.set(Meters::default(), true, None);
+        assert_eq!(steps(&mut later, 63), [(3, 28), (33, 28)]);
         // side 1's gauge rises 990 -> 1000 and fills; then its card pushes 350 against side 0 when the bar starts
         // moving, its gauge emptied
         let card = |side, combo| Banner {
@@ -1230,7 +1431,7 @@ mod tests {
             matchup: 2,
             pct: 100,
             combo,
-            next: combo == 2,
+            next: (combo == 2).then_some((0, 0)),
             cut_in: false,
         };
         s.set(
@@ -1274,7 +1475,7 @@ mod tests {
         );
         assert_eq!(s.tones(), [23]);
         assert_eq!(steps(&mut s, 40), [(29, 13)]);
-        // a card cut on its frame 52: 割込's 0x1A on its frame 46, with anim 49 from frame 0
+        // a card cut on its frame 52: 割込's 0x1A on its frame 46, with anim 49 from frame 1 (test 99)
         s.set(
             Meters {
                 bar: -250,
@@ -1289,7 +1490,7 @@ mod tests {
             .into_iter()
             .filter(|t| t.1 == 0x1A)
             .collect();
-        assert_eq!((at, s.fx().cut), (vec![(46, 0x1A)], Some(5.0)));
+        assert_eq!((at, s.fx().cut), (vec![(46, 0x1A)], Some(6.0)));
         assert_eq!(push_tones(0, 0), Vec::<i32>::new());
         assert_eq!(push_tones(299, 1), [13]);
         assert_eq!(push_tones(-299, 1), [17]);
@@ -1335,9 +1536,9 @@ mod tests {
     #[test]
     fn subtitle_pages() {
         let t = "a\nb\nc\nd\ne";
-        // hidden until frame 5; the counter (frame + 2) must pass the page time
-        assert_eq!(subtitle_page(t, 4.0, 20), "");
-        assert_eq!(subtitle_page(t, 5.0, 20), "a\nb");
+        // hidden until the font is ready; the counter (frame + 2) must pass the page time
+        assert_eq!(subtitle_page(t, 1.0, 20), "");
+        assert_eq!(subtitle_page(t, 2.0, 20), "a\nb");
         assert_eq!(subtitle_page(t, 18.0, 20), "a\nb");
         assert_eq!(subtitle_page(t, 19.0, 20), "c\nd");
         assert_eq!(subtitle_page(t, 500.0, 20), "e");
@@ -1349,6 +1550,23 @@ mod tests {
         // past three pages the text is dropped
         assert_eq!(subtitle_page("1\n2\n3\n4\n5\n6\n7", 500.0, 1), "5\n6");
         assert_eq!(subtitle_page("", 20.0, 1), "");
+        // logged live (test 99): 1, 1, 2, 4 and 9 runs
+        for (text, frame) in [
+            ("きみを更生させてみせます", 3.0),
+            ("あー、やだやだ　汚らわしい汚らわしい", 4.0),
+            ("いくらなんでも失礼過ぎるだろうが！", 5.0),
+            (
+                "お前、僕をそんなレベルのマニアックな変態だと\n思ってたのか！？",
+                9.0,
+            ),
+            (
+                "いや、違う違う違う！　自分のマニア度を不当に低\n\
+                 く評価されていることに対して怒ったわけじゃない！",
+                15.0,
+            ),
+        ] {
+            assert_eq!(subtitle_shows(text), frame, "{text}");
+        }
     }
 
     #[test]
@@ -1366,7 +1584,7 @@ mod tests {
             matchup: 0,
             pct: 100,
             combo: 0,
-            next: false,
+            next: None,
             cut_in: false,
         };
         let mut s = Shown::default();
@@ -1381,6 +1599,7 @@ mod tests {
                 hand: None,
                 subtitle: false,
                 round: None,
+                ended: None,
                 banner: b.map(|b| (b, t)),
                 prompt: None,
                 carried: None,
@@ -1420,6 +1639,15 @@ mod tests {
             cards(&s, Some(card(0, 0)), 40.0),
             [(13, 13.0), (46, 3.0), (47, 3.0), (26, 48.0)]
         );
+        // side 0's icon and row are gone on the update after their last frames, 64 and 54
+        assert_eq!(cards(&s, Some(card(0, 0)), 91.0)[0], (13, 64.0));
+        assert_eq!(cards(&s, Some(card(0, 0)), 92.0), [(26, 48.0)]);
+        // side 1's are on frame 2 at the scene's start; its row goes on frame 53 and its icon stays
+        assert_eq!(
+            cards(&s, Some(card(1, 2)), 0.0),
+            [(26, 2.0), (54, 2.0), (55, 2.0)]
+        );
+        assert_eq!(cards(&s, Some(card(1, 2)), 53.0), [(26, 48.0)]);
         // a scene with no card (a reply, the choice) shows only the held icon
         assert_eq!(cards(&s, None, 5.0), [(26, 48.0)]);
         // side 1 playing no card drops it (FUN_00075f50, test 96); side 0 playing none keeps it
@@ -1444,6 +1672,7 @@ mod tests {
             hand: None,
             subtitle: false,
             round: None,
+            ended: None,
             banner: Some((
                 Banner {
                     side: 0,
@@ -1451,7 +1680,7 @@ mod tests {
                     matchup: 0,
                     pct: 100,
                     combo,
-                    next: false,
+                    next: None,
                     cut_in,
                 },
                 t,
@@ -1471,10 +1700,32 @@ mod tests {
         assert_eq!(at(&v(0, false, 2.0), CARD_TEXT, 0), Some([1126.0, -100.0]));
         assert_eq!(at(&v(0, false, 2.0), CARDS, 62), Some([1126.0, 0.0]));
         assert_eq!(at(&v(0, false, 30.0), CARD_TEXT, 0), Some([3244.0, -100.0]));
-        // gone from scene frame 40, and not drawn for a combo's lines or a cut-in card
+        // gone from scene frame 40, and not drawn for a cut-in card; a combo's starter plays the same (test 99)
         assert_eq!(at(&v(0, false, 40.0), CARD_TEXT, 0), None);
-        assert_eq!(at(&v(1, false, 2.0), CARD_TEXT, 0), None);
+        assert_eq!(at(&v(1, false, 2.0), CARD_TEXT, 0), Some([1126.0, -100.0]));
         assert_eq!(at(&v(0, true, 2.0), CARDS, 0), None);
+        // a combo's later line: no decide, its card leaves the hand's place (anim 9 from 21, text on node 0x21) and
+        // its icon flies in from frame 1
+        assert_eq!(at(&v(2, false, 2.0), CARDS, 0), None);
+        assert_eq!(at(&v(2, false, 2.0), CARD_TEXT, 0), Some([33023.0, -100.0]));
+        assert_eq!(at(&v(2, false, 4.0), CARD_TEXT, 0), None);
+        let anim = |v: &View, anim| {
+            let it = items(v, |_, _, _, _| [0.0; 2]);
+            it.iter()
+                .find(|i| i.file == CARDS && i.anim == anim)
+                .map(|i| i.frame)
+        };
+        assert_eq!(anim(&v(2, false, 2.0), 19), Some(3.0));
+        // the next card (紙) waits there: from frame 28 of the starter, from 4 of a later line; its frame loops
+        let next = |combo, t| {
+            let mut v = v(combo, false, t);
+            v.banner.as_mut().unwrap().0.next = Some((2, 500));
+            [anim(&v, 9), anim(&v, 27)]
+        };
+        assert_eq!(next(1, 27.0), [None, None]);
+        assert_eq!(next(1, 30.0), [Some(2.0), Some(2.0)]);
+        assert_eq!(next(2, 4.0), [Some(0.0), Some(0.0)]);
+        assert_eq!(next(2, 24.0), [Some(5.0), Some(5.0)]);
     }
 
     #[test]
@@ -1485,7 +1736,7 @@ mod tests {
             matchup: 2,
             pct: 100,
             combo,
-            next: false,
+            next: None,
             cut_in: false,
         };
         let m = |bar, g0| Meters {
@@ -1544,6 +1795,7 @@ mod tests {
             hand: None,
             subtitle: false,
             round: None,
+            ended: None,
             banner: None,
             prompt: None,
             carried,
@@ -1556,7 +1808,7 @@ mod tests {
                 .map(|i| (i.anim, i.frame))
                 .collect()
         };
-        // ○ due on 240, landed on 238: its scene ends on 240; the hit and the flash's last frame go on
+        // ○ due on 240, landed on 238: its scene ends on 240; the flash's last frame and the hit go on
         let mut p = Prompt::new(Input::Press(Press {
             button: 1,
             frame: 240,
@@ -1565,14 +1817,14 @@ mod tests {
         }));
         p.key(1, 238.0);
         assert_eq!(
-            prompt_anims(&view(Some((p.clone(), 240.0)))),
+            prompt_anims(&view(Some((p.clone(), 239.0)))),
             [(16, 2.0), (19, 2.0)]
         );
-        assert_eq!(prompt_anims(&view(Some((p, 241.0)))), [(19, 3.0)]);
+        assert_eq!(prompt_anims(&view(Some((p, 240.0)))), [(19, 3.0)]);
         // a missed sequence: 失敗 (48) goes on, its slots playing out (22, 23) do not
         let mut s = Prompt::new(Input::Sequence(vec![1, 2, 0]));
         s.key(3, 9.0);
-        assert_eq!(prompt_anims(&view(Some((s, 30.0)))), [(48, 6.0)]);
+        assert_eq!(prompt_anims(&view(Some((s, 30.0)))), [(48, 7.0)]);
     }
 
     #[test]
@@ -1585,6 +1837,7 @@ mod tests {
             hand: None,
             subtitle: false,
             round: None,
+            ended: None,
             banner: None,
             prompt: None,
             carried: None,
@@ -1621,6 +1874,7 @@ mod tests {
             hand: None,
             subtitle: false,
             round: None,
+            ended: None,
             banner: None,
             prompt: None,
             carried: None,
@@ -1629,19 +1883,135 @@ mod tests {
         let it = items(&view, |_, _, _, _| [0.0; 2]);
         assert!(it.contains(&item(GAUGES, 15, 5.0)));
         assert!(!it.iter().any(|i| i.file == GAUGES && i.anim == 14));
-        // a new round plays it again from the title's end; its special's start plays it again
+        // a new round plays it again: its frame 1 on the start line's frame 2, with the HUD; its special's start plays
+        // it again
         s.set(Meters::default(), true, None);
-        assert_eq!(s.fx.used, [None, Some(-TITLE)]);
-        view.fx = s.fx;
-        let it = items(&view, |_, _, _, _| [0.0; 2]);
-        assert!(!it.iter().any(|i| i.file == GAUGES && i.anim == 15));
-        for _ in 0..TITLE as usize {
+        for t in 0..=65 {
             s.step();
+            (view.fx, view.round) = (s.fx, Some((1, t as f32)));
+            let it = items(&view, |_, _, _, _| [0.0; 2]);
+            assert_eq!(it.iter().any(|i| i.file == GAUGES), t == 65);
+            assert_eq!(it.contains(&item(GAUGES, 15, 1.0)), t == 65);
         }
-        view.fx = s.fx;
-        assert!(items(&view, |_, _, _, _| [0.0; 2]).contains(&item(GAUGES, 15, 0.0)));
         s.mark(1);
         assert_eq!(s.fx.used, [None, Some(0.0)]);
+    }
+
+    /// A view of a scene with nothing in play.
+    fn view() -> View {
+        View {
+            fx: Default::default(),
+            meters: Meters::default(),
+            under: [0; 2],
+            chr: 0,
+            hand: None,
+            subtitle: false,
+            round: None,
+            ended: None,
+            banner: None,
+            prompt: None,
+            carried: None,
+            t: 0.0,
+        }
+    }
+
+    #[test]
+    fn combo_ends_and_card_plays_on() {
+        let card = |side, combo, next| Banner {
+            side,
+            kind: 0,
+            matchup: 0,
+            pct: 100,
+            combo,
+            next,
+            cut_in: false,
+        };
+        // a chosen card's decide starts 4 updates early, a combo's next line and side 1's card 1
+        assert_eq!([(0, 0), (0, 1), (0, 2), (1, 0)].map(|(s, c)| lead_in(&card(s, c, None))), [4, 4, 1, 1]);
+        assert_eq!(lead_in(&Banner { cut_in: true, ..card(1, 0, None) }), 0);
+        // test 99, run e1: the count goes at once, the waiting card after 5 updates, the border after 9
+        let line = card(0, 1, Some((1, 100)));
+        let mut s = Shown::default();
+        s.set(Meters::default(), false, Some(&line));
+        for _ in 0..60 {
+            s.step();
+        }
+        s.end_combo(&line);
+        let mut counts = [0; 3];
+        for i in 0..20 {
+            s.step();
+            let v = View { fx: s.fx(), banner: Some((line, 60.0 + i as f32)), ..view() };
+            let it = items(&v, |_, _, _, _| [0.0; 2]);
+            for (n, (file, anim)) in counts.iter_mut().zip([(BAR, 4), (CARDS, 9), (BAR, 2)]) {
+                *n += it.iter().any(|i| (i.file, i.anim) == (file, anim)) as i32;
+            }
+        }
+        assert_eq!(counts, [0, 5, 9]);
+        // the starter's count shows 1 update early, its decide 4
+        let early = |t| {
+            let it = items(&View { banner: Some((line, t)), ..view() }, |_, _, _, _| [0.0; 2]);
+            [(BAR, 4), (CARDS, 0)].map(|p| it.iter().any(|i| (i.file, i.anim) == p))
+        };
+        assert_eq!([-4.0, -2.0, -1.0].map(early), [[false, true], [false, true], [true; 2]]);
+        // side 0's icon plays on through side 1's scene: 27 + 65 updates from its own card's frame 0
+        s = Shown::default();
+        s.set(Meters::default(), false, Some(&card(0, 0, None)));
+        for _ in 0..80 {
+            s.step();
+        }
+        s.set(Meters::default(), false, None);
+        let shows = (0..40).filter(|_| {
+            s.step();
+            let v = View { fx: s.fx(), ..view() };
+            items(&v, |_, _, _, _| [0.0; 2]).iter().any(|i| (i.file, i.anim) == (CARDS, 13))
+        });
+        assert_eq!(shows.count(), 92 - 80);
+    }
+
+    /// Test 98: round 2's clear colour alone on updates 0, 1 and 62, its title from 2 and 開始 from 31, the HUD back
+    /// 2 updates after the start line's frame 0 (63); round 1 has its title from 0 and its line and HUD from 60. A
+    /// round's end keeps the HUD to the loser's line's frame 48, then shows the card alone.
+    #[test]
+    fn round_start_and_end() {
+        let mut view = View {
+            fx: Default::default(),
+            meters: Meters::default(),
+            under: [0; 2],
+            chr: 0,
+            hand: None,
+            subtitle: false,
+            round: None,
+            ended: None,
+            banner: None,
+            prompt: None,
+            carried: None,
+            t: 0.0,
+        };
+        let mut shows = |round, ended| {
+            (view.round, view.ended) = (round, ended);
+            let it = items(&view, |_, _, _, _| [0.0; 2]);
+            (it.len(), it.first().map(|i| (i.file, i.anim, i.frame)))
+        };
+        assert_eq!((0..90).filter(|&t| flat(1, t as f32)).collect::<Vec<_>>(), [0, 1, 62]);
+        assert!((0..90).all(|t| !flat(0, t as f32)));
+        assert_eq!((lead(0), lead(1)), (60.0, 63.0));
+        for (round, t, first) in [
+            (0, 0.0, Some((ROUND, 1, 0.0))),
+            (0, 59.0, Some((ROUND, 4, 0.0))),
+            (0, 60.0, Some((GAUGES, 0, 0.0))),
+            (1, 1.0, None),
+            (1, 2.0, Some((ROUND, 2, 0.0))),
+            (1, 30.0, Some((ROUND, 2, 0.0))),
+            (1, 31.0, Some((ROUND, 4, 0.0))),
+            (1, 62.0, None),
+            (1, 64.0, None),
+            (1, 65.0, Some((GAUGES, 0, 0.0))),
+        ] {
+            assert_eq!(shows(Some((round, t)), None).1, first, "round {round}, update {t}");
+        }
+        assert_eq!(shows(None, Some((0, 1, 48.0))).1, Some((GAUGES, 0, 0.0)));
+        assert_eq!(shows(None, Some((0, 1, 49.0))), (3, Some((ROUND_CARD, 2, 1.0))));
+        assert_eq!(shows(None, Some((0, 0, 90.0))), (3, Some((ROUND_CARD, 0, 42.0))));
     }
 
     #[test]
@@ -1659,6 +2029,7 @@ mod tests {
             }),
             subtitle: false,
             round: None,
+            ended: None,
             banner: None,
             prompt: None,
             carried: None,
@@ -1688,6 +2059,7 @@ mod tests {
             }),
             subtitle: false,
             round: None,
+            ended: None,
             banner: None,
             prompt: None,
             carried: None,
@@ -1753,7 +2125,7 @@ mod tests {
                 matchup: 2,
                 pct: 100,
                 combo,
-                next: false,
+                next: None,
                 cut_in: false,
             };
             let v = View {
@@ -1764,6 +2136,7 @@ mod tests {
                 hand: None,
                 subtitle: false,
                 round: None,
+                ended: None,
                 banner: Some((b, t)),
                 prompt: None,
                 carried: None,
@@ -1777,12 +2150,12 @@ mod tests {
         };
         // a normal card shows none
         assert!(counter(0, 0, 5.0).is_empty());
-        // side 1's third play, 25 frames in: the glow (never moved) pulsing, 連, 參 (anim 18) at its last frame,
-        // small 3
+        // side 1's third play, 25 frames in (its anims on 27, test 99): the glow (never moved) pulsing, 連, 參 (anim
+        // 18) at its last frame, small 3
         assert_eq!(
             counter(1, 3, 25.0),
             [
-                (2, 15.0, 0.0),
+                (2, 17.0, 0.0),
                 (4, 0.0, 300.0),
                 (18, 19.0, 300.0),
                 (14, 2.0, 300.0)
@@ -1792,9 +2165,9 @@ mod tests {
         assert_eq!(
             counter(0, 10, 4.0),
             [
-                (2, 4.0, 0.0),
+                (2, 6.0, 0.0),
                 (4, 0.0, 0.0),
-                (5, 4.0, 0.0),
+                (5, 6.0, 0.0),
                 (14, 9.0, 0.0),
                 (15, 0.0, 0.0)
             ]
@@ -1803,8 +2176,8 @@ mod tests {
         assert_eq!(
             counter(0, 12, 4.0)[2..],
             [
-                (17, 4.0, 0.0),
-                (25, 4.0, 0.0),
+                (17, 6.0, 0.0),
+                (25, 6.0, 0.0),
                 (14, 1.0, 0.0),
                 (15, 0.0, 0.0)
             ]
@@ -1822,7 +2195,8 @@ mod tests {
             a.sort_by_key(|i| i.0);
             a
         };
-        // KYM's ○ due on 240: the button from 201, the rings from 218; landed on 238, the hit and a 3-frame flash
+        // KYM's ○ due on 240: the button from 201, the rings from 218, both from their frame 1 (test 99); landed on
+        // 238, the hit and a 2-frame flash
         let mut p = Prompt::new(Input::Press(Press {
             button: 1,
             frame: 240,
@@ -1830,10 +2204,10 @@ mod tests {
             n: 1,
         }));
         assert!(anims(&p, 200.0).is_empty());
-        assert_eq!(anims(&p, 201.0), [(4, 0.0), (11, 0.0)]);
+        assert_eq!(anims(&p, 201.0), [(4, 1.0), (11, 1.0)]);
         assert_eq!(
             anims(&p, 220.0),
-            [(4, 19.0), (11, 19.0), (14, 2.0), (15, 2.0)]
+            [(4, 20.0), (11, 20.0), (14, 3.0), (15, 3.0)]
         );
         p.key(0, 236.0); // a wrong key inside the window (233-241) misses
         assert_eq!(p.result(), Some(false));
@@ -1841,8 +2215,8 @@ mod tests {
         p.key(0, 200.0); // outside the window a wrong key does nothing
         p.key(1, 238.0);
         assert_eq!(p.result(), Some(true));
-        assert_eq!(anims(&p, 240.0), [(16, 2.0), (19, 2.0)]);
-        assert_eq!(anims(&p, 241.0), [(19, 3.0)]);
+        assert_eq!(anims(&p, 239.0), [(16, 2.0), (19, 2.0)]);
+        assert_eq!(anims(&p, 240.0), [(19, 3.0)]);
         // a decided press ends its scene 2 frames later (test 73); a landed wide window and a late miss do not
         assert_eq!(p.ends(), Some(240.0));
         let mut wide = Prompt::new(Input::Press(Press {
@@ -1881,12 +2255,12 @@ mod tests {
         assert_eq!(
             anims(&w, 161.0),
             [
-                (4, 61.0),
-                (11, 61.0),
-                (16, 1.0),
-                (20, 11.0),
-                (20, 1.0),
-                (21, 44.0)
+                (4, 62.0),
+                (11, 62.0),
+                (16, 2.0),
+                (20, 12.0),
+                (20, 2.0),
+                (21, 45.0)
             ]
         );
         // a sequence of 3 (n = 1, moved left 60): ○ landed on 5, then ✕ asked and □ pressed on 9
@@ -1900,29 +2274,31 @@ mod tests {
         assert_eq!(
             anims(&s, 10.0),
             [
-                (22, 10.0),
-                (23, 10.0),
-                (24, 10.0),
-                (30, 75.0 + 10.0),
-                (31, 50.0 + 10.0),
-                (34, 5.0),
-                (39, 5.0),
-                (45, 1.0)
+                (22, 12.0),
+                (23, 12.0),
+                (24, 12.0),
+                (30, 75.0 + 12.0),
+                (31, 50.0 + 12.0),
+                (34, 6.0),
+                (39, 6.0),
+                (45, 2.0)
             ]
         );
-        // 失敗 15 frames after the miss, the slots play out, then all hides after 35 frames
+        // 失敗 15 frames after the miss, the slots play out (gone after 9 frames), then all hides after 34 frames
         assert_eq!(
             anims(&s, 30.0)[..4],
-            [(22, 46.0), (23, 46.0), (24, 46.0), (34, 25.0)]
+            [(22, 47.0), (23, 47.0), (24, 47.0), (34, 26.0)]
         );
-        assert!(anims(&s, 30.0).contains(&(48, 6.0)));
-        assert!(anims(&s, 59.0).is_empty());
+        assert!(anims(&s, 30.0).contains(&(48, 7.0)));
+        assert_eq!(anims(&s, 33.0)[0].0, 34);
+        assert!(anims(&s, 57.0).contains(&(48, 34.0)));
+        assert!(anims(&s, 58.0).is_empty());
         // the engine's own side 0 lands everything; its hits are known ahead, each icon shows until its own hit
         let l = Prompt::landed(Input::Sequence(vec![3, 3]));
         assert_eq!(l.result(), Some(true));
         assert_eq!(
             anims(&l, 35.0),
-            [(22, 35.0), (23, 35.0), (31, 48.0), (35, 5.0), (40, 5.0)]
+            [(22, 37.0), (23, 37.0), (31, 48.0), (35, 6.0), (40, 6.0)]
         );
         assert_eq!(Prompt::landed(p.input.clone()).hits, [240.0]);
         // tones (es_s_btl): press 1's hit 5, a wide hit 23 each time, a key miss 8, none for a miss at the end;

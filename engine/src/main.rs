@@ -26,6 +26,12 @@
 //! a hand slot's card (1-3), a combo from a slot (c1-c3) or a special (s); the engine's own rule plays the rest.
 //! --out renders the match's scenes; --window plays it, with side 0's choices from the keys.
 //!
+//!   kamimashita_engine [--iso FILE] [--eboot FILE] --menu [--seed N] [--out DIR --frames N [--keys 120:start,200:circle]]
+//!
+//! --menu opens the title, as a run without options does. With --out its screens go to DIR/frame_NNNNN.png without a
+//! window, one frame a game update, until a match starts; --keys presses a button at an update (start, circle,
+//! cross, triangle, up, down, left, right). Prints each sound with its update.
+//!
 //! Tests: --sound-tap FILE writes what the window handed the sound device (before the volume) to a WAV and
 //! prints how the device kept up. With the environment variable KAMIMASHITA_STATUS set to a file, the program
 //! appends "first frame" to it when the window first draws, and an error that stops it.
@@ -37,6 +43,7 @@ mod hud;
 mod menu;
 mod movie;
 mod names;
+mod particle;
 mod pgf;
 mod render;
 mod scene;
@@ -46,6 +53,7 @@ use formats::*;
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 const STAGES: [&str; 16] = [
     "NSP", "CLS", "ROU", "HAI", "SGT", "TKS", "BRD", "HOS", "SRE", "KRM", "SRM", "CTY", "NSM",
@@ -58,6 +66,10 @@ const BATTLE: [&str; 12] = [
 /// Database files without a name in names_rom.csv: CAMERA_ANIM ids and MOTION_PLAY_TABLE rows.
 const CAMERA_ANIM_TABLE: u32 = 8072;
 const MOTION_TABLE: u32 = 8076;
+/// CAMERA_ANIM_CHAR's table (row x battle character)
+const CAMERA_TABLE: u32 = 8073;
+/// FACE_SET_TABLE's tables, upper face and mouth (row x battle character)
+const FACE_TABLES: [u32; 2] = [8075, 8078];
 /// RANDOM_MOTION's default categories for side 0 and side 1 (FUN_0005c564)
 const RANDOM_CATS: [u32; 2] = [8180, 8188];
 /// Light setups (unnamed database file): u32 count 32, records of 0x118 bytes, two per stage; +4 = ambient RGB.
@@ -89,8 +101,10 @@ struct Data {
     font: Vec<u8>,
     names: HashMap<String, u32>,
     registry: Registry,
-    /// sound-effect banks read so far (`.phd`, `.pbd`), by name: a tone is decoded from them each time it plays
+    /// sound-effect banks read so far (`.phd`, `.pbd`), by name: a tone is decoded from them as it starts
     banks: std::sync::Mutex<HashMap<String, Bank>>,
+    /// the sounds playing: one that starts again while it plays shares its samples
+    decoded: std::sync::Mutex<HashMap<scene::Sound, std::sync::Weak<audio::Pcm>>>,
     /// files read so far, decompressed: scenes read the same models, motions and cameras again and again
     /// shortcut: kept for the whole run, never dropped (a match reads a few hundred MB at most)
     files: std::sync::Mutex<HashMap<u32, Vec<u8>>>,
@@ -145,6 +159,7 @@ impl Data {
             names,
             registry: Registry::new(eboot),
             banks: Default::default(),
+            decoded: Default::default(),
             files: Default::default(),
         }
     }
@@ -304,9 +319,9 @@ impl Data {
             gauge: b.gauge,
         };
         // a card's banner from its type factor (1.2 wins, 0.8 loses, else even) and its percent against the defender;
-        // `combo` counts a combo's plays from 1 (0 for a normal card), `next` says a next combo line follows
+        // `combo` counts a combo's plays from 1 (0 for a normal card), `next` is the combo's next card (type, line)
         let banner =
-            |side: usize, l: &TalkLine, f: f32, against: usize, combo: usize, next: bool| hud::Banner {
+            |side: usize, l: &TalkLine, f: f32, against: usize, combo: usize, next: Option<(i16, usize)>| hud::Banner {
                 side,
                 kind: l.kind,
                 matchup: if f > 1.0 {
@@ -400,7 +415,7 @@ impl Data {
                     battle::interrupt(b, 1, cpu_specials, l, combo, &ai, hand, rng)
                 };
             println!("round {}", won[0] + won[1] + 1);
-            // slots 17/18: the first attacker's system line 8, after the round's title (hud::TITLE), cut by the
+            // slots 17/18: the first attacker's system line 8, after the round's title (hud::lead), cut by the
             // CPU's first card
             show(1, ROUND_START_LINE, meters(&b), None, None, Some((ROUND_START_CUT, false)));
             // state 0xF skips the win check while a cut-in waits: the cut-in card plays first
@@ -448,13 +463,13 @@ impl Data {
                             },
                             Some(hud::Banner {
                                 cut_in: true,
-                                ..banner(1, l, f, s.chr[0], 0, false)
+                                ..banner(1, l, f, s.chr[0], 0, None)
                             }),
                             None,
                             None,
                         );
                         if b.replies() {
-                            show(0, battle::first_card_line(s.chr[0]) - 1, meters(&b), None, None, None);
+                            show(0, battle::reply_line(s.chr[0]), meters(&b), None, None, None);
                         }
                         side = 0;
                         continue;
@@ -554,7 +569,7 @@ impl Data {
                     // after a won race, TUB's press 1); none after a lost race, where the defender's special starts.
                     // Line 4 puts the defender in mode 4: a CPU decides as on a card (FUN_0003e3a4), but only its
                     // special acts (FUN_00035fa8: choice 3 drops to 1). It cuts line 4 and plays next (test 98: state
-                    // 0xF on line 4's frame 46, the special's line after frame 49; battle::CUT is 2 frames more).
+                    // 0xF on line 4's frame 46, the special's line after frame 49; battle::SPECIAL_CUT).
                     // The cut-in roll is gated, as on a card, by the CPU's +0x328: still side 0's last card
                     // (Battle::seen); none rolls, as line 4's +0x20 = 0 would.
                     // shortcut: side 0 never answers a CPU's miss (△ does in the game, test 98)
@@ -568,7 +583,7 @@ impl Data {
                             .then(|| interrupt(&b, last, false, &mut rng, &hands[1]))
                             .flatten()
                             .filter(|c| matches!(c, battle::Cut::Special));
-                        show(side, 4, meters(&b), None, None, answer.map(|_| (battle::CUT, false)));
+                        show(side, 4, meters(&b), None, None, answer.map(|_| (battle::SPECIAL_CUT, false)));
                         if answer.is_some() {
                             println!("{} answers the missed press with a special", name[1]);
                             special_next = true;
@@ -631,6 +646,10 @@ impl Data {
                                 hands[side].next_line(l, b.gauge[side], &done, |c| line_of(side, c))
                             }
                         };
+                        let coming = next.map(|p| {
+                            let c = hands[side].deck[p];
+                            (line_of(side, c).kind, c as usize + battle::first_card_line(s.chr[side]))
+                        });
                         // shortcut: a cut line's sequence is not drawn (the cut-in cancels it, battle::CUT)
                         let buttons = next
                             .filter(|_| cut_next.is_none())
@@ -645,7 +664,7 @@ impl Data {
                             shown,
                             Some(hud::Banner {
                                 cut_in,
-                                ..banner(side, l, f, s.chr[side ^ 1], done.len() + 1, next.is_some())
+                                ..banner(side, l, f, s.chr[side ^ 1], done.len() + 1, coming)
                             }),
                             input.clone(),
                             cut_next.map(|_| (battle::CUT, true)),
@@ -677,7 +696,7 @@ impl Data {
                     if cut_next.is_none() && b.replies() {
                         show(
                             side ^ 1,
-                            battle::first_card_line(s.chr[side ^ 1]) - 1,
+                            battle::reply_line(s.chr[side ^ 1]),
                             meters(&b),
                             None,
                             None,
@@ -716,16 +735,19 @@ impl Data {
                             gauge,
                             ..meters(&b)
                         },
-                        Some(banner(side, l, f, s.chr[side ^ 1], 0, false)),
+                        Some(banner(side, l, f, s.chr[side ^ 1], 0, None)),
                         None,
-                        cut.map(|c| (battle::CUT, matches!(c, battle::Cut::CutIn(_)))),
+                        cut.map(|c| match c {
+                            battle::Cut::CutIn(_) => (battle::CUT, true),
+                            battle::Cut::Special => (battle::SPECIAL_CUT, false),
+                        }),
                     );
-                    // slot 9: the defender's reply, its last system line (KYM 53, TUB 44), only after a push of 300 or
-                    // more (Battle::replies) and not after a cut card; the attacker's gauge then rises with the next scene
+                    // slot 9: the defender's reply (battle::reply_line), only after a push of 300 or more
+                    // (Battle::replies) and not after a cut card; the attacker's gauge then rises with the next scene
                     if cut.is_none() && b.replies() {
                         show(
                             side ^ 1,
-                            battle::first_card_line(s.chr[side ^ 1]) - 1,
+                            battle::reply_line(s.chr[side ^ 1]),
                             meters(&b),
                             None,
                             None,
@@ -757,6 +779,11 @@ impl Data {
             won[w] += 1;
             used = b.used;
             println!("side {w} ({}) wins the round", name[w]);
+            // slot 14: the loser's line, and the round card over it (hud::ROUND_END). The game draws its random
+            // number from the one state; here from a copy, so a seed's choices do not depend on it
+            let (l, last) = (w ^ 1, won[w] == 2);
+            let line = battle::lost_line(s.chr[l], s.models[l], last, battle::Rng(rng.0).next());
+            show(l, line, meters(&b), None, None, None);
         }
         let w = usize::from(won[1] == 2);
         println!(
@@ -783,6 +810,13 @@ impl Data {
         (text.cloned().unwrap_or_default(), page)
     }
 
+    /// The text of the combo card that follows a banner's line, "" for none.
+    fn next_card_text(&self, s: &battle::Setup, banner: Option<&hud::Banner>) -> String {
+        banner
+            .and_then(|b| b.next.map(|(_, line)| self.line_text(s.chr[b.side], line).0))
+            .unwrap_or_default()
+    }
+
     /// Side 0's lip-sync line "ID[:ROW]": ID indexes the character's clipper list (registry categories 0x0C-0x15,
     /// one per character, found by their first file `B_<CHR>_000.bip`).
     fn lip(&self, chr: &str, arg: &str) -> scene::Lip {
@@ -803,7 +837,17 @@ impl Data {
 
     /// Decodes a sound a scene started: an ADX file, or a tone of a sound-effect bank (`es_s_btl`, the
     /// character's `es_s_<chr>`, or the menus' `es_s_sys`).
-    fn sound(&self, s: &scene::Sound) -> Option<audio::Pcm> {
+    fn sound(&self, s: &scene::Sound) -> Option<Arc<audio::Pcm>> {
+        let mut decoded = self.decoded.lock().unwrap();
+        if let Some(playing) = decoded.get(s).and_then(|p| p.upgrade()) {
+            return Some(playing);
+        }
+        let pcm = Arc::new(self.decode(s)?);
+        decoded.insert(*s, Arc::downgrade(&pcm));
+        Some(pcm)
+    }
+
+    fn decode(&self, s: &scene::Sound) -> Option<audio::Pcm> {
         let (name, id) = match *s {
             scene::Sound::File(id) => return audio::adx(&self.file(id)),
             scene::Sound::Se { chr, id } => (chr.map_or("btl", |c| BATTLE[c]).to_lowercase(), id),
@@ -912,28 +956,9 @@ fn vertices(
                     }
                 })
                 .collect();
-            (verts, d.texture, d.flags, d.blend)
+            (verts, d.texture, d.flags, d.blend, m.transform_point3(d.centre))
         })
         .collect()
-}
-
-/// The stage parts of a layout, posed and placed: the world parts, or with `cam` the camera-attached ones (skies, far
-/// backdrops; in 15 of the 16 stages, test 82), placed at that camera.
-/// Each part comes with its placement's index: the game draws a layout's parts in file order (FUN_0002cb64).
-fn layout_parts(stage: &Stage, models: &[Model], layout: usize, cam: Option<&CameraState>) -> Vec<(usize, Part)> {
-    let mut parts = Vec::new();
-    for (k, p) in stage.layouts[layout].iter().enumerate() {
-        if !p.shown || p.cam_attached != cam.is_some() {
-            continue;
-        }
-        let m = cam.map_or_else(|| placement_matrix(p), |c| formats::cam_placement_matrix(p, c));
-        // a part or model index past the lists (a malformed file) is skipped
-        let Some(model) = stage.part_models.get(p.part).and_then(|&i| models.get(i)) else {
-            continue;
-        };
-        parts.extend(vertices(model, m, &[], None, &[]).into_iter().map(|v| (k, v)));
-    }
-    parts
 }
 
 struct Args {
@@ -969,6 +994,8 @@ struct Args {
     window: bool,
     /// the start screen (also when the program is run without options)
     menu: bool,
+    /// --menu with --out: the buttons pressed, each with its update
+    keys: Vec<(u32, winit::keyboard::KeyCode)>,
     /// --seed was given; else each match the window starts takes a new one
     seeded: bool,
     /// --background: the window opens without focus, left of every monitor (for tests that must not take the desktop)
@@ -1006,6 +1033,7 @@ fn args() -> Args {
         scale: 2,
         window: false,
         menu: false,
+        keys: vec![],
         seeded: false,
         background: false,
         sound_tap: None,
@@ -1054,6 +1082,7 @@ fn args() -> Args {
             }
             "--seed" => (a.seed, a.seeded) = (v().parse().unwrap(), true),
             "--menu" => a.menu = true,
+            "--keys" => a.keys = window::parse_keys(&v()),
             "--picks" => a.picks = battle::parse_picks(&v()),
             "--frames" => a.frames = Some(v().parse().unwrap()),
             "--start" => a.start = v().parse().unwrap(),
@@ -1101,8 +1130,8 @@ fn args() -> Args {
     a
 }
 
-/// A draw in world space: vertices, texture id, material flags, GE blend function.
-type Part = (Vec<Vertex>, i32, u32, u32);
+/// A draw in world space: vertices, texture id, material flags, GE blend function, the mesh's middle.
+type Part = (Vec<Vertex>, i32, u32, u32, Vec3);
 /// GE blend function 0xA2: src x src alpha + dst x FIX, with FIX B = white in the game's display list
 const ADDITIVE: u32 = 0xA2;
 
@@ -1121,18 +1150,20 @@ const SPRITE_CHAR_TABLE: u32 = 8077;
 const SPRITE_STAGE_TABLE: u32 = 8080;
 /// texture sets of sprite files: this + the resource number
 const SPRITE_SET: usize = 1000;
+/// Scene particle resources: ID08178 rows of 7, the `.ame` index first (registry category 11, whose entry 11 is
+/// `cmn_texture.amt`, the texture file of every row), and the set of its textures
+const PARTICLE_FILES: u32 = 8178;
+const PARTICLE_SET: usize = 999;
 
 /// The stage, the models, the loaded motions, and the scene player that moves them.
 struct Scene {
     actors: Vec<Actor>,
     stage: Stage,
     stage_models: Vec<Model>,
-    /// stage parts per layout, built when a preset first uses the layout
-    layouts: HashMap<usize, Vec<(usize, Part)>>,
-    /// the layout's camera-attached parts, placed again each frame
-    cam_parts: Vec<(usize, Part)>,
-    /// the layout and frame `cam_parts` were placed for
-    cam_at: Option<(usize, i32)>,
+    /// each stage part's motion, if it has one
+    part_motions: Vec<Option<Motion>>,
+    /// the layout's parts as the last frame stepped shows them
+    parts: Vec<Part>,
     layout: Option<usize>,
     player: scene::Player,
     motions: HashMap<u32, Motion>,
@@ -1143,8 +1174,6 @@ struct Scene {
     /// --camera's anchor character (free view only; scene cameras are never anchored)
     anchor: Mat4,
     raw_cam: Option<CameraState>,
-    /// the camera target a random motion's locked shot eases towards the face (camera+0xA0)
-    target: Option<Vec3>,
     /// last scene frame stepped
     now: i32,
     /// first frame shown
@@ -1152,6 +1181,7 @@ struct Scene {
     sprite_rows: Vec<Vec<i32>>,
     /// per sprite resource: the animations and each texture's size (for the texel UVs)
     sprite_files: HashMap<usize, SpriteFile>,
+    particle_rows: Vec<Vec<i32>>,
     /// the scene's movie (MOVIE_START), with the frame it started on
     movie: Option<(i32, movie::Movie)>,
 }
@@ -1163,7 +1193,11 @@ impl Scene {
         let reg = |k: usize| data.file(data.registry.get(4, s + k));
         let stage = Stage::parse(&reg(0x20), &reg(0x30), &reg(0x40), &reg(0x50), &reg(0x60));
         let stage_models = amb_entries(&reg(0)).into_iter().map(Model::parse).collect();
+        let part_motions = (stage.parts.iter())
+            .map(|p| Some(Motion::parse(&data.file(data.registry.get(4, p.anim?)))))
+            .collect();
         r.add_textures(0, &textures(&reg(0x10)));
+        r.add_textures(PARTICLE_SET, &textures(&data.file(data.registry.get(11, 11))));
         assert!(
             a.preset < stage.presets.len(),
             "preset {} out of range ({} presets)",
@@ -1273,17 +1307,15 @@ impl Scene {
             roles: [a.role, 1 - a.role],
             casts,
             actors: states,
-            cam: scene::Cam::Fixed(CameraState {
-                eye: Vec3::new(0.0, 12.0, 40.0),
-                target: Vec3::new(0.0, 10.0, 0.0),
-                roll: 0.0,
-                fov: 0.6109,
-            }),
+            cam: scene::Cam::default(),
+            follow: None,
             orbit_fov: 45.0, // the orbit camera's default (docs/scene-opcodes.md)
             preset: a.preset,
             preset_cams,
             cam_anims,
             motion_table: int_table(&data.file(MOTION_TABLE), 12),
+            cam_table: int_table(&data.file(CAMERA_TABLE), 12),
+            face_tables: FACE_TABLES.map(|id| int_table(&data.file(id), 12)),
             cams: HashMap::new(),
             tasks: vec![],
             lip: a
@@ -1298,14 +1330,20 @@ impl Scene {
             rand: [a.seed, a.seed >> 16],
             random_cats: RANDOM_CATS.map(|id| int_table(&data.file(id), 12)),
             random_rows: a.random_rows,
-            random: None,
+            randoms: vec![],
             stage_visible: true,
+            updates: 0,
+            layout_at: 0,
+            layout_t: 0,
+            stage_turn: None,
             sprites: vec![],
             sprite_tables: [
                 int_table(&data.file(SPRITE_CHAR_TABLE), 12),
                 int_table(&data.file(SPRITE_STAGE_TABLE), 16),
             ],
             stage: s,
+            particles: vec![],
+            bone_cams: vec![],
             mashes: 0,
         };
 
@@ -1333,9 +1371,8 @@ impl Scene {
             actors,
             stage,
             stage_models,
-            layouts: HashMap::new(),
-            cam_parts: vec![],
-            cam_at: None,
+            part_motions,
+            parts: vec![],
             layout: a.layout,
             player,
             motions: HashMap::new(),
@@ -1347,11 +1384,11 @@ impl Scene {
             sdm,
             anchor,
             raw_cam: a.raw_cam,
-            target: None,
             now: -1,
             first,
             sprite_rows: int_table(&data.file(SPRITE_FILES), 3),
             sprite_files: HashMap::new(),
+            particle_rows: int_table(&data.file(PARTICLE_FILES), 7),
             movie: None,
         }
     }
@@ -1412,19 +1449,95 @@ impl Scene {
         out
     }
 
+    /// The clear colour of the last stage preset set (stage +0x59B8 keeps it), which shows alone while no scene
+    /// is loaded.
+    fn clear(&self) -> SpriteDraw {
+        let [r, g, b] = self.stage.presets[self.player.preset].clear.map(|c| c as f32 / 255.0);
+        screen_fill([r, g, b, 1.0])
+    }
+
     fn current_layout(&self) -> usize {
         self.layout
             .unwrap_or(self.stage.presets[self.player.preset].layout)
     }
 
-    /// Runs the scene up to frame f and loads what that frame shows.
+    /// A stage part's motion, if it has one, and the frame it stands at.
+    fn part_motion(&self, part: usize) -> Option<(&Motion, u32)> {
+        let m = self.part_motions.get(part)?.as_ref()?;
+        Some((m, self.stage.parts[part].frame(m.frames, self.player.layout_at, self.player.layout_t)))
+    }
+
+    /// The layout's shown parts in file order, as the game draws them (FUN_0002cb64): posed by their motions, the world
+    /// parts turned by the stage's yaw, the camera-attached ones (skies, far backdrops; in 15 of the 16 stages, test
+    /// 82) placed at the camera, those with a mode turned to it, and the textures of materials with effect 6 moved by
+    /// the placement's scroll (FUN_000d8288).
+    fn stage_parts(&self) -> Vec<Part> {
+        let (cam, yaw) = (self.camera(self.now), scene::stage_yaw(self.player.stage_turn, self.now));
+        // one step a drawn frame, hidden parts too
+        let drawn = (self.player.updates - self.player.layout_at) as f32;
+        let mut parts = vec![];
+        for p in self.stage.layouts[self.current_layout()].iter().filter(|p| p.shown) {
+            // a part or model index past the lists (a malformed file) is skipped
+            let Some(model) = (self.stage.parts.get(p.part)).and_then(|s| self.stage_models.get(s.model)) else {
+                continue;
+            };
+            let m = placement_matrix(p, &cam, yaw);
+            let motion = self.part_motion(p.part);
+            let pose = motion.map_or(vec![], |(m, f)| m.sample(&model.names, f as f32));
+            let mut draws = vertices(model, m, &pose, None, &[]);
+            let [du, dv] = p.scroll.map(|d| (d * drawn).fract());
+            for (verts, ..) in draws.iter_mut().filter(|d| d.2 >> 22 & 15 == 6) {
+                verts.iter_mut().for_each(|v| v.uv = [v.uv[0] + du, v.uv[1] + dv]);
+            }
+            parts.extend(draws);
+        }
+        // the transparent pass draws the farthest first, by each material's middle (FUN_000d7fbc, FUN_000d7c9c)
+        parts.sort_by_key(|p| match p.2 >> 31 {
+            0 => 0,
+            _ => -((p.4 - cam.eye).length() * 1000.0) as i32,
+        });
+        parts
+    }
+
+    /// Runs the scene up to frame f and loads what that frame shows. A window that was not drawn for long (the PC
+    /// slept) skips most of what it missed: `LATE` frames past END only loops are left.
+    /// shortcut: a damaged scene that costs more than 33 ms a frame still falls behind, move the clock on if one does
     fn advance_to(&mut self, data: &Data, f: i32) {
+        // the window redraws faster than the scene steps
+        if self.now >= f {
+            return;
+        }
+        const LATE: i32 = 3000;
+        let settled = self.player.length() + LATE;
         while self.now < f {
+            if self.now > settled {
+                self.now = self.now.max(f - LATE);
+            }
             self.now += 1;
             self.player.step(self.now, &|id| data.file(id));
-            for a in &self.player.actors {
+            // a shown part's motion plays its tone on the tone's frame (FUN_000262d8)
+            if self.player.stage_visible {
+                for p in self.stage.layouts[self.current_layout()].iter().filter(|p| p.shown) {
+                    if let Some((m, at)) = self.part_motion(p.part)
+                        && m.frames > 1
+                        && let Some((id, frame)) = self.stage.parts[p.part].tone
+                        && at == frame
+                    {
+                        // once, however many frames a late window runs
+                        let tone = scene::Sound::Se { chr: None, id };
+                        let sounds = &mut self.player.sounds;
+                        if sounds.len() < scene::MANY && !sounds.contains(&tone) {
+                            sounds.push(tone);
+                        }
+                    }
+                }
+            }
+            // a new bone command's motion may be replaced already (scene::Bone::then)
+            let bones = (self.player.bone_cams.iter().map(|c| &c.bone))
+                .chain(self.player.particles.iter().filter_map(|p| p.bone.as_ref()));
+            for play in (self.player.actors.iter().map(|a| &a.play)).chain(bones.map(|b| &b.then.1)) {
                 // the playing motion and the ones it is still fading from
-                let mut p = a.play.as_ref();
+                let mut p = play.as_ref();
                 while let Some(play) = p {
                     self.motions
                         .entry(play.file)
@@ -1432,41 +1545,95 @@ impl Scene {
                     p = play.from.as_deref();
                 }
             }
+            self.on_bones(data);
             // FUN_0005ff10: from the face's point at the task's start, the target moves 1/16 of the way a frame
             // (DAT_00177810 = 16.0). The row's offset (+0x34..+0x3C) is 0 in every file
-            let lock = self.player.random.as_ref().filter(|r| r.lock);
-            if let Some((side, t0)) = lock.map(|r| (r.side, r.t0))
-                && let Some(p) = self.face(side, self.now)
-            {
-                self.target = Some(match self.target {
-                    Some(t) if t0 != self.now => t + (p - t) / 16.0,
-                    _ => p,
-                });
+            for n in 0..self.player.randoms.len() {
+                let r = &self.player.randoms[n];
+                if r.lock && let Some(p) = self.face(r.side, self.now - 1) {
+                    let at = if self.now > r.t0 { r.at + (p - r.at) / 16.0 } else { p };
+                    self.player.randoms[n].at = at;
+                    self.player.aim(self.now, at);
+                }
             }
         }
-        let l = self.current_layout();
-        if !self.layouts.contains_key(&l) {
-            let parts = layout_parts(&self.stage, &self.stage_models, l, None);
-            self.layouts.insert(l, parts);
-        }
-        // placed again only when the frame or the layout changes; the window redraws faster than the scene steps
-        if self.player.stage_visible && self.cam_at != Some((l, self.now)) {
-            let cam = self.camera(self.now);
-            self.cam_parts = layout_parts(&self.stage, &self.stage_models, l, Some(&cam));
-            self.cam_at = Some((l, self.now));
-        }
+        // MOVIE_START and STAGE_PARTS_VISIBLE hide the layout's parts (FUN_0002c4b0)
+        self.parts = if self.player.stage_visible { self.stage_parts() } else { vec![] };
     }
 
-    /// Where a character's face is at scene frame f: node slot 0 of char+0x38 (`_EYE`), FUN_00028638.
-    fn face(&self, s: usize, f: i32) -> Option<Vec3> {
-        let (model, state) = (&self.actors[s].model, &self.player.actors[s]);
-        let pose = state
-            .play
+    /// The bone cameras, and the particles' places and update, after the frame's commands. An effect updates first on
+    /// its command's frame. Commands and scene tasks run before the characters' update (exec priorities 4 and 5), so
+    /// they read a bone in the frame before's pose, or in the start pose of a motion that an earlier command of the
+    /// same frame started (FUN_0002649c; `Play::frame` gives it for f - 1).
+    /// shortcut: the setup pass's (frame -1) run with frame 0's
+    fn on_bones(&mut self, data: &Data) {
+        let f = self.now;
+        let mut cams = std::mem::take(&mut self.player.bone_cams);
+        cams.retain_mut(|c| {
+            let at = self.bone_point(&c.bone, c.t0 == f, f - 1);
+            match &mut self.player.cam {
+                scene::Cam::Fixed(cam) => {
+                    let on = c.step(f, at, cam);
+                    *cam = cam.stored();
+                    on
+                }
+                _ => false,
+            }
+        });
+        self.player.bone_cams = cams;
+        let mut particles = std::mem::take(&mut self.player.particles);
+        particles.retain_mut(|p| {
+            let Some(row) = self.particle_rows.get(p.res) else {
+                return false;
+            };
+            if let Some(b) = p.bone.as_ref().filter(|_| p.follow || p.fx.is_none()) {
+                p.origin = self.bone_point(b, p.fx.is_none(), f - 1);
+            }
+            let fx = p.fx.get_or_insert_with(|| {
+                let ame = data.file(data.registry.get(11, row[0] as usize));
+                particle::Effect::new(ame, 0x9E37_79B9 ^ p.res as u32)
+            });
+            if p.mash {
+                fx.scale = [1.0, 1.5, 2.0, 2.5][(self.player.mashes as usize / 6).min(3)]; // 0x177778
+            }
+            fx.update();
+            !fx.over()
+        });
+        self.player.particles = particles;
+    }
+
+    /// A bone command's point in scene frame f's pose; its `first` read takes the character as the command found it.
+    fn bone_point(&self, b: &scene::Bone, first: bool, f: i32) -> Vec3 {
+        let (world, play) = &b.then;
+        b.point(if first {
+            self.slot(b.side, b.slot, f, *world, play)
+        } else {
+            self.bone(b.side, b.slot, f)
+        })
+    }
+
+    /// The matrix of a character's attach slot in scene frame f's pose (FUN_00028638); identity without its node.
+    fn bone(&self, s: usize, slot: usize, f: i32) -> Mat4 {
+        let a = &self.player.actors[s];
+        self.slot(s, slot, f, a.world, &a.play)
+    }
+
+    fn slot(&self, s: usize, slot: usize, f: i32, world: Mat4, play: &Option<scene::Play>) -> Mat4 {
+        let model = &self.actors[s].model;
+        let Some(&Some(node @ 1..)) = model.parts.get(slot) else {
+            return Mat4::IDENTITY;
+        };
+        let pose = play
             .as_ref()
             .map(|p| self.pose(model, p, f))
             .unwrap_or_default();
-        let node = model.pose(&pose).0[model.parts[0]?];
-        Some(state.world.transform_point3(node.w_axis.truncate()))
+        world * model.pose(&pose).0[node]
+    }
+
+    /// Where a character's face is at scene frame f: attach slot 0 (`_EYE`).
+    fn face(&self, s: usize, f: i32) -> Option<Vec3> {
+        self.actors[s].model.parts[0]?;
+        Some(self.bone(s, 0, f).w_axis.truncate())
     }
 
     /// The characters swap list sides, with their models and shade maps.
@@ -1478,10 +1645,7 @@ impl Scene {
 
     fn camera(&self, f: i32) -> CameraState {
         self.raw_cam.unwrap_or_else(|| {
-            let mut c = self.player.camera(f);
-            if let (Some(_), Some(t)) = (self.player.locked(), self.target) {
-                c.target = t;
-            }
+            let c = self.player.camera(f);
             CameraState {
                 eye: self.anchor.transform_point3(c.eye),
                 target: self.anchor.transform_point3(c.target),
@@ -1490,19 +1654,23 @@ impl Scene {
         })
     }
 
-    fn view_proj(&self, f: i32) -> Mat4 {
+    fn view(&self, f: i32) -> Mat4 {
         let cam = self.camera(f);
         let fwd = (cam.target - cam.eye).normalize();
         // the GE view turns by Rz(-roll) (FUN_000d5d14); turning up about fwd by -roll matched a game frame of a
         // rolled shot, +roll did not (KYM scene 114 frame 54, test 90)
         let up = glam::Quat::from_axis_angle(fwd, -cam.roll) * Vec3::Y;
+        glam::camera::rh::view::look_at_mat4(cam.eye, cam.target, up)
+    }
+
+    fn view_proj(&self, f: i32) -> Mat4 {
         // the FOV is vertical (checked against a game frame, docs/engine.md)
         glam::camera::rh::proj::directx::perspective(
-            cam.fov,
+            self.camera(f).fov,
             PSP_W as f32 / PSP_H as f32,
             1.0,
             5000.0,
-        ) * glam::camera::rh::view::look_at_mat4(cam.eye, cam.target, up)
+        ) * self.view(f)
     }
 
     fn frame<'a>(
@@ -1512,17 +1680,8 @@ impl Scene {
         sprites: &'a [SpriteDraw],
     ) -> render::Frame<'a> {
         let p = &self.stage.presets[self.player.preset];
-        // MOVIE_START and STAGE_PARTS_VISIBLE hide the layout's parts (FUN_0002c4b0)
-        // the world parts and the camera-attached ones, in the layout's file order
-        let mut parts: Vec<&(usize, Part)> = vec![];
-        if self.player.stage_visible {
-            parts.extend(self.layouts[&self.current_layout()].iter().chain(&self.cam_parts));
-            parts.sort_by_key(|p| p.0);
-        }
-        let mut items: Vec<render::Item> = parts
-            .into_iter()
-            .map(|(_, p)| p)
-            .map(|(v, t, fl, bl)| render::Item {
+        let mut items: Vec<render::Item> = (self.parts.iter())
+            .map(|(v, t, fl, bl, _)| render::Item {
                 verts: v,
                 texture: (*t >= 0).then_some((0, *t)),
                 flags: *fl,
@@ -1593,7 +1752,12 @@ impl Scene {
         }
     }
 
+    /// The characters' draws, then the particles' (draw priority 6, after the characters' 5).
     fn posed(&self, f: i32) -> Vec<Posed> {
+        let view = self.view(f);
+        let particles = (self.player.particles.iter())
+            .flat_map(|p| p.fx.iter().flat_map(move |fx| fx.draws(view, p.origin)))
+            .map(|(v, t, fl, bl)| (v, t, fl, bl, PARTICLE_SET, None));
         self.actors
             .iter()
             .zip(&self.player.actors)
@@ -1613,8 +1777,9 @@ impl Scene {
                     .collect();
                 vertices(&a.model, s.world, &pose, Some(self.ambient), &slots)
                     .into_iter()
-                    .map(move |(v, t, fl, bl)| (v, t, fl, bl, a.tex_set, *shade))
+                    .map(move |(v, t, fl, bl, _)| (v, t, fl, bl, a.tex_set, *shade))
             })
+            .chain(particles)
             .collect()
     }
 }
@@ -1687,6 +1852,18 @@ fn screen_quad(set: usize, layer: i32) -> SpriteDraw {
     let v = [0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec();
     (v, Some((set, 0)), false, layer, [0.0; 4])
 }
+
+/// The whole screen in one colour, over the scene or the page.
+fn screen_fill(col: [f32; 4]) -> SpriteDraw {
+    let vert = |x: f32, y: f32| Vertex {
+        pos: [x / 240.0 - 1.0, 1.0 - y / 136.0, 0.0],
+        nrm: [0.0; 3],
+        uv: [0.0; 2],
+        col,
+    };
+    let q = [vert(0.0, 0.0), vert(0.0, 272.0), vert(480.0, 0.0), vert(480.0, 272.0)];
+    ([0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec(), None, false, HUD_LAYER, [0.0; 4])
+}
 const HUD_SET: usize = 100_000;
 const TEXT_SET: usize = 200_000;
 /// The subtitle (FUN_00037264): size 20, centred at x 240, its line box's bottom at y 268. Text is drawn at size / 24
@@ -1707,9 +1884,9 @@ impl Hud {
         });
     }
 
-    /// A text's quads, white with a black outline, `size` high: a line centred on x with its line box's bottom at y,
-    /// or (`vertical`) a column centred on x with its top at y. The outline is the text in black one screen pixel
-    /// left, right, up and down, blended under it.
+    /// A text's quads, white, `size` high: a line centred on x with its line box's bottom at y, or (`vertical`) a
+    /// column centred on x with its top at y. The `outline` is the text in black one screen pixel left, right, up and
+    /// down, blended under it (`FUN_0002dc70`).
     #[allow(clippy::too_many_arguments)]
     fn text(
         &mut self,
@@ -1717,6 +1894,7 @@ impl Hud {
         r: &mut render::Renderer,
         text: &str,
         vertical: bool,
+        outline: bool,
         size: f32,
         at: [f32; 2],
         out: &mut Vec<SpriteDraw>,
@@ -1748,7 +1926,8 @@ impl Hud {
         };
         let (x0, y0) = (at[0] - ax * s, y - ay * s);
         let (w, h) = (w as f32 * s, h as f32 * s);
-        for (dx, dy, c) in [(-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)] {
+        let passes = [(-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)];
+        for (dx, dy, c) in passes.into_iter().skip(if outline { 0 } else { 4 }) {
             let vert = |x: f32, y: f32, u: f32, v: f32| Vertex {
                 pos: [(x0 + dx + x) / 240.0 - 1.0, 1.0 - (y0 + dy + y) / 136.0, 0.0],
                 nrm: [0.0; 3],
@@ -1801,14 +1980,14 @@ impl Hud {
                 let left = SUBTITLE_AT[0] - rows.iter().fold(0.0f32, |a, &(_, w)| a.max(w)) / 2.0;
                 for (k, &(row, w)) in rows.iter().rev().enumerate() {
                     let at = [left + w / 2.0, SUBTITLE_AT[1] - k as f32 * pitch];
-                    self.text(data, r, row, false, SUBTITLE_SIZE, at, &mut out);
+                    self.text(data, r, row, false, true, SUBTITLE_SIZE, at, &mut out);
                 }
                 continue;
             }
             if it.file == hud::CARD_TEXT {
                 let col = hud::card_column(cards.get(it.anim).copied().unwrap_or(""));
                 let n = out.len();
-                self.text(data, r, &col, true, CARD_TEXT_SIZE, it.at, &mut out);
+                self.text(data, r, &col, true, true, CARD_TEXT_SIZE, it.at, &mut out);
                 // the item's frame is the text's opacity (hud::Item)
                 for d in &mut out[n..] {
                     for v in &mut d.0 {
@@ -1872,7 +2051,11 @@ fn main() {
     let data: &'static Data = Box::leak(Box::new(Data::load(&a.iso, &a.eboot)));
     a.menu |= std::env::args().len() == 1;
     if a.menu {
-        window::run(a, data, None);
+        if a.out_given {
+            window::write_menu(a, data);
+        } else {
+            window::run(a, data, None);
+        }
         return;
     }
     if let Some([x, y, z]) = a.movie {
@@ -1923,13 +2106,22 @@ fn main() {
         &mut r,
         &mut scene,
         frames,
-        frames,
         0,
         name,
         &mut |_, _| vec![],
     );
-    write_audio(&a, data, heard, frames);
+    write_audio(&a, data, heard, &[], frames);
     println!("{frames} frames -> {}", a.out);
+}
+
+/// The size of --out's pictures.
+fn out_size(scale: u32) -> (u32, u32) {
+    let (w, h) = (PSP_W * scale, PSP_H * scale);
+    assert!(
+        w * 4 % 256 == 0,
+        "--scale must make the width a multiple of 64 (use an even scale)"
+    );
+    (w, h)
 }
 
 /// Renders `frames` frames of a scene from its first to `a.out`, each as `name(scene frame)`.png, with `overlay`'s
@@ -1941,22 +2133,16 @@ fn write_frames(
     r: &mut render::Renderer,
     scene: &mut Scene,
     frames: u32,
-    held: u32,
     lead: u32,
     name: impl Fn(i32) -> String,
     overlay: &mut dyn FnMut(&mut render::Renderer, u32) -> Vec<SpriteDraw>,
 ) -> Vec<(u32, scene::Sound)> {
     let mut heard = vec![];
     std::fs::create_dir_all(&a.out).unwrap();
-    let (w, h) = (PSP_W * a.scale, PSP_H * a.scale);
-    assert!(
-        w * 4 % 256 == 0,
-        "--scale must make the width a multiple of 64 (use an even scale)"
-    );
-    // the first `lead` frames show the scene's frame 0 (under the round's title), its sounds held back; frames past
-    // `held` show the scene's last one
+    let (w, h) = out_size(a.scale);
+    // the first `lead` frames show the scene's frame 0 (under the round's title), its sounds held back
     for i in 0..frames as i32 {
-        let f = scene.first + (i - lead as i32).clamp(0, held as i32 - 1);
+        let f = scene.first + (i - lead as i32).max(0);
         scene.advance_to(data, f);
         if i >= lead as i32 {
             heard.extend(scene.player.sounds.drain(..).map(|s| (i as u32, s)));
@@ -1994,18 +2180,18 @@ fn render_movie(a: &Args, data: &Data, x: usize, y: usize, z: usize) {
     }
 }
 
-/// `a.out`/audio.wav: the sounds mixed at their frames (30 per second), as long as the frames.
-fn write_audio(a: &Args, data: &Data, heard: Vec<(u32, scene::Sound)>, frames: u32) {
+/// `a.out`/audio.wav: the sounds mixed at their frames (30 per second), as long as the frames. `fades`: a sound's
+/// index in `heard` and the frame it starts to fade out on.
+fn write_audio(a: &Args, data: &Data, heard: Vec<(u32, scene::Sound)>, fades: &[(usize, u32)], frames: u32) {
     if heard.is_empty() {
         return;
     }
-    let pcm: Vec<(f64, audio::Pcm)> = heard
-        .iter()
-        .filter_map(|(i, s)| Some((*i as f64 / 30.0, data.sound(s)?)))
-        .collect();
-    let mixed = audio::mix(&pcm, frames as f64 / 30.0);
+    let secs = |i: u32| i as f64 / 30.0;
+    let fade = |k| fades.iter().find(|f| f.0 == k).map(|f| secs(f.1));
+    let sounds: Vec<_> = heard.into_iter().enumerate().map(|(k, (i, s))| (secs(i), fade(k), s)).collect();
+    let mixed = audio::mix(&sounds, frames as f64 / 30.0, |s| data.sound(s));
     std::fs::write(format!("{}/audio.wav", a.out), audio::wav(44100, 2, &mixed)).unwrap();
-    println!("{} sounds -> {}/audio.wav", pcm.len(), a.out);
+    println!("{} sounds -> {}/audio.wav", sounds.len(), a.out);
 }
 
 /// A scene `Data::battle` shows: side, talk line, meters, the card's banner, side 0's input and the frames it plays
@@ -2020,14 +2206,14 @@ type BattleScene = (
 );
 
 /// --battle with --out: the match's scenes one after another in one frame sequence, as the battle shows them: the
-/// round's start line, each card's line and the defender's reply (after a push of 300 or more), each combo line.
+/// round's start line, each card's line and the defender's reply (after a push of 300 or more), each combo line, the
+/// round's loser's line.
 /// The speaker is the scene's side 0 with its battle side as role (as the tutorial's TUB line 49 plays). The stage, characters, motions and camera
 /// carry over from one scene to the next, as the common scenes expect (CMN 131 only picks a random motion).
 /// --frames caps the total.
 /// Side 0's button prompts are drawn as the engine's own side 0 lands them (hud::Prompt::landed).
-/// shortcut: the battle end's lines are not drawn (which line each character uses there is not known); models are
-/// the base ones, not the
-/// setup's words 4 and 5; each scene's random numbers (player+0x38/+0x3C) come from --seed, not the game's
+/// shortcut: the match's end is not drawn (phase 6: the winner's line and the result pages); models are the base ones,
+/// not the setup's words 4 and 5; each scene's random numbers (player+0x38/+0x3C) come from --seed, not the game's
 fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleScene]) {
     let (device, queue) = gpu();
     let mut r = render::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
@@ -2035,22 +2221,25 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
     let mut speaker = shown.first().map_or(0, |l| l.0);
     let (mut sc, mut n) = (battle_scene(a, data, s, speaker, &mut r), 0);
     // the BGM from the first frame; registry category 29 is the stream list (FUN_00033198)
-    let mut heard: Vec<(u32, scene::Sound)> = battle::bgm(s)
-        .map(|i| (0, scene::Sound::File(data.registry.get(29, i))))
-        .into_iter()
-        .collect();
+    let bgm = battle::bgm(s).map(|i| scene::Sound::File(data.registry.get(29, i)));
+    let mut heard: Vec<(u32, scene::Sound)> = bgm.map(|b| (0, b)).into_iter().collect();
+    // the BGM playing (its index in `heard`), and the ones a round's end has faded out
+    let (mut playing, mut fades) = (0, vec![]);
     let mut hud = Hud::default();
     let mut screen = hud::Shown::default();
     let mut round = 0;
     // the last scene's prompt and its frame count (hud::View::carried)
     let mut carried: Option<(hud::Prompt, f32)> = None;
-    for (side, line, meters, banner, input, cut) in shown.iter().cloned() {
+    for (i, (side, line, meters, banner, input, cut)) in shown.iter().cloned().enumerate() {
+        let next = shown.get(i + 1);
         let left = a.frames.map_or(u32::MAX, |f| f.saturating_sub(n));
         if left == 0 {
             break;
         }
         let (subtitle, page) = data.line_text(s.chr[side], line);
+        let next_card = data.next_card_text(s, banner.as_ref());
         let starts = line == ROUND_START_LINE;
+        let ends_round = battle::ends_round(s.chr[side], line);
         let special = side == 0 && matches!(input, Some(battle::Input::Press(_)));
         screen.set(meters, starts, banner.as_ref());
         screen.special(special);
@@ -2058,47 +2247,104 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         if line == battle::NO_CARD_LINE {
             screen.no_card(side);
         }
-        if battle::marks_used(line) {
-            screen.mark(side);
-        }
         round += starts as usize;
-        let held = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line)
-            .min(cut.map_or(u32::MAX, |c| c.0));
-        // a race's widget starts at its scene's end (FUN_00036064)
-        let input = input.map(|i| i.starting_at(held));
-        // a race's scene lasts until its result has shown, held on its last frame
+        let clear = sc.clear();
+        let over = start_line(&mut sc, data, s, &mut rng, &mut speaker, side, line);
+        // the round card goes as the turn after the loser's line would come, and the match's last scene has no next
+        let gap = match next {
+            _ if ends_round => battle::SETTLE,
+            Some(n) => battle::gap(s.chr, (side, line), (n.0, n.1), n.3.map_or(0, |b| b.combo)),
+            None => 0,
+        };
+        // a race's widget starts with state 0xD, 2 updates after its scene is finished (7 of 7 logged, tests 97 and 98)
+        let input = input.map(|i| i.starting_at(over + battle::SETTLE));
+        // a race's scene lasts until its result has shown
         let race = input.clone().and_then(|p| hud::Prompt::landed(p).race_over());
         // a timed press decided by a key ends its scene 2 frames later (test 73)
         let ends = input.clone().and_then(|p| hud::Prompt::landed(p).ends());
-        let lead = if starts { hud::TITLE as u32 } else { 0 };
-        let frames = (lead + race.map_or(held, |e| e as u32).min(ends.map_or(u32::MAX, |e| e as u32))).min(left);
+        let lead = if starts { hud::lead(round - 1) as u32 } else { 0 };
+        // an interrupt cuts the scene; else it plays on until the next one's frame 0
+        let early = race.or(ends).map(|e| e as u32).or(cut.map(|c| c.0));
+        let whole = lead + early.unwrap_or(over + gap);
+        // the round's loser's line stays until the round card is over
+        let whole = whole.max(if ends_round { hud::ROUND_END as u32 } else { 0 });
+        let frames = whole.min(left);
+        // meanwhile the last card's gain shows, and the subtitle goes
+        let gain = (next.filter(|_| early.is_none() && gap > battle::TURN))
+            .map(|n| (lead + over + battle::SETTLE, gain(meters.gauge, n.2.gauge, n.0, n.1)));
+        let text_ends = match early {
+            None if gap > battle::CHOICE => lead + over + battle::TURN,
+            _ => whole - 1,
+        };
+        let combo_ends = (banner.filter(|_| early.is_none() && next.is_none_or(|n| n.3.is_none_or(|b| b.combo < 2))))
+            .map(|b| (lead + over + battle::SETTLE, b));
+        // the next line's card, its text and its next one's: its first parts show before its frame 0
+        let coming = next.and_then(|n| {
+            let text = data.line_text(s.chr[n.0], n.1).0;
+            n.3.map(|b| (b, text, data.next_card_text(s, Some(&b))))
+        });
         let base = n;
+        // FUN_00044614 state 2: the BGM fades out as the loser's line starts; each round starts it again (FUN_00043398
+        // step 0xF), about as the HUD comes back. shortcut: round 1's plays from the title on
+        if let Some(b) = bgm {
+            if ends_round {
+                fades.push((playing, base));
+            } else if starts && round > 1 {
+                playing = heard.len();
+                heard.push((base + lead + 3, b));
+            }
+        }
         println!("  frames {base}-{}", base + frames - 1);
         let name = |f| format!("frame_{:05}", base + f as u32);
         // the battle screen over the scene, its bar and gauges moving to the scene's values, and its tones
         let mut screen_tones = vec![];
         let mut overlay = |r: &mut render::Renderer, i: u32| {
             let t = (base + i) as f32;
+            if let Some((_, g)) = gain.filter(|g| g.0 == i) {
+                screen.gauges(g);
+            }
+            if let Some((_, b)) = combo_ends.filter(|c| c.0 == i) {
+                screen.end_combo(&b);
+            }
+            // a special's cost and its used-up mark, or a counter's mark, on the update before their line
+            if let Some(n) = next.filter(|_| i + 1 == whole) {
+                if gain.is_some() {
+                    screen.gauges(n.2.gauge);
+                }
+                if battle::marks_used(n.1) {
+                    screen.mark(n.0);
+                }
+            }
             screen.step();
             screen_tones.extend(screen.tones().into_iter().map(|id| (base + i, id)));
+            if starts && hud::flat(round - 1, i as f32) {
+                return vec![clear.clone()];
+            }
+            // a card's text is its line's (the hand's decide shows it)
+            let (card, cards) = match &coming {
+                Some((b, text, after)) if i + hud::lead_in(b) >= whole => {
+                    (Some((*b, i as f32 - whole as f32)), [text.as_str(), after])
+                }
+                _ => (banner.map(|b| (b, i as f32)), [subtitle.as_str(), &next_card]),
+            };
             let v = hud::View {
                 meters: screen.meters,
                 under: screen.under,
                 chr: s.chr[0],
                 hand: None,
-                subtitle: !subtitle.is_empty(),
+                subtitle: !subtitle.is_empty() && i < text_ends,
                 round: starts.then_some((round - 1, i as f32)),
-                banner: banner.map(|b| (b, i as f32)),
+                ended: ends_round.then_some((round - 1, side ^ 1, i as f32)),
+                banner: card,
                 prompt: input.clone().map(|p| (hud::Prompt::landed(p), i as f32)),
                 carried: carried.clone().map(|(p, f)| (p, f + i as f32)),
                 fx: screen.fx(),
                 t,
             };
-            let shown = hud::subtitle_page(&subtitle, i as f32, page);
-            // a card's text is its line's (the hand's decide shows it)
-            hud.draws(data, r, &v, shown, [&subtitle, ""])
+            let shown = if i < text_ends { hud::subtitle_page(&subtitle, i as f32, page) } else { "" };
+            hud.draws(data, r, &v, shown, cards)
         };
-        let h = write_frames(a, data, &mut r, &mut sc, frames, held, lead, name, &mut overlay);
+        let h = write_frames(a, data, &mut r, &mut sc, frames, lead, name, &mut overlay);
         carried = input.clone().map(|p| (hud::Prompt::landed(p), frames as f32));
         heard.extend(h.into_iter().map(|(i, s)| (base + i, s)));
         let se = |id| scene::Sound::Se { chr: None, id };
@@ -2113,7 +2359,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         );
         n += frames;
     }
-    write_audio(a, data, heard, n);
+    write_audio(a, data, heard, &fades, n);
     println!("{n} frames -> {}", a.out);
 }
 
@@ -2133,8 +2379,17 @@ fn battle_scene(
     Scene::build(a, data, r)
 }
 
+/// The gauges `battle::SETTLE` updates after a scene: side `side`'s `line` comes next with the gauges `then`, but a
+/// special's cost shows only with its line.
+fn gain(now: [i32; 2], mut then: [i32; 2], side: usize, line: usize) -> [i32; 2] {
+    if line == battle::special_line(side, side == 1) {
+        then[side] = now[side];
+    }
+    then
+}
+
 /// Starts battle side `side`'s talk line `line` on the scene, swapping the characters when the speaker changes.
-/// Returns the scene's length in frames.
+/// Returns the update the scene is finished on (`scene::finished`).
 fn start_line(
     sc: &mut Scene,
     data: &Data,
@@ -2148,6 +2403,11 @@ fn start_line(
     let other = BATTLE[s.chr[side ^ 1]];
     let (scene, lip, rows, voice, movie, listener) = data.talk_line(&format!("{me}:{line}"), s.stage, Some(other));
     let cmds = data.scene(&scene);
+    let over = scene::finished(
+        &cmds,
+        voice.and_then(|v| audio::adx_frames(&data.file(v))),
+        movie.and_then(|m| movie::length(&data.rom.file(&data.iso, m).unwrap_or_default())),
+    );
     let listener = listener.map_or(vec![], |l| data.scene(&l));
     if side != *speaker {
         sc.swap();
@@ -2161,22 +2421,40 @@ fn start_line(
     sc.player.voice = voice;
     // a new scene opens its movie afresh, even one started on the same frame
     (sc.player.movie, sc.movie) = (movie, None);
-    // a new scene: its frames and camera start afresh, so the camera parts are placed again
-    (sc.now, sc.cam_at) = (-1, None);
+    sc.now = -1;
     sc.player.step(-1, &|id| data.file(id));
-    (sc.player.length() + 1).max(1) as u32
+    over.max(1) as u32
 }
 
 mod window {
     use super::*;
     use battle::{Card, Choice};
-    use std::sync::{Arc, mpsc};
-    use std::time::Instant;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    use std::sync::{LazyLock, mpsc};
+    use std::time::{Duration, Instant};
     use winit::application::ApplicationHandler;
     use winit::event::WindowEvent;
     use winit::event_loop::{ActiveEventLoop, EventLoop};
     use winit::keyboard::{KeyCode, PhysicalKey};
     use winit::window::{Window, WindowId};
+
+    /// The update `write_menu` is on; u32::MAX in the window, which runs on real time.
+    static UPDATE: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    /// The menus' clock. `write_menu` moves it one update a frame: a little over 1/30 s, so none is rounded down.
+    fn now() -> Instant {
+        static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+        match UPDATE.load(Relaxed) {
+            u32::MAX => Instant::now(),
+            n => *START + Duration::from_nanos(33_334_000) * n,
+        }
+    }
+
+    /// The game's updates since `t`, 30 a second: its frame rate, the float at `DAT_001682f0` + 4, is 30.0
+    /// (`FUN_00002f1c`).
+    fn updates(t: Instant) -> u32 {
+        (now().duration_since(t).as_secs_f32() * 30.0) as u32
+    }
 
     /// Side 0's turn: its hand, the slots that can start a combo, and whether the gauge is full.
     type Ask = ([Option<Card>; 3], Vec<usize>, bool);
@@ -2238,9 +2516,20 @@ mod window {
         /// the scenes' random numbers, as --out draws them
         rng: battle::Rng,
         speaker: usize,
-        /// when the current line started, and its length in frames
+        /// when the current line started
         start: Instant,
-        len: i32,
+        /// the frame the line is finished on, and whether the next one starts right then (an interrupt's cut, a
+        /// press decided by a key) or after `battle::gap`
+        done: i32,
+        cut: bool,
+        /// the playing line, the next event while it waits for its frame, and when side 0 last chose
+        line: (usize, usize),
+        next: Option<Ev>,
+        chosen: Option<Instant>,
+        /// whether the line's subtitle has gone (`battle::TURN`)
+        text_over: bool,
+        /// from `hud::lead_in` on: the next line's card, its text and its next one's, and the frame it starts on
+        coming: Option<(Option<hud::Banner>, [String; 2], i32)>,
         ask: Option<Ask>,
         cursor: usize,
         /// when side 0's turn started, which starts its time limit (FUN_0003c538, FUN_0007484c), or None once the
@@ -2259,10 +2548,17 @@ mod window {
         stepped: u32,
         /// the playing line's text and its page time
         subtitle: (String, i16),
+        /// the text of the combo's next card, which waits at the hand's place
+        next_card: String,
         /// rounds started, whether the playing line starts one, and its card's banner
         rounds: usize,
         starts: bool,
         banner: Option<hud::Banner>,
+        /// the winner of the round while its loser's line plays, and whether the BGM is out since then
+        ended: Option<usize>,
+        quiet: bool,
+        /// the stage's clear colour, which shows alone around a later round's title
+        clear: Option<SpriteDraw>,
         /// side 0's button prompt in the playing scene, whether its result went to the battle thread, how many of
         /// its tones have played, and A and S held (L and R)
         prompt: Option<hud::Prompt>,
@@ -2278,7 +2574,7 @@ mod window {
     }
 
     impl Live {
-        /// The scene frame to draw now: the current line's, held at its end until the next event arrives.
+        /// The scene frame to draw now: the current line's, which goes on until the next event arrives.
         fn frame(&mut self, sc: &mut Scene, data: &Data) -> i32 {
             // side 0's time limit: once it has run out, the front card plays as ○ does (hud::TIME_LIMIT). The game
             // checks it only in the hand's states 0xC and 0xD (FUN_0003f0b8), so not during a turn.
@@ -2292,13 +2588,15 @@ mod window {
             // a round's start line plays after its title
             // shortcut: the scene's frame-0 sounds play as the title starts (--out holds them back); CMN scene 135,
             // the start line's in every setup tried, has none there
-            let lead = if self.starts { hud::TITLE as i32 } else { 0 };
+            let lead = if self.starts { hud::lead(self.rounds - 1) as i32 } else { 0 };
             let mut f = (self.start.elapsed().as_secs_f32() * 30.0) as i32 - lead;
+            // the BGM starts again, as --out mixes it
+            self.quiet &= !(self.starts && f >= 3);
             // the prompt's result goes to the battle thread as soon as it is decided, at the latest at the line's end
             if let Some(p) = &mut self.prompt {
-                // a race runs to its own end, the scene held on its last frame
+                // a race runs to its own end
                 let race_end = p.input.race_end().map(|e| e as i32);
-                if f >= race_end.unwrap_or(self.len) {
+                if f >= race_end.unwrap_or(self.done) {
                     // a race stops on its own frame, as --out has it, whenever this frame was drawn
                     p.over(race_end.unwrap_or(f) as f32);
                 }
@@ -2309,19 +2607,69 @@ mod window {
                 }
             }
             // a timed press decided by a key ends its scene 2 frames later (test 73), as --out cuts it
-            if let Some(e) = self.prompt.as_ref().and_then(|p| p.ends()).map(|e| e as i32)
-                && e < self.len
-                && f >= e
-            {
-                self.len = e;
+            if let Some(e) = self.prompt.as_ref().and_then(|p| p.ends()) {
+                (self.done, self.cut) = (e as i32, true);
             }
-            // a race's scene lasts until its result has shown
+            // a race's scene lasts until its result has shown, a round's loser's until the round card is over
             let race_over = self.prompt.as_ref().and_then(|p| p.race_over());
-            if f >= race_over.map_or(self.len, |e| e as i32) && self.ask.is_none() {
+            let at_once = self.cut || race_over.is_some();
+            let done = race_over.map_or(self.done, |e| e as i32);
+            if f + 1 >= done && self.ask.is_none() && self.next.is_none() {
                 // nothing yet: the battle thread is still playing the CPU's turn, or the match is over
-                match self.ev.try_recv() {
-                    Ok(Ev::Show(side, line, meters, banner, input, cut)) => {
+                self.next = self.ev.try_recv().ok();
+            }
+            // when the next event is due: a scene after the game's wait, a card of side 0's not before its choice's
+            let mut turn = self.ask.is_some();
+            let due = match &self.next {
+                _ if self.ended.is_some() => (done + battle::SETTLE as i32).max(hud::ROUND_END as i32),
+                Some(Ev::Show(side, line, m, banner, ..)) if !at_once => {
+                    let combo = banner.map_or(0, |b| b.combo);
+                    let gap = battle::gap(self.setup.chr, self.line, (*side, *line), combo);
+                    turn = gap > battle::CHOICE;
+                    if gap > battle::TURN && f >= done + battle::SETTLE as i32 {
+                        self.screen.gauges(gain(self.screen.gauge(), m.gauge, *side, *line));
+                    }
+                    let ago = self.chosen.map(|c| (c.elapsed().as_secs_f32() * 30.0) as i32);
+                    let wait = if (36..=38).contains(line) { battle::SPECIAL } else { battle::CHOICE };
+                    // shortcut: a key within 2 updates of the hand's opening blanks the hand until its decide starts
+                    (done + gap as i32).max(ago.map_or(0, |a| f - a + wait as i32))
+                }
+                Some(Ev::Meters(_)) if !at_once => done + battle::SETTLE as i32,
+                Some(Ev::Ask(_)) if !at_once => {
+                    turn = true;
+                    done + battle::HAND as i32
+                }
+                _ => done,
+            };
+            let last = matches!(self.next, Some(Ev::Show(..))) && f + 1 >= due;
+            self.text_over |= last || turn && f >= done + battle::TURN as i32;
+            let goes_on = matches!(&self.next, Some(Ev::Show(_, _, _, Some(b), ..)) if b.combo > 1);
+            if let Some(b) = self.banner.filter(|_| !at_once && self.next.is_some() && !goes_on)
+                && f >= done + battle::SETTLE as i32
+            {
+                self.screen.end_combo(&b);
+            }
+            if let Some(Ev::Show(side, line, m, banner, ..)) = &self.next
+                && self.coming.is_none()
+                && f + banner.map_or(1, |b| hud::lead_in(&b) as i32) >= due
+            {
+                // what the next line starts early, as --out has it
+                let text = data.line_text(self.setup.chr[*side], *line).0;
+                let next_card = data.next_card_text(&self.setup, banner.as_ref());
+                self.coming = Some((*banner, [text, next_card], due + lead));
+                self.text_over = true;
+                if !at_once && self.ended.is_none() && due - done > battle::TURN as i32 {
+                    self.screen.gauges(m.gauge);
+                }
+                if battle::marks_used(*line) {
+                    self.screen.mark(*side);
+                }
+            }
+            if f >= due {
+                match self.next.take() {
+                    Some(Ev::Show(side, line, meters, banner, input, cut)) => {
                         (self.sent, self.played) = (false, 0);
+                        (self.line, self.chosen, self.text_over, self.coming) = ((side, line), None, false, None);
                         let starts = line == ROUND_START_LINE;
                         let special = side == 0 && matches!(input, Some(battle::Input::Press(_)));
                         self.screen.set(meters, starts, banner.as_ref());
@@ -2330,21 +2678,20 @@ mod window {
                         if line == battle::NO_CARD_LINE {
                             self.screen.no_card(side);
                         }
-                        if battle::marks_used(line) {
-                            self.screen.mark(side);
-                        }
                         self.rounds += starts as usize;
                         (self.starts, self.banner) = (starts, banner);
+                        self.ended = battle::ends_round(self.setup.chr[side], line).then_some(side ^ 1);
+                        self.quiet |= self.ended.is_some();
                         self.subtitle = data.line_text(self.setup.chr[side], line);
-                        // end the last line on its last frame, as --out does, whichever frames were drawn
-                        sc.advance_to(data, self.len - 1);
-                        sc.now = self.len - 1;
+                        self.next_card = data.next_card_text(&self.setup, banner.as_ref());
+                        // the last line's frames that were not drawn, as --out steps them
+                        sc.advance_to(data, due - 1);
+                        self.clear = Some(sc.clear());
                         let (s, rng, speaker) = (&self.setup, &mut self.rng, &mut self.speaker);
-                        self.len = start_line(sc, data, s, rng, speaker, side, line)
-                            .min(cut.map_or(u32::MAX, |c| c.0)) as i32;
-                        // a race's widget starts at its scene's end (FUN_00036064)
+                        let over = start_line(sc, data, s, rng, speaker, side, line);
+                        (self.done, self.cut) = (cut.map_or(over, |c| c.0) as i32, cut.is_some());
                         self.carried = self.prompt.take().map(|p| (p, f as f32));
-                        self.prompt = input.map(|i| hud::Prompt::new(i.starting_at(self.len as u32)));
+                        self.prompt = input.map(|i| hud::Prompt::new(i.starting_at(over + battle::SETTLE)));
                         (self.start, f, self.stepped) = (Instant::now(), 0, 0);
                         const KEYS: [&str; 7] = [
                             "△ (C)",
@@ -2375,25 +2722,25 @@ mod window {
                         }
                     }
                     // a card with no reply: its gauge rises as its scene ends (no tone when nothing changed)
-                    Ok(Ev::Meters(m)) => self.screen.set(m, false, None),
-                    Ok(Ev::Ask(ask)) => {
+                    Some(Ev::Meters(m)) => self.screen.set(m, false, None),
+                    Some(Ev::Ask(ask)) => {
                         self.cursor = (0..3).find(|&i| ask.0[i].is_some()).unwrap_or(0);
                         (self.asked, self.turn) = (Some(Instant::now()), None);
                         self.choosing = Some(true);
                         self.ask = Some(ask);
                         self.prompt();
                     }
-                    Ok(Ev::End(won)) => {
+                    Some(Ev::End(won)) => {
                         println!(
                             "match over {}-{}: Z goes on (the start screen, or a story's list)",
                             won[0], won[1]
                         );
                         self.over = Some((won, Instant::now()));
                     }
-                    Err(_) => {}
+                    None => {}
                 }
             }
-            sc.first + f.min(self.len - 1).max(0)
+            sc.first + f.max(0)
         }
 
         /// The battle screen's sprites now: the meters, and the hand while side 0 chooses.
@@ -2407,50 +2754,64 @@ mod window {
                 open: self.asked.map_or(hud::TIME_LIMIT, |a| a.elapsed().as_secs_f32() * 30.0),
             });
             // while side 0 chooses, the front card's text ("" for an empty slot) and, during a turn, the old front
-            // card's; after the choice, the played card's, which is its line's (the hand's decide shows it)
+            // card's; after the choice, the played card's, which is its line's (the hand's decide shows it), and a
+            // combo's next card's
             let text = |i: usize| {
                 let card = self.ask.as_ref().and_then(|a| a.0[i].as_ref());
                 card.map_or("", |c| c.text.as_str())
             };
             let cards = match &self.ask {
                 Some(_) => [text(self.cursor), self.turn.map_or("", |t| text(t.0))],
-                None => [self.subtitle.0.as_str(), ""],
+                None => [self.subtitle.0.as_str(), self.next_card.as_str()],
             };
             let line_t = self.start.elapsed().as_secs_f32() * 30.0;
+            let (banner, cards) = match &self.coming {
+                Some((Some(b), [text, after], due)) => (Some((*b, line_t - *due as f32)), [text.as_str(), after]),
+                _ => (self.banner.map(|b| (b, line_t)), cards),
+            };
             // one step per line frame from its start, as --out does, so a line's load time is not stepped
             let now = line_t as u32 + 1;
             for _ in self.stepped..now {
                 self.screen.step();
             }
             self.stepped = self.stepped.max(now);
+            if let (true, Some(c)) = (self.starts && hud::flat(self.rounds - 1, line_t), &self.clear) {
+                return vec![c.clone()];
+            }
             let v = hud::View {
                 meters: self.screen.meters,
                 under: self.screen.under,
                 chr: self.setup.chr[0],
                 hand,
-                subtitle: !self.subtitle.0.is_empty(),
+                subtitle: !self.subtitle.0.is_empty() && !self.text_over,
                 round: self
                     .starts
                     .then_some((self.rounds.saturating_sub(1), line_t)),
-                banner: self.banner.map(|b| (b, line_t)),
+                ended: self.ended.map(|w| (self.rounds.saturating_sub(1), w, line_t)),
+                banner,
                 prompt: self.prompt.clone().map(|p| (p, line_t)),
                 carried: self.carried.clone().map(|(p, f)| (p, f + line_t)),
                 fx: self.screen.fx(),
                 t: self.shown.elapsed().as_secs_f32() * 30.0,
             };
-            let shown = hud::subtitle_page(&self.subtitle.0, line_t, self.subtitle.1);
-            let mut out = self.hud.draws(data, r, &v, shown, cards);
-            // port-only: the match's result over the last scene (the game's end scenes are not yet known)
-            if let Some((won, _)) = self.over {
-                let result = if won[0] > won[1] { "勝利" } else { "敗北" };
-                self.hud
-                    .text(data, r, result, false, 48.0, [240.0, 130.0], &mut out);
-                let score = format!("{} - {}", won[0], won[1]);
-                self.hud
-                    .text(data, r, &score, false, 24.0, [240.0, 166.0], &mut out);
-                self.hud
-                    .text(data, r, "Z", false, 14.0, [240.0, 262.0], &mut out);
-            }
+            let shown = match self.text_over {
+                true => "",
+                false => hud::subtitle_page(&self.subtitle.0, line_t, self.subtitle.1),
+            };
+            let Some((won, _)) = self.over else {
+                return self.hud.draws(data, r, &v, shown, cards);
+            };
+            // port-only: the match's result over the last scene, once the round card has gone; the battle screen
+            // stays hidden. shortcut: the game plays the winner's line and its result pages here (phase 6)
+            let mut out = vec![];
+            let result = if won[0] > won[1] { "勝利" } else { "敗北" };
+            self.hud
+                .text(data, r, result, false, true, 48.0, [240.0, 130.0], &mut out);
+            let score = format!("{} - {}", won[0], won[1]);
+            self.hud
+                .text(data, r, &score, false, true, 24.0, [240.0, 166.0], &mut out);
+            self.hud
+                .text(data, r, "Z", false, true, 14.0, [240.0, 262.0], &mut out);
             out
         }
 
@@ -2547,7 +2908,7 @@ mod window {
                 Choice::Special => {}
             }
             let _ = self.pick.send(c);
-            (self.ask, self.choosing) = (None, Some(false));
+            (self.ask, self.choosing, self.chosen) = (None, Some(false), Some(Instant::now()));
         }
 
         fn prompt(&self) {
@@ -2639,22 +3000,27 @@ mod window {
                 };
                 let y = 60.0 + 28.0 * (i - top) as f32;
                 self.hud
-                    .text(data, r, &text, false, 20.0, [240.0, y], &mut out);
+                    .text(data, r, &text, false, true, 20.0, [240.0, y], &mut out);
             }
             // the game's font has no arrows
             let help = "上下 選択　Z 決定　Esc 終了";
             self.hud
-                .text(data, r, help, false, 14.0, [240.0, 262.0], &mut out);
+                .text(data, r, help, false, true, 14.0, [240.0, 262.0], &mut out);
             out
         }
     }
 
-    /// The game's title page (`menu::Title`) in the window, stepped 30 times a second: the game's frame rate, the
-    /// float at `DAT_001682f0` + 4, is 30.0 (`FUN_00002f1c`). Read from the code, not yet measured for the menus
+    /// A page's updates since it started: once the screen has faded in (the manager's vt+0x34 as the fade in ends,
+    /// `FUN_0001f0fc`, `FUN_00018d6c`), and on a drawn frame, after its files have loaded, so none is skipped.
+    fn page_updates(start: &mut Option<Instant>, fading: bool) -> u32 {
+        if fading && start.is_none() { 0 } else { updates(*start.get_or_insert_with(now)) }
+    }
+
+    /// The game's title page (`menu::Title`) in the window, stepped 30 times a second.
     struct TitleScreen {
         page: menu::Title,
         hud: Hud,
-        /// set on the first drawn frame, after the page's files have loaded, so no steps are skipped for the loading
+        /// as `page_updates` sets it
         start: Option<Instant>,
         steps: u32,
     }
@@ -2671,12 +3037,11 @@ mod window {
         }
 
         /// Steps the page to now; its shown animations, the cursor bar on its choice's node.
-        fn draws(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
+        fn draws(&mut self, data: &Data, r: &mut render::Renderer, fading: bool) -> Vec<SpriteDraw> {
             let id = menu::TITLE_FILE;
             self.hud.load(data, r, id);
             let (ama, sizes) = &self.hud.files[&id];
-            let start = *self.start.get_or_insert_with(Instant::now);
-            let now = (start.elapsed().as_secs_f32() * 30.0) as u32;
+            let now = page_updates(&mut self.start, fading);
             for _ in self.steps..now {
                 self.page.step(|i| ama.len(i));
             }
@@ -2699,6 +3064,44 @@ mod window {
         }
     }
 
+    /// The game's logo page (`menu::Logo`) in the window, stepped 30 times a second as the title.
+    struct LogoScreen {
+        page: menu::Logo,
+        hud: Hud,
+        start: Option<Instant>,
+        steps: u32,
+    }
+
+    impl LogoScreen {
+        fn new() -> LogoScreen {
+            println!("logo");
+            LogoScreen {
+                page: menu::Logo::new(),
+                hud: Hud::default(),
+                start: None,
+                steps: 0,
+            }
+        }
+
+        /// Steps the page to now, `speaking` while the navigator's voice plays; the background, the logo and its fade.
+        fn draws(&mut self, data: &Data, r: &mut render::Renderer, speaking: bool) -> Vec<SpriteDraw> {
+            let id = menu::LOGO_FILE;
+            self.hud.load(data, r, id);
+            let now = page_updates(&mut self.start, false);
+            for _ in self.steps..now {
+                self.page.step(speaking);
+            }
+            self.steps = self.steps.max(now);
+            let (ama, sizes) = &self.hud.files[&id];
+            let mut out = vec![];
+            for anim in [0, 2 + self.page.at] {
+                sprite_draws(ama, sizes, HUD_SET + id as usize, anim, 0.0, HUD_LAYER, [0.0; 2], &mut out);
+            }
+            out.push(screen_fill([1.0, 1.0, 1.0, (255.0 * self.page.level()).trunc() / 255.0]));
+            out
+        }
+    }
+
     /// The game's main menu page (`menu::MainMenu`) in the window, stepped 30 times a second as the title.
     struct MainScreen {
         page: menu::MainMenu,
@@ -2712,6 +3115,8 @@ mod window {
         /// as the title's
         start: Option<Instant>,
         steps: u32,
+        /// ID14203's frame
+        skyline: f32,
     }
 
     /// The description's size and centre (`FUN_0009f474`: size 14, on ID14203's segment 1 at (240, 220)), drawn as
@@ -2719,11 +3124,17 @@ mod window {
     const DESC_SIZE: f32 = 14.0;
     const DESC_AT: [f32; 2] = [240.0, 220.0];
 
-    /// One frame of a page's dialog, its tones handed to the page's.
-    fn step_dialog(dialog: &mut Option<(menu::Dialog, Vec<String>)>, ama: &sprite::Ama, tones: &mut Vec<i32>) {
+    /// One frame of a page's dialog, its tones and voices handed to the page's.
+    fn step_dialog(
+        dialog: &mut Option<(menu::Dialog, Vec<String>)>,
+        ama: &sprite::Ama,
+        tones: &mut Vec<i32>,
+        voices: &mut Vec<usize>,
+    ) {
         if let Some((d, _)) = dialog {
             d.step(|i| ama.len(i));
             tones.append(&mut d.tones);
+            voices.append(&mut d.voices);
         }
     }
 
@@ -2747,6 +3158,7 @@ mod window {
                 dialog: None,
                 start: None,
                 steps: 0,
+                skyline: 0.0,
             }
         }
 
@@ -2755,33 +3167,37 @@ mod window {
             if self.page.cancel() {
                 let message = self.texts.get(26).cloned().unwrap_or_default();
                 let texts = yes_no(message, &self.labels);
-                self.dialog = Some((menu::Dialog::new(&data.registry.0, 1, menu::dialog_shows(&texts)), texts));
+                self.dialog = Some((menu::Dialog::new(&data.registry.0, 1, menu::dialog_shows(&texts), true), texts));
                 println!("dialog");
             }
         }
 
         /// Steps the page to now; the background, header, skyline, ID14199's shown animations (the cursor bars on
         /// their item and row) and the description.
-        fn draws(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
+        fn draws(&mut self, data: &Data, r: &mut render::Renderer, fading: bool) -> Vec<SpriteDraw> {
             for id in menu::MAIN_FILES {
                 self.hud.load(data, r, id);
             }
-            let start = *self.start.get_or_insert_with(Instant::now);
-            let now = (start.elapsed().as_secs_f32() * 30.0) as u32;
             self.hud.load(data, r, menu::DIALOG_FILE);
+            let now = page_updates(&mut self.start, fading);
             let items = &self.hud.files[&menu::MAIN_FILES[3]].0;
             let boxes = &self.hud.files[&menu::DIALOG_FILE].0;
             for _ in self.steps..now {
-                self.page.step(|i| items.len(i));
-                step_dialog(&mut self.dialog, boxes, &mut self.page.tones);
-            }
-            if take_answer(&mut self.dialog) == Some(true) {
-                self.page.quit();
+                // the page sees the answer the update after the dialog has closed, and stands still behind it
+                // (`FUN_0009a08c`, `Dialog::stepped`; test 93)
+                if take_answer(&mut self.dialog) == Some(true) {
+                    self.page.quit();
+                }
+                if self.dialog.as_ref().is_none_or(|(d, _)| !d.stepped) && self.page.result.is_none() {
+                    self.page.step(|i| items.len(i));
+                    self.skyline += 1.0;
+                }
+                step_dialog(&mut self.dialog, boxes, &mut self.page.tones, &mut self.page.voices);
             }
             self.steps = self.steps.max(now);
             let mut out = vec![];
             // the background and header held on frame 0; the skyline plays on its own
-            for (id, t) in [(14197, 0.0), (14201, 0.0), (14203, now as f32)] {
+            for (id, t) in [(14197, 0.0), (14201, 0.0), (14203, self.skyline)] {
                 let (ama, sizes) = &self.hud.files[&id];
                 sprite_draws(ama, sizes, HUD_SET + id as usize, 0, t, HUD_LAYER, [0.0; 2], &mut out);
             }
@@ -2805,7 +3221,10 @@ mod window {
             if let Some((d, texts)) = &self.dialog {
                 dialog_draws(&mut self.hud, data, r, d, texts, &mut out);
             }
-            bar_draws(&mut self.hud, data, r, &self.labels, &menu::MAIN_BAR, &mut out);
+            // the page's start opens the bar (`FUN_00096354`): none during the fade in (test 93)
+            if self.start.is_some() {
+                bar_draws(&mut self.hud, data, r, &self.labels, &menu::MAIN_BAR, &mut out);
+            }
             out
         }
     }
@@ -2835,7 +3254,7 @@ mod window {
         let top = centre[1] - rows.len().max(1) as f32 * (size + 2.0) / 2.0;
         for (k, row) in rows.iter().enumerate() {
             let at = [left + widths[k] / 2.0, top + size + pitch * k as f32];
-            hud.text(data, r, row, false, size, at, out);
+            hud.text(data, r, row, false, false, size, at, out);
         }
     }
 
@@ -2843,18 +3262,6 @@ mod window {
     fn yes_no(message: String, labels: &[String]) -> Vec<String> {
         let label = |i: usize, s: &str| labels.get(i).cloned().unwrap_or_else(|| s.to_string());
         vec![message, label(12, "はい"), label(13, "いいえ")]
-    }
-
-    /// The whole screen in one colour, over the page.
-    fn screen_fill(col: [f32; 4]) -> SpriteDraw {
-        let vert = |x: f32, y: f32| Vertex {
-            pos: [x / 240.0 - 1.0, 1.0 - y / 136.0, 0.0],
-            nrm: [0.0; 3],
-            uv: [0.0; 2],
-            col,
-        };
-        let q = [vert(0.0, 0.0), vert(0.0, 272.0), vert(480.0, 0.0), vert(480.0, 272.0)];
-        ([0, 1, 2, 2, 1, 3].map(|k| q[k]).to_vec(), None, false, HUD_LAYER, [0.0; 4])
     }
 
     /// A dialog (`menu::Dialog`) over a page: the page whitened (0xC0FFFFFF over the whole screen,
@@ -2949,7 +3356,7 @@ mod window {
             sprite_draws(ama, sizes, set, anims[b] as usize, 0.0, HUD_LAYER, [layout[k].0, 0.0], out);
         }
         for (k, &(_, label)) in layout.iter().enumerate() {
-            hud.text(data, r, texts[k], false, size, [label - label_w[k] / 2.0, y0], out);
+            hud.text(data, r, texts[k], false, false, size, [label - label_w[k] / 2.0, y0], out);
         }
     }
 
@@ -2991,29 +3398,31 @@ mod window {
                 let name = self.labels.get(103 + self.page.cursor).map_or("", |s| s.as_str());
                 let ask = self.texts.get(255).map_or("", |s| s.as_str());
                 let texts = yes_no(format!("{name}{ask}"), &self.labels);
-                self.dialog = Some((menu::Dialog::new(&data.registry.0, 4, menu::dialog_shows(&texts)), texts));
+                self.dialog = Some((menu::Dialog::new(&data.registry.0, 4, menu::dialog_shows(&texts), false), texts));
                 println!("dialog");
             }
         }
 
         /// Steps the page to now; its four files' shown animations (the cursor bar on its title), the
         /// description and the button bar.
-        fn draws(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
+        fn draws(&mut self, data: &Data, r: &mut render::Renderer, fading: bool) -> Vec<SpriteDraw> {
             for id in menu::STORY_FILES {
                 self.hud.load(data, r, id);
             }
-            let start = *self.start.get_or_insert_with(Instant::now);
-            let now = (start.elapsed().as_secs_f32() * 30.0) as u32;
             self.hud.load(data, r, menu::DIALOG_FILE);
+            let now = page_updates(&mut self.start, fading);
             let files = &self.hud.files;
             for _ in self.steps..now {
-                self.page
-                    .step(|w, i| files[&menu::STORY_FILES[w]].0.len(i));
+                // as the main menu's
+                if take_answer(&mut self.dialog) == Some(true) {
+                    self.page.play();
+                }
+                if self.dialog.as_ref().is_none_or(|(d, _)| !d.stepped) {
+                    self.page
+                        .step(|w, i| files[&menu::STORY_FILES[w]].0.len(i));
+                }
                 let boxes = &files[&menu::DIALOG_FILE].0;
-                step_dialog(&mut self.dialog, boxes, &mut self.page.tones);
-            }
-            if take_answer(&mut self.dialog) == Some(true) {
-                self.page.play();
+                step_dialog(&mut self.dialog, boxes, &mut self.page.tones, &mut self.page.voices);
             }
             self.steps = self.steps.max(now);
             let mut out = vec![];
@@ -3048,7 +3457,9 @@ mod window {
                 }
                 _ => &menu::STORY_BAR,
             };
-            bar_draws(&mut self.hud, data, r, &self.labels, buttons, &mut out);
+            if self.start.is_some() {
+                bar_draws(&mut self.hud, data, r, &self.labels, buttons, &mut out);
+            }
             out
         }
     }
@@ -3113,6 +3524,7 @@ mod window {
         dialog: Option<(menu::Dialog, Vec<String>)>,
         row: Option<usize>,
         tones: Vec<i32>,
+        voices: Vec<usize>,
         start: Instant,
         steps: u32,
         /// once decided: where to, and the fade to black's updates so far
@@ -3130,7 +3542,8 @@ mod window {
                 dialog: None,
                 row: None,
                 tones: vec![],
-                start: Instant::now(),
+                voices: vec![],
+                start: now(),
                 steps: 0,
                 fade: None,
                 next: None,
@@ -3160,10 +3573,10 @@ mod window {
         /// list, as its open call's fifth word is 0; ○ 決定 ✕ 戻る for the yes/no, `FUN_0008b160`).
         fn draws(&mut self, hud: &mut Hud, data: &Data, r: &mut render::Renderer, out: &mut Vec<SpriteDraw>) {
             hud.load(data, r, menu::DIALOG_FILE);
-            let now = (self.start.elapsed().as_secs_f32() * 30.0) as u32;
+            let now = updates(self.start);
             let boxes = &hud.files[&menu::DIALOG_FILE].0;
             for _ in self.steps..now {
-                step_dialog(&mut self.dialog, boxes, &mut self.tones);
+                step_dialog(&mut self.dialog, boxes, &mut self.tones, &mut self.voices);
                 // FUN_00097270(0.2, 1): to black in 1 / (0.2 · 30) a step, then the next sequence
                 // shortcut: the game fades back in over the battle, saves, and fades out again first (no saves here)
                 // the fully black frame shows for one update before the switch, as in the game (test 93)
@@ -3183,7 +3596,7 @@ mod window {
                 (Some(_), None) if cursor >= 2 => {
                     let message = self.texts.get(0xB5 + cursor).cloned().unwrap_or_default();
                     let texts = yes_no(message, &self.labels);
-                    self.dialog = Some((menu::Dialog::new(&data.registry.0, 4, menu::dialog_shows(&texts)), texts));
+                    self.dialog = Some((menu::Dialog::new(&data.registry.0, 4, menu::dialog_shows(&texts), true), texts));
                     self.row = Some(cursor);
                     println!("dialog");
                 }
@@ -3207,18 +3620,22 @@ mod window {
         }
     }
 
+    /// The random state: --seed's, else a new one each time.
+    fn seed(args: &Args) -> u32 {
+        if args.seeded {
+            return args.seed;
+        }
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        t.map_or(1, |t| t.subsec_nanos() | 1)
+    }
+
     /// A match in its own thread, played from the window. The scenes start with side 1's, the round's first
     /// attacker, as in render_battle. Without --seed each match draws from a new random state.
     pub fn start(args: &Args, data: &'static Data, arg: &str) -> Live {
         let (ev_tx, ev) = mpsc::channel();
         let (pick, pick_rx) = mpsc::channel();
         let (landed, landed_rx) = mpsc::channel();
-        let seed = if args.seeded {
-            args.seed
-        } else {
-            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-            t.map_or(1, |t| t.subsec_nanos() | 1)
-        };
+        let seed = seed(args);
         let owned = arg.to_string();
         std::thread::spawn(move || {
             let mut me = Remote {
@@ -3243,7 +3660,14 @@ mod window {
             rng: battle::Rng(seed),
             speaker: 1,
             start: Instant::now(),
-            len: 0,
+            done: 0,
+            // the first round's title waits for nothing
+            cut: true,
+            line: (0, 0),
+            next: None,
+            chosen: None,
+            text_over: false,
+            coming: None,
             ask: None,
             cursor: 0,
             asked: None,
@@ -3255,9 +3679,13 @@ mod window {
             shown: Instant::now(),
             stepped: 0,
             subtitle: (String::new(), -1),
+            next_card: String::new(),
             rounds: 0,
             starts: false,
             banner: None,
+            ended: None,
+            quiet: false,
+            clear: None,
             prompt: None,
             carried: None,
             landed,
@@ -3272,6 +3700,8 @@ mod window {
     /// The tag of the BGM stream (stream 0 of `DAT_00176540`): the battle's BGM, the menus', the match's jingle
     /// and a movie's sound, one at a time
     const BGM: u32 = 2;
+    /// and of the navigator's voice (stream 2)
+    const VOICE: u32 = 3;
 
     /// A movie playing over the whole screen (`FUN_0007a784`), its frames shown at their own rate from its start.
     struct Playing {
@@ -3289,15 +3719,15 @@ mod window {
             if let Some(o) = sound {
                 o.stop_tagged(BGM);
                 if let Some(p) = adx.and_then(|s| audio::adx(&data.ex(s))) {
-                    o.play_tagged(BGM, p);
+                    o.play_tagged(BGM, Arc::new(p));
                 }
             }
-            Some(Playing { m, start: Instant::now() })
+            Some(Playing { m, start: now() })
         }
 
         /// The frame due now, as a sprite over the whole screen (the last one shown once the movie has ended).
         fn draw(&mut self, r: &mut render::Renderer) -> SpriteDraw {
-            let due = (self.start.elapsed().as_secs_f64() * movie::FPS) as u32;
+            let due = (now().duration_since(self.start).as_secs_f64() * movie::FPS) as u32;
             if let Some(rgba) = self.m.up_to(due) {
                 let texs = HashMap::from([(0, (self.m.width, self.m.height, rgba))]);
                 r.add_sprite_textures(MOVIE_SET, &texs);
@@ -3318,11 +3748,11 @@ mod window {
 
     impl Fade {
         fn new(white: bool, out: bool) -> Fade {
-            Fade { white, out, start: Instant::now() }
+            Fade { white, out, start: now() }
         }
 
         fn steps(&self) -> u32 {
-            (self.start.elapsed().as_secs_f32() * 30.0) as u32
+            updates(self.start)
         }
 
         /// Over one update after its last level: the game shows the fully faded frame before it switches (test 93); the
@@ -3347,6 +3777,9 @@ mod window {
         After((usize, usize), bool),
     }
 
+    /// The window and its surface.
+    type Shown = (Arc<Window>, wgpu::Surface<'static>);
+
     /// The window: a free scene, a match (`live`), or the start screen (`menu`), which comes back after a match.
     struct App {
         args: Args,
@@ -3355,6 +3788,14 @@ mod window {
         menu: Option<Menu>,
         /// the game's title page, before the start screen
         title: Option<TitleScreen>,
+        /// the game's logo page, after the title was left alone
+        logo: Option<LogoScreen>,
+        /// the title's and the logo page's navigator (`menu::navigator`), the random numbers that pick it and the
+        /// voices, how often the main menu has opened, and when the voice playing ends
+        navigator: usize,
+        rng: battle::Rng,
+        visits: u32,
+        voice_end: Instant,
         /// the game's main menu, after the title
         main: Option<MainScreen>,
         /// the game's story list, from the main menu's ストーリーモード
@@ -3379,11 +3820,11 @@ mod window {
         then: Option<Then>,
         /// the screen fading, over everything
         fade: Option<Fade>,
-        /// the sound device; silent with --background
+        /// the sound device; silent with --background, none in `write_menu`
         sound: Option<audio::Output>,
+        /// the window and its surface: none in `write_menu`
         state: Option<(
-            Arc<Window>,
-            wgpu::Surface<'static>,
+            Option<Shown>,
             render::Renderer,
             Scene,
             std::time::Instant,
@@ -3415,8 +3856,38 @@ mod window {
             self.play_music(bgm);
         }
 
+        /// Plays navigator voice `id` (`FUN_000ca10c`) in place of the one playing.
+        /// shortcut: the save picks the main menu's and the story list's navigator (+0x11EC); a new game's is 0
+        fn voice(&mut self, id: usize, navigator: usize) {
+            let file = |e| self.data.registry.get(menu::VOICES[navigator], e);
+            let files: Vec<u32> = menu::voice_entries(id, self.visits).map(file).filter(|&f| f != 0).collect();
+            if files.is_empty() {
+                return;
+            }
+            let file = files[self.rng.next() as usize % files.len()];
+            match UPDATE.load(Relaxed) {
+                u32::MAX => println!("voice {id:#x}: ID{file:05}"),
+                n => println!("update {n}: voice {id:#x}: ID{file:05}"),
+            }
+            if let Some(p) = self.data.sound(&scene::Sound::File(file)) {
+                let secs = p.samples.len() as f64 / p.channels as f64 / p.rate as f64;
+                self.voice_end = now() + Duration::try_from_secs_f64(secs).unwrap_or_default();
+                if let Some(o) = &self.sound {
+                    o.stop_tagged(VOICE);
+                    o.play_tagged(VOICE, p);
+                }
+            }
+        }
+
+        /// The main menu's page, counted for its greeting (`menu::voice_entries`).
+        fn main_menu(&mut self) -> Option<MainScreen> {
+            self.visits += 1;
+            Some(MainScreen::new(self.data))
+        }
+
         /// Plays entry `i` of the BGM list (registry category 29) on the BGM stream, unless it plays already.
-        /// shortcut: whether the game restarts a track already playing is not read
+        /// shortcut: whether the game restarts a track already playing is not read; a round's restart decodes the
+        /// whole track again on this thread, about one frame's time
         fn play_music(&mut self, i: Option<usize>) {
             if self.music == i {
                 return;
@@ -3433,12 +3904,12 @@ mod window {
 
         /// The scene and sounds again for what shows now; the clock starts after the loading.
         fn reload(&mut self) {
-            let Some((win, surface, mut r, _, _)) = self.state.take() else {
+            let Some((win, mut r, _, _)) = self.state.take() else {
                 return;
             };
             let scene = self.scene(&mut r);
             self.bgm();
-            self.state = Some((win, surface, r, scene, Instant::now()));
+            self.state = Some((win, r, scene, now()));
         }
 
         /// A screen has closed: true once the screen has faded out (white or black), when the caller switches; the
@@ -3518,6 +3989,21 @@ mod window {
                         }
                     }
                     (true, KeyCode::Enter) => self.next_movie(true),
+                    (true, KeyCode::Escape) => self.exit = true,
+                    _ => {}
+                }
+                return;
+            }
+            // the logo page: Enter is START, Z is ○; the voice stops (`FUN_00092e08`)
+            if let Some(l) = &mut self.logo {
+                match (down, k) {
+                    (true, KeyCode::Enter | KeyCode::KeyZ) => {
+                        l.page.press();
+                        self.voice_end = now();
+                        if let Some(o) = &self.sound {
+                            o.stop_tagged(VOICE);
+                        }
+                    }
                     (true, KeyCode::Escape) => self.exit = true,
                     _ => {}
                 }
@@ -3680,7 +4166,7 @@ mod window {
                 KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
             );
             if arrow && down {
-                self.arrow = Some((k, Instant::now(), 0));
+                self.arrow = Some((k, now(), 0));
             } else if self.arrow.is_some_and(|a| a.0 == k) {
                 self.arrow = None;
             }
@@ -3688,8 +4174,9 @@ mod window {
         }
 
         fn redraw(&mut self) {
+            // a movie reads the pad itself, with no 2 updates' delay (`FUN_0001efb4`, `FUN_00045b28`)
             while let Some(&(t, k, down)) = self.keys.front()
-                && t.elapsed().as_secs_f32() >= 2.0 / 30.0
+                && (updates(t) >= 2 || self.playing.is_some())
             {
                 self.keys.pop_front();
                 self.deliver(k, down);
@@ -3704,16 +4191,16 @@ mod window {
             if let Some((k, t0, n)) = self.arrow
                 && (self.title.is_some() || self.main.is_some() || self.story.is_some() || self.after.is_some())
             {
-                let f = (t0.elapsed().as_secs_f32() * 30.0) as u32;
+                let f = updates(t0);
                 if f >= 6 && (f - 6) / 3 + 1 > n {
                     self.arrow = Some((k, t0, n + 1));
                     self.key(k, true);
                 }
             }
             // START on the title's movie has faded to white: the movie stops and the page fades in from white (SEQ
-            // TITLE's state 5, `FUN_0001f0fc`). shortcut: the game holds white about 3 updates more while the movie
-            // stops (test 93)
-            if matches!(self.then, Some(Then::Title)) && self.fade.as_ref().is_some_and(|f| f.out && f.done()) {
+            // TITLE's state 5, `FUN_0001f0fc`), 2 updates later than a screen that closes: `FUN_0001f084` stops the
+            // movie, then state 5 waits for it (4 white frames in all, test 93)
+            if matches!(self.then, Some(Then::Title)) && self.fade.as_ref().is_some_and(|f| f.out && f.steps() > 8) {
                 self.next_movie(true);
                 self.fade = Some(Fade::new(true, false));
             }
@@ -3732,9 +4219,19 @@ mod window {
                 if c == 0 {
                     self.queue(Then::Battle(0, 0));
                 } else {
-                    self.main = Some(MainScreen::new(self.data));
+                    self.main = self.main_menu();
                     self.fade = Some(Fade::new(false, false));
                 }
+            } else if self.title.as_ref().is_some_and(|t| t.page.idle()) && self.faded(true) {
+                // no choice for 60 s: the logo page, which fades itself, then the title again (`FUN_000156cc`)
+                self.title = None;
+                self.fade = None;
+                self.logo = Some(LogoScreen::new());
+                self.navigator = menu::navigator(&mut self.rng, self.navigator);
+            }
+            if self.logo.as_ref().is_some_and(|l| l.page.closed) {
+                self.logo = None;
+                self.queue(Then::Title);
             }
             // the main menu has closed: ✕ goes back to the title; シングルモード's ストーリーモード opens the story list
             // and フリー対戦モード goes to the engine's start screen (port-only: character select is not there yet)
@@ -3761,7 +4258,7 @@ mod window {
                 match res {
                     menu::StoryResult::Story(c) => self.queue(Then::Battle(c, 0)),
                     menu::StoryResult::Back => {
-                        self.main = Some(MainScreen::new(self.data));
+                        self.main = self.main_menu();
                         self.fade = Some(Fade::new(false, false));
                     }
                 }
@@ -3777,7 +4274,7 @@ mod window {
                 match next {
                     Next::Battle(c, b) => self.queue(Then::Battle(c, b)),
                     Next::Story(c) => self.story = Some(StoryScreen::new(self.data, c, self.progress)),
-                    Next::Main => self.main = Some(MainScreen::new(self.data)),
+                    Next::Main => self.main = self.main_menu(),
                 }
                 // reloading stops the sounds: not under a movie
                 if self.then.is_none() {
@@ -3798,6 +4295,17 @@ mod window {
             if self.playing.is_none() && (self.main.is_some() || self.story.is_some()) {
                 self.play_music(Some(1));
             }
+            // the battle's BGM fades out at a round's end and starts again with the next round (Live::quiet)
+            let theme = self.live.as_ref().filter(|l| l.over.is_none());
+            match theme.map(|l| (l.quiet, battle::bgm(&l.setup))) {
+                Some((false, bgm)) => self.play_music(bgm),
+                Some((true, _)) if self.music.take().is_some() => {
+                    if let Some(o) = &self.sound {
+                        o.fade_tagged(BGM);
+                    }
+                }
+                _ => {}
+            }
             // the match's end: entry 0x1A for side 0's win, else 0x1B (`FUN_00041534`, BGM 7 / 8)
             if let Some(l) = &mut self.live
                 && let (Some((won, _)), false) = (l.over, l.jingle)
@@ -3805,19 +4313,43 @@ mod window {
                 l.jingle = true;
                 self.play_music(Some(if won[0] > won[1] { 0x1A } else { 0x1B }));
             }
-            let Some((win, surface, r, scene, t0)) = &mut self.state else {
+            // the title's and the logo page's voices are the title navigator's, the others the save's
+            let own = self.navigator;
+            let said = [
+                self.logo.as_mut().map(|l| (&mut l.page.voices, own)),
+                self.title.as_mut().map(|t| (&mut t.page.voices, own)),
+                self.main.as_mut().map(|m| (&mut m.page.voices, 0)),
+                self.story.as_mut().map(|s| (&mut s.page.voices, 0)),
+                self.after.as_mut().map(|a| (&mut a.voices, 0)),
+            ];
+            let said: Vec<(usize, usize)> = said
+                .into_iter()
+                .flatten()
+                .flat_map(|(v, n)| v.drain(..).map(move |id| (id, n)))
+                .collect();
+            for (id, navigator) in said {
+                self.voice(id, navigator);
+            }
+            // a page starts on the fade in's last step (test 93)
+            let fading = self.fade.as_ref().is_some_and(|f| f.steps() < 6);
+            let speaking = now() < self.voice_end;
+            let Some((win, r, scene, t0)) = &mut self.state else {
                 return;
             };
             // scenes run one frame per game frame, 30 per second (docs/scene-opcodes.md)
             let f = match &mut self.live {
                 Some(l) => l.frame(scene, self.data),
-                None => scene.first + (t0.elapsed().as_secs_f32() * 30.0) as i32,
+                None => scene.first + updates(*t0) as i32,
             };
-            let (wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame)) = surface.get_current_texture()
-            else {
-                win.request_redraw();
-                return;
+            let frame = match win {
+                None => None,
+                Some((win, surface)) => match surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
+                    _ => {
+                        win.request_redraw();
+                        return;
+                    }
+                },
             };
             scene.advance_to(self.data, f);
             // shortcut: a sound starts when the window draws its frame, so up to a frame late
@@ -3842,6 +4374,9 @@ mod window {
             // the scene behind a movie still runs: its sounds are dropped, only the movie's own plays
             let quiet = self.playing.is_some();
             for s in scene.player.sounds.drain(..).chain(tones).chain(sys) {
+                if win.is_none() && !quiet {
+                    println!("update {}: {s:?}", UPDATE.load(Relaxed));
+                }
                 if !quiet && let (Some(o), Some(p)) = (&self.sound, self.data.sound(&s)) {
                     o.play(p);
                 }
@@ -3858,7 +4393,6 @@ mod window {
                     o.play_tagged(CHOICE, p);
                 }
             }
-            let px = win.inner_size();
             let posed = scene.posed(f);
             // side 0's mashes in a wide window drive a class B meter: its presses after the first
             scene.player.mashes = self.live.as_ref().and_then(|l| l.prompt.as_ref()).map_or(0, |p| {
@@ -3873,12 +4407,14 @@ mod window {
                 if let Some(a) = &mut self.after {
                     a.draws(&mut l.hud, self.data, r, &mut sprites);
                 }
+            } else if let Some(l) = &mut self.logo {
+                sprites.extend(l.draws(self.data, r, speaking));
             } else if let Some(t) = &mut self.title {
-                sprites.extend(t.draws(self.data, r));
+                sprites.extend(t.draws(self.data, r, fading));
             } else if let Some(m) = &mut self.main {
-                sprites.extend(m.draws(self.data, r));
+                sprites.extend(m.draws(self.data, r, fading));
             } else if let Some(s) = &mut self.story {
-                sprites.extend(s.draws(self.data, r));
+                sprites.extend(s.draws(self.data, r, fading));
             } else if let Some(m) = &mut self.menu {
                 sprites.extend(m.draws(self.data, r));
             }
@@ -3889,8 +4425,16 @@ mod window {
             if let Some(f) = &self.fade {
                 sprites.push(f.draw());
             }
+            let view = scene.frame(f, &posed, &sprites);
+            let (Some((win, _)), Some(frame)) = (win, frame) else {
+                let (w, h) = out_size(self.args.scale);
+                let path = format!("{}/frame_{:05}.png", self.args.out, UPDATE.load(Relaxed));
+                image::save_buffer(&path, &r.draw_to_image(&view, w, h), w, h, image::ColorType::Rgba8).unwrap();
+                return;
+            };
+            let px = win.inner_size();
             r.draw(
-                &scene.frame(f, &posed, &sprites),
+                &view,
                 &frame.texture.create_view(&Default::default()),
                 px.width,
                 px.height,
@@ -3964,7 +4508,7 @@ mod window {
             let scene = self.scene(&mut r);
             self.bgm();
             // the clock starts after the device and the BGM are ready, so no frames are skipped for them
-            self.state = Some((win.clone(), surface, r, scene, Instant::now()));
+            self.state = Some((Some((win.clone(), surface)), r, scene, now()));
             win.request_redraw();
         }
 
@@ -3982,7 +4526,7 @@ mod window {
                 }
                 WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
                     if let PhysicalKey::Code(k) = event.physical_key {
-                        self.keys.push_back((Instant::now(), k, event.state.is_pressed()));
+                        self.keys.push_back((now(), k, event.state.is_pressed()));
                     }
                 }
                 WindowEvent::RedrawRequested => {
@@ -3996,37 +4540,106 @@ mod window {
         }
     }
 
+    impl App {
+        fn new(args: Args, data: &'static Data, live: Option<Live>) -> App {
+            let menu = (args.menu || live.is_some()).then(|| Menu::new(data));
+            let title_movie = args.menu && live.is_none();
+            // 0 is a fixed point: `menu::navigator` would draw the same one for ever
+            let mut rng = battle::Rng(seed(&args).max(1));
+            let mut app = App {
+                args,
+                data,
+                live,
+                menu,
+                title: None,
+                logo: None,
+                // 9 is no navigator, so any can be the first
+                navigator: menu::navigator(&mut rng, 9),
+                rng,
+                visits: 0,
+                voice_end: now(),
+                main: None,
+                story: None,
+                story_back: None,
+                after: None,
+                music: None,
+                progress: menu::Progress::default(),
+                arrow: None,
+                keys: Default::default(),
+                exit: false,
+                playing: None,
+                movies: Default::default(),
+                then: None,
+                fade: None,
+                sound: None,
+                state: None,
+            };
+            if title_movie {
+                app.queue(Then::Title);
+            }
+            app
+        }
+    }
+
+    /// --keys: each press's update and the key that stands for its button in the menus.
+    pub fn parse_keys(s: &str) -> Vec<(u32, KeyCode)> {
+        let key = |button| match button {
+            "start" => KeyCode::Enter,
+            "circle" => KeyCode::KeyZ,
+            "cross" => KeyCode::KeyV,
+            "triangle" => KeyCode::KeyX,
+            "up" => KeyCode::ArrowUp,
+            "down" => KeyCode::ArrowDown,
+            "left" => KeyCode::ArrowLeft,
+            "right" => KeyCode::ArrowRight,
+            _ => panic!("--keys: unknown button {button}"),
+        };
+        s.split(',')
+            .map(|k| k.split_once(':').expect("--keys UPDATE:BUTTON,..."))
+            .map(|(at, button)| (at.parse().expect("--keys UPDATE:BUTTON,..."), key(button)))
+            .collect()
+    }
+
+    #[test]
+    fn keys_parse() {
+        let want = vec![(120, KeyCode::Enter), (200, KeyCode::KeyZ)];
+        assert_eq!(parse_keys("120:start,200:circle"), want);
+    }
+
+    /// --menu with --out: the window's screens to `out`/frame_NNNNN.png, one a game update, with --keys' presses,
+    /// each let go on the next update.
+    /// shortcut: ends where a match starts (--battle with --out renders those)
+    pub fn write_menu(mut args: Args, data: &'static Data) {
+        let frames = args.frames.expect("--menu with --out needs --frames");
+        let keys = std::mem::take(&mut args.keys);
+        // the same frames and voices each run
+        args.seeded = true;
+        std::fs::create_dir_all(&args.out).unwrap();
+        UPDATE.store(0, Relaxed);
+        let mut app = App::new(args, data, None);
+        let (device, queue) = gpu();
+        let mut r = render::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
+        let scene = app.scene(&mut r);
+        app.state = Some((None, r, scene, now()));
+        let mut n = 0;
+        while n < frames && app.live.is_none() {
+            UPDATE.store(n, Relaxed);
+            for &(at, k) in &keys {
+                if n == at || n == at + 1 {
+                    app.keys.push_back((now(), k, n == at));
+                }
+            }
+            app.redraw();
+            n += 1;
+        }
+        println!("{n} frames -> {}", app.args.out);
+    }
+
     /// Opens the window: `live` is a match to play (--battle), else the start screen (--menu) or a free scene.
     /// After a match the start screen shows.
     pub fn run(args: Args, data: &'static Data, live: Option<Live>) {
-        let menu = (args.menu || live.is_some()).then(|| Menu::new(data));
-        let title_movie = args.menu && live.is_none();
         let el = EventLoop::new().unwrap();
-        let mut app = App {
-            args,
-            data,
-            live,
-            menu,
-            title: None,
-            main: None,
-            story: None,
-            story_back: None,
-            after: None,
-            music: None,
-            progress: menu::Progress::default(),
-            arrow: None,
-            keys: Default::default(),
-            exit: false,
-            playing: None,
-            movies: Default::default(),
-            then: None,
-            fade: None,
-            sound: None,
-            state: None,
-        };
-        if title_movie {
-            app.queue(Then::Title);
-        }
+        let mut app = App::new(args, data, live);
         el.run_app(&mut app).unwrap();
         if let (Some(path), Some(o)) = (&app.args.sound_tap, &app.sound) {
             let t = o.take_tap();

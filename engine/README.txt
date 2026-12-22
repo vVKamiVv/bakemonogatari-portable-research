@@ -78,9 +78,10 @@ opens the list of what next.
 Not in this version
 -------------------
 
-The story's talk parts, the deck editor (its rows in the list after a battle play on as the first
-row), the game's menus past the story list (character select, options and the rest), saves, the battle
-end scenes, the tutorial's lessons, and your own counter to the computer's special.
+The tutorial's lessons, the story's talk parts, the deck editor (its rows in the list after a battle
+play on as the first row), the game's menus past the story list (character select, options and the
+rest), saves, and the winner's line and the result pages after a match. You cannot counter the
+computer's special, interrupt its card or answer its missed button press yet.
 Other gaps and what is not yet checked against the game are listed in the source repository's docs:
 docs/release.md and docs/open-checks.md.
 

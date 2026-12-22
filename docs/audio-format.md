@@ -37,6 +37,9 @@ header's flags byte at +0x13 is 0). The header is big-endian:
 | BGM | stereo | 44,100 Hz |
 | ambience | mono | 44,100 Hz |
 
+A file's length in seconds is samples / rate. In scene frames it is 30 times that (`audio::adx_frames`). A battle scene
+waits for its voice's end by this length ([scene-opcodes.md](scene-opcodes.md#how-scenes-run)).
+
 **Decoding.** Frames are interleaved by channel. Each frame holds a big-endian scale, then 32 signed 4-bit deltas,
 high nibble first. Each sample is delta × scale + ((c1 · h1 + c2 · h2) >> 12), with h1 and h2 the channel's last
 two samples. c1 and c2 come from the high-pass frequency and the sample rate (the standard ADX coefficients). The
@@ -148,6 +151,12 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   | 9 | the battle theme | the opponent of the player's side (setup word 2 + (word 1 = 0)) | each round's start (`FUN_00043398` step 0xF; fade out 30, in 0), so the theme starts again each round; a special's end (`FUN_0003ceec`, `FUN_0003d088`; fade out 15, in 0, then played with 15 / 15, test 86) |
   | 10 | the special theme | the special's own side (player +8) | a special's first step (`FUN_0003cdc0`), and a race's defender starting its special (`FUN_000361d8`); no fade |
 
+  The theme also stops between two rounds. As the loser's line starts, the round's end fades stream 0 out over 30
+  updates (`FUN_00044614` state 2, `FUN_00032e38`; the level falls in a straight line, `FUN_000112cc`). The next round's
+  request comes in step 0xF of its set-up, one update after step 0xE brings the HUD back (read from the code,
+  2026-12-20). The HUD comes back on the start line's frame 2 (tests 98 and 99), so by the code the theme starts on
+  frame 3. This was not measured in the game's sound.
+
   `FUN_00033520(x, kind, character, resume)` picks, in this order:
   1. With the custom soundtrack on (save +0x11F4) and resume 0: the save's table at +0x11F8 (0x25 entries, −1 =
      the default), first by stage (`FUN_000337cc`, kind 9 only), then by character (`FUN_00033870`). An entry of 100
@@ -187,8 +196,8 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   tutorial: each round's start requested kind 9 with a 30-frame fade out (`FUN_00032ce8(x, 9, 4, 30, 0)`, from 0x43B84)
   and played entry 8; side 0's special requested kind 10 (from 0x3CE20) and played 0x18; the special's end requested
   kind 9 again with 15 (from 0x3CF44) and played 8 with a 15 / 15 fade; the lost match's end played 0x1B. The engine
-  plays only the kind 9 track of mode 2, from frame 0 for the whole match; it does not restart it each round or play
-  the special theme yet.
+  plays only the kind 9 track of mode 2. It fades it out at a round's end and starts it again in the next round
+  ([below](#in-the-engine)). It does not play the special theme yet.
 - **Stage ambience:** `FUN_00032be0(x, stage)` stops stream 0 at once and starts category 29 entry 0x1F + stage
   (`SE_<STAGE>.adx`) on it, at the BGM option's level. Its only callers are a free battle's intro (`FUN_00042ce0`
   step 5) and its round set-up (`FUN_00043398` step 6); a story battle's set-up goes from step 4 to step 0xC and
@@ -203,8 +212,9 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   2 → 3, 3 → 4, 4 → 5, 5 → 0x1C, 7 → 0x1A, 8 → 0x1B. The main menu and most other pages call it with 0 as they open,
   so they play entry 1, `bgm01_efx`; some sequences call it with 2 (`FUN_0001a848`, `FUN_000c0b1c`), 3
   (`FUN_00013678`, `FUN_00013fd0`, `FUN_00014a9c`, `FUN_0001b318`) or 4 (`FUN_000630bc`, the Shinobu viewer; read
-  from the code, 2026-12-10). Test 87 logged entry 1 live at the main menu, also on coming back from a battle, and entry 4 on
-  カスタマイズ's first page (sequence 8), with no BGM request at the title (the title movie's sound plays there).
+  from the code, 2026-12-10). Test 87 logged entry 1 live at the main menu, also on coming back from a battle, and
+  entry 4 on カスタマイズ's first page (sequence 8), with no BGM request at the title (the title movie's sound plays
+  there).
   A match's end plays 0x1A after side 0's win and 0x1B after a loss (`FUN_00041534`, n = 7 / 8). A
   movie's sound replaces the BGM: it plays on stream 0 of `DAT_00176540`, the BGM's stream, which stops at once
   (`FUN_0007a784`: `FUN_00032e38(.., 0, 0)`, `FUN_00032d18`; [menus.md](menus.md#story-movies)). All read from the
@@ -220,10 +230,10 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   thread (`0xF8C4C`) loops on `sceDisplayWaitVblankStart` and then runs server group 2 (`FUN_0010a488`, the
   table at 0x238864), where Sofdec registers its vsync server (`FUN_00109fc4(2, 0x117070, …)`,
   `mwply_cbfuncSvmVsync`; the decompile has no direct call from 0x117070 to `FUN_00118268`); test 87 counted 59.8
-  calls of `FUN_00118268` a second through the title movie, all on that thread, while PPSSPP ran at full speed. The `.adx` plays on its own
-  clock. The player's calls: `FUN_000100d0` stops (Sofdec stopped if running, state 3, pause flags cleared),
-  `FUN_0001025c` is Sofdec's status 2, `FUN_00010144` is true when no movie runs (no player, or status 0 or 3).
-  Read from the code, 2026-12-10. The engine starts both together and shows picture n at n · 1001 / 30000 s
+  calls of `FUN_00118268` a second through the title movie, all on that thread, while PPSSPP ran at full speed. The
+  `.adx` plays on its own clock. The player's calls: `FUN_000100d0` stops (Sofdec stopped if running, state 3, pause
+  flags cleared), `FUN_0001025c` is Sofdec's status 2, `FUN_00010144` is true when no movie runs (no player, or status
+  0 or 3). Read from the code, 2026-12-10. The engine starts both together and shows picture n at n · 1001 / 30000 s
   (`engine/src/movie.rs`), half a picture later than the game would at 59.94 Hz.
 - **Streams:** `FUN_00010be4(obj, category, binder, index, fade in)` looks the file up in the registry
   (`FUN_00005fec`) and starts it through vtable +0x34 (`FUN_00010a8c`): binder 0 reads `AMFS0000` (`rom.cpk`), 1
@@ -250,8 +260,8 @@ How loud each kind of sound plays: read in the code, then measured in the game's
 the method is in [testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input)).
 
 **The options.** Save data +0x11D0 is the sound-effect volume option, +0x11D4 the BGM's and +0x11D8 the voices'.
-New save data sets all three to 100 (`FUN_0002e944` sets save words 0x474–0x476 to 100). The options menu changes them in
-steps of 20 (0x14), clamped to 0–100; a change of the BGM option sets stream 0 at once, of the voice option streams 2
+New save data sets all three to 100 (`FUN_0002e944` sets save words 0x474–0x476 to 100). The options menu changes them
+in steps of 20 (0x14), clamped to 0–100; a change of the BGM option sets stream 0 at once, of the voice option streams 2
 and 3 (`FUN_00033068`; read from the code, 2026-12-10).
 
 **Streams.** A stream's start stores option / 100.0 (a float) as its volume (vtable +0x6C); every level change
@@ -342,16 +352,32 @@ With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) besid
 - with `--battle`, side 0's button prompt tones, from `es_s_btl` ([battle-screen.md](battle-screen.md));
 - with `--battle`, the battle screen's tones marked "played" in the table above (`hud::Shown`): the bar push, the
   gauges, the round title, a combo's next line and 割込 (tests 53, 55 and 85);
-- with `--battle`, the battle's BGM from frame 0, looped.
+- the tones of the stage parts' animations
+  ([stage-format.md](stage-format.md#part-list-stage_stagebin-32-bytes-per-part));
+- with `--battle`, the battle's BGM, looped. From the first frame of a round's loser's line it fades out over 30
+  updates (`audio::mix`'s fade times), and it starts again on frame 3 of the next round's start line. A shortcut:
+  round 1's plays from the round title on.
+
+**Checked** in the engine: in the sound of `--battle 0:0 --seed 4 --out`, the BGM reaches 0 at 30 frames after the
+loser's line's start, and stays there until the next round (2026-12-20). In a window's `--sound-tap` it falls to 0
+about 1.1 s after the loser's line's start and comes back about 5.3 s after it.
 
 `--window` plays the same sounds on the default sound device (`audio::Output`), each as the window draws its
-frame. In `--menu` the window also plays BGM entry 1 on the main menu and the story list, entry 0x1A or 0x1B when a
-match is over, and a movie's sound, each on the one BGM stream (`BGM` in `main.rs`): a new track stops the one before
-it, at once (as in the menus and movies, `FUN_00032b80` / `FUN_0007a784`; battles fade out over 30 frames at a round's
-start or 15 at a special's end, `FUN_00033fbc`, not done), and a track already playing is not
-restarted (the game restarts it: `FUN_00033198` does not check what plays; read from the code, 2026-12-10). Skipping a movie stops only the BGM stream; the other
-sounds play on. `--sound-tap FILE` writes what the device was handed to a WAV (test 46: a whole match without gaps, but
-clipping in 204 of 402 seconds, with every sound still at full volume; [testing.md](testing.md)). How it sounds to a listener is not yet tested.
+frame. It fades the BGM at a round's end in the same way (`Output::fade_tagged`, `Voice::fade`).
+
+In `--menu` the window also plays BGM entry 1 on the main menu and the story list, entry 0x1A or 0x1B when a match is
+over, and a movie's sound. Each goes on the one BGM stream (`BGM` in `main.rs`). A new track stops the one before it
+at once, as in the menus and movies (`FUN_00032b80` / `FUN_0007a784`). The game's 15-frame fade at a special's end
+(`FUN_00033fbc`) is not done, as the special theme is not played. A track already playing is not restarted; the game
+restarts it (`FUN_00033198` does not check what plays; read from the code, 2026-12-10). Skipping a movie stops only the
+BGM stream; the other sounds play on.
+
+In `--menu` the window plays the navigator's voices too, on a stream of their own (`VOICE` in `main.rs`): a new one
+stops the one before. Which voice plays where: [menus.md](menus.md#in-the-engine).
+
+`--sound-tap FILE` writes what the device was handed to a WAV (test 46: a whole match without gaps, but clipping in 204
+of 402 seconds, with every sound still at full volume; [testing.md](testing.md)). How it sounds to a listener is not
+yet tested.
 
 Sounds are placed at 30 frames per second and resampled linearly. Each bank's `.phd` and `.pbd` are read once
 and kept; a tone is decoded each time it plays. Shortcuts:
@@ -369,8 +395,8 @@ and kept; a tone is decoded each time it plays. Shortcuts:
   plays a landed press's +125 with the hit), a combo line's 0x17 at its start when a next line is queued, as in the
   game (test 55); the hand's tones (the choice's start, the cursor, the card or combo chosen) play in the window
   only, as its keys are pressed (`--out` has no choice); △ plays none, as in the game (no caller of `FUN_00006c4c`
-  is on the special's start; test 55); a race plays side 0's right presses but the 12th (0x17) and wrong face buttons (0x19), its countdown and
-  won / lost (test 70; the game's 0x17, 0x19, 0x1F and 10 seen live in test 72);
+  is on the special's start; test 55); a race plays side 0's right presses but the 12th (0x17) and wrong face buttons
+  (0x19), its countdown and won / lost (test 70; the game's 0x17, 0x19, 0x1F and 10 seen live in test 72);
 - `VOICE_START_TABLE` (0x44), `VOICE_STOP` and `SE_STOP` are not played;
 - no stage ambience;
 - in `--window` a sound starts when the window draws its frame, so up to a frame late.

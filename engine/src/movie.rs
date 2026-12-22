@@ -39,6 +39,13 @@ pub fn video(pmf: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A `.pmf`'s length in the scenes' frames (30 a second): its header's end time (+0x5C) less its start time (+0x56),
+/// both big-endian u32 at 90 kHz.
+pub fn length(pmf: &[u8]) -> Option<f64> {
+    let be = |at: usize| Some(u32::from_be_bytes(pmf.get(at..at + 4)?.try_into().ok()?) as f64);
+    Some((be(0x5C)? - be(0x56)?) / 3000.0)
+}
+
 /// A movie being decoded, one frame at a time.
 pub struct Movie {
     es: Vec<u8>,

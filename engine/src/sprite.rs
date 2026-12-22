@@ -82,7 +82,15 @@ struct Walk {
     quads: Vec<Quad>,
     /// each node's first segment's id, position and alpha
     nodes: Vec<(u32, [f32; 2], f32)>,
+    /// nodes and segments followed so far, at most `STEPS`
+    steps: usize,
 }
+
+/// A walk stops after this many nodes and segments, port-only: a damaged file's links can lead back. The game's files
+/// need at most 90 nodes, 5 levels deep, and 8 segments in their first 400 frames (test 99). shortcut: ID14081.ama,
+/// which the engine does not use, links six segments in a ring and would stand still after about 2 hours: take the
+/// time modulo the ring's length if it is ever used
+const STEPS: usize = 512;
 
 pub struct Ama(pub Vec<u8>);
 
@@ -230,7 +238,8 @@ impl Ama {
 
     /// FUN_000f2e3c, unsorted: a node, its children, then its next siblings (later ones on top).
     fn tree(&self, mut node: usize, t: f32, st: &State, out: &mut Walk) {
-        while node != 0 {
+        while node != 0 && out.steps < STEPS {
+            out.steps += 1;
             self.node(node, t, st, out);
             node = self.u(node + 8);
         }
@@ -244,13 +253,14 @@ impl Ama {
         if seg != 0 {
             // FUN_0002b9a4 matches the node's first segment's id, not the one playing
             let id = self.u(seg + 0x14) as u32;
-            // the segment chain; every file links a segment to itself (= it loops)
+            // the segment chain: a segment linked to itself loops, one without a next one is the last
             let (mut len, mut next) = (self.u(seg + 0x1C) as f32, self.u(seg + 0x18));
-            while next != 0 && len > 0.0 && len <= t {
+            while next != 0 && len > 0.0 && len <= t && out.steps < STEPS {
                 if next == seg {
                     t %= len;
                     break;
                 }
+                out.steps += 1;
                 (t, seg) = (t - len, next);
                 (len, next) = (self.u(seg + 0x1C) as f32, self.u(seg + 0x18));
             }
@@ -430,6 +440,25 @@ mod tests {
             length,
             looped,
         }
+    }
+
+    /// A damaged file whose node is its own child or sibling, or whose segments follow each other in a ring, ends.
+    #[test]
+    fn links_that_lead_back_end() {
+        // the header: 1 animation, its table at 0x18 -> the node at 0x20; its segments at 0x40 and 0x80
+        let file = |words: &[(usize, u32)]| {
+            let mut d = vec![0u8; 0xC0];
+            for (at, w) in [&[(0x10, 1), (0x14, 0x18), (0x18, 0x20)], words].concat() {
+                d[at..at + 4].copy_from_slice(&w.to_le_bytes());
+            }
+            Ama(d)
+        };
+        for link in [0x24, 0x28] {
+            assert_eq!(file(&[(link, 0x20)]).walk(0, 0.0).steps, STEPS);
+        }
+        let ring = [(0x30, 0x40), (0x58, 0x80), (0x5C, 1), (0x98, 0x40), (0x9C, 1)];
+        assert_eq!(file(&ring).walk(0, 1e9).steps, STEPS);
+        assert_eq!(file(&ring).walk(0, 5.0).steps, 6);
     }
 
     #[test]

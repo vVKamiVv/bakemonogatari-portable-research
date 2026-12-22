@@ -71,6 +71,7 @@ material list:  u32 count, u32 table (rel list); table = count × u32 material o
 
 | Offset | Meaning (GE command it becomes) |
 |---|---|
+| 0x00 | f32 x, y, z: the mesh's middle, the point the transparent pass sorts by (below) |
 | 0x18 | ambient colour ABGR (0x55, alpha → 0x58) |
 | 0x1C | diffuse colour (0x56) |
 | 0x20 | specular colour (0x57) |
@@ -84,9 +85,22 @@ Flags: bit 0 reverse normals (GE 0x50; lighting itself is 0x17, set per pass), b
 wind clockwise on screen, `FUN_000d7628`, test 90, [stage-format.md](stage-format.md)), bit 2 use
 the material colours above, bit 3 texturing (0x1E), bit 4 fog (bit 8: the second fog setting), bit 5 alpha
 blending (0x21), bit 6 alpha test (0x22), bit 7 specular, bits 12–13 colour source when bit 2 is clear, bits 16–17
-billboarding, bits 22–25 and 26–29 effect callbacks (the eyes use 6), bit 31 draw in the depth-sorted transparent
-pass. Faces and bodies are `0x109F` / `0x109D`: no alpha test, so the alpha channel of their textures is ignored.
+billboarding, bits 22–25 and 26–29 effect callbacks (the eyes use 6), bit 31 draw in the transparent pass. Faces
+and bodies are `0x109F` / `0x109D`: no alpha test, so the alpha channel of their textures is ignored.
 The engine applies the stage ambient to materials with bit 0 set ([lighting.md](lighting.md#in-the-engine)).
+
+Three of these flags in detail (read from the code, 2026-12-20; the engine follows all three since test 99):
+
+- **Bit 1**, culling, also applies to a character's shade-map pass. That pass writes no material state
+  (`FUN_000d86dc(3)`), so the last material's bit holds. The bit is set in all 36 character `.amo` files.
+- **Bit 6**, the alpha test, passes every alpha above 0. The GE word is 0xDBFF0006 at 0x158B68, in the start-up display
+  list at 0x158868. No other code or data was found that sets it (0xDB).
+- **Bit 31**, the transparent pass, draws the farthest mesh first. It sorts by the distance from the eye to the
+  point at +0x00, times 1000 and cut to an integer (`FUN_000d7a68`, `FUN_000d7fbc`, `FUN_000d7c9c`), with depth writes
+  off (0xE7, `FUN_000d69e4`). No character file has a material with this bit, so the pass holds stage meshes only.
+
+Checked against the game's captures (stage CLS, tests 95, 97 and 98), over the pixels that the change altered: with the
+alpha test alone, the mean error of TUB scene 101 fell from 27.2 to 1.4 of 255. No captured scene shows the sort.
 
 Read from `FUN_000d8c70` (2026-12-10); counts from all models (counted in the files):
 
@@ -110,8 +124,8 @@ Read from `FUN_000d8c70` (2026-12-10); counts from all models (counted in the fi
   it draws the character, which `LOOK_AT` computes (`FUN_00028a64`: the look direction in the eye node's space,
   clamped to ±0.07 in u and ±0.06 in v), so the pupils move by texture offset; and `FUN_0002cb64` puts a stage
   part's texture scroll there ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries)). Slot 7 is
-  only set by the depth-sorted pass (`FUN_000d8098`), from per-draw values. The engine does not do these offsets
-  yet.
+  only set by the transparent pass (`FUN_000d8098`), from per-draw values. The engine does the stage's scroll
+  since test 99. It does not do the pupils' offset or slot 7 yet.
 
 **Draw chunk** (16 bytes, the first one at material + 0x40):
 
@@ -194,13 +208,34 @@ Before that, both read +0x1C and decoded the three direct-colour textures as lin
 A slot list entry is `{u32 AMG index, u32 record id, u32 record offset (from the file start), 0}`. Slot 0 is the
 node's own record in AMG 0. The other slots point at one-record AMGs that hold only a mesh, with no skin data. The
 skin data only moves the body mesh (Hanekawa: all 4,049 skinned vertices are in `XTUB_BODY`), so faces and hands
-are rigid. A variant is drawn with the node's matrix from the node tree, in place of the node's own mesh.
+are rigid. A variant is drawn in place of the node's own mesh. It stands at the position in its own record (+0x10,
+`FUN_000e760c`), not at the node's (read, 2026-12-20). The two differ only for the eyes: the variants' records are
+at 0, while the `_EYE` nodes are at y 0.10 to 0.72 (35 of the 36 character files; HTM's is at 0 too; counted in the
+files). The engine places the variants so since test 99. Checked against the game's captures for KYM and TUB (tests
+97 and 98).
+
 Hanekawa has 17 slots per node; slots past a part's last variant repeat it.
 
 The game keeps one slot number per node in the model instance (`*(mc + 8)`: model, node count, then 8 bytes
 per node with the slot as s16; −1 hides the node). The character finds its swappable nodes by name suffix
 (FUN_000292fc with the table at 0x1761C8): `_EYE`, `_FACE`, `_THIN`, `_LHAND`, `_RHAND` → char+0x38…0x48.
 In RAM: Hanekawa 24, 25, 26, 31, 36; Araragi 24, 23, 25, 35, 30.
+
+**Attach slots.** The table holds 31 suffixes. The swappable parts are its first five; the bone cameras and
+`PARTICLE_ATTACH` can name any slot ([scene-opcodes.md](scene-opcodes.md)). In order from slot 0:
+
+| Slots | Suffixes |
+|---|---|
+| 0–5 | `_EYE`, `_FACE`, `_THIN`, `_LHAND`, `_RHAND`, `_WAIST` |
+| 6–11 | `_LLEGROT`, `_LLEG2`, `_LFOOT1`, `_RLEGROT`, `_RLEG2`, `_RFOOT1` |
+| 12–15 | `_STMC`, `_CHEST`, `_NECK`, `_HEAD` |
+| 16–19 | `_LCHN`, `_LARMROT`, `_LARM2`, `_LHANDROT` |
+| 20–23 | `_RCHIN`, `_RARMROT`, `_RARM2`, `_RHANDROT` |
+| 24–30 | `_BODY`, `_HAIRF01` to `_HAIRF05`, `_HAIR` |
+
+The slot is the first node whose name ends with the suffix (`FUN_0000eb3c`). A missing node, or node 0, gives the
+identity matrix (`FUN_00028638`). The scenes use slots 0, 1, 5, 14 and 15 (read and counted in the files,
+2026-12-20).
 
 | Switch | Nodes | `FACE_SET` part | face-key part |
 |---|---|---|---|
@@ -262,11 +297,11 @@ pointer at +8), each a u32 count and rows of 12 s32, one column per battle chara
 
 | Database + | File | Use |
 |---|---|---|
-| 0x08 | ID08075 | not traced |
-| 0x20 | ID08078 | not traced |
+| 0x08 | ID08075 | `FACE_SET_TABLE`'s upper face, 8 rows |
+| 0x20 | ID08078 | `FACE_SET_TABLE`'s mouth, 6 rows |
 | 0x38 | ID08076 | `MOTION_PLAY_TABLE` ([motion-format.md](motion-format.md#which-motion-a-scene-plays)) |
 | 0x50 | ID08077 | `SPRITE_SHOW_CHAR` ([sprite-format.md](sprite-format.md#which-file-a-scene-shows)) |
-| 0x68 | ID08073 | `CAMERA_ANIM_CHAR`: rows 0–3, a `CAMERA_ANIM` id per character |
+| 0x68 | ID08073 | `CAMERA_ANIM_CHAR`: 6 rows, a `CAMERA_ANIM` id per character in rows 0–3; rows 4 and 5 are all −1 |
 | 0x80 | ID08079 | `VOICE_START_TABLE`'s voice (index in the voice list) |
 | 0x98 | ID08074 | its lip-sync line (all −1 except row 0, KYM = 0) |
 
@@ -276,6 +311,21 @@ all 12 uses in the scene files have a4 = −1 (counted in the files). If one ran
 with side 1's line, and the handler reads the line id from ID08079 where the preload pass (`FUN_00054bdc`) reads
 ID08074. The engine does not play this voice yet.
 
+### Face patterns by character: `FACE_SET_TABLE`
+
+`FACE_SET_TABLE` (0x3D; `FUN_00053988`, `FUN_00064c2c`, `FUN_00064c50`; read from the code, 2026-12-20) sets a face
+pattern that depends on the character:
+
+- a0 is the side (absolute).
+- a1 is the part: 1 = the upper face, from ID08075; 2 = the mouth, from ID08078.
+- a2 is the row. The column is the character's battle index.
+- a3 is the flag that `FACE_SET`'s a2 sets (char+0xD4).
+
+The scenes that use it are HTG 67, MYO 54, NAD 59, TUB 103, KAN 66, MEM 101, TUK 101 and CMN 103, 105 and 108
+(counted in the files). The engine runs it since test 99; it has not been compared with the game.
+
 ## Not yet known
 
-- Particles: [particles.md](particles.md); motions: [motion-format.md](motion-format.md); cameras: [camera-format.md](camera-format.md).
+- How the pupils' offset from `LOOK_AT` looks next to the game: the engine does not do it yet.
+- Particles: [particles.md](particles.md); motions: [motion-format.md](motion-format.md); cameras:
+  [camera-format.md](camera-format.md).

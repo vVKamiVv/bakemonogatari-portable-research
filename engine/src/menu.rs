@@ -117,10 +117,17 @@ pub struct Title {
     pub chosen: Option<usize>,
     /// `es_s_sys` tones to play
     pub tones: Vec<i32>,
+    /// navigator voices to play (`voice_entries`)
+    pub voices: Vec<usize>,
+    /// updates since the page started
+    age: u32,
 }
 
 /// The title's choices (anim 4's three rows).
 const CHOICES: usize = 3;
+/// The updates the title waits for a choice: its sequence counts 1800 down to −1 (`FUN_0001f928`) and closes the
+/// page 2 updates later (the page's level 1/6 of white came 6 updates after the count's −1, test 93).
+const TITLE_IDLE: u32 = 1802 + 2;
 
 impl Title {
     /// The page as it opens: the logo playing and "press START button" fading in. `has_save` is the save check the
@@ -135,7 +142,15 @@ impl Title {
             cursor: has_save as usize,
             chosen: None,
             tones: vec![],
+            voices: vec![],
+            age: 0,
         }
+    }
+
+    /// No choice was made in time: the logo page is next (sequence 2). Moving the cursor does not start the count
+    /// again (test 93).
+    pub fn idle(&self) -> bool {
+        self.age >= TITLE_IDLE && self.chosen.is_none()
     }
 
     /// `FUN_000a7958`.
@@ -167,9 +182,13 @@ impl Title {
         for a in &mut self.anims {
             a.step();
         }
+        self.age += 1;
         let done = self.anims.iter().enumerate().all(|(i, a)| a.done(len(i)));
         match self.state {
-            TitleState::Opening if done => self.set(TitleState::PressStart),
+            TitleState::Opening if done => {
+                self.set(TitleState::PressStart);
+                self.voices.push(2);
+            }
             TitleState::Flash if done => self.set(TitleState::MenuIn),
             TitleState::MenuIn if done => self.set(TitleState::Menu),
             TitleState::Menu => self.anims[4].set(Play::Hold(Some(110.0 + self.cursor as f32))),
@@ -205,6 +224,116 @@ impl Title {
     /// Where the cursor bar (anim 3) is drawn: on anim 4's node 7 + cursor (`FUN_000a7b4c` with `FUN_0002b88c`).
     pub fn bar_node(&self) -> u32 {
         7 + self.cursor as u32
+    }
+}
+
+/// The logo page's sprite file (page 0, `FUN_00092350`): anim 0 the white background, 1 the copyright notice (shown
+/// at the game's first start only, `DAT_001792E8`), 2 BANDAI NAMCO Games, 3 BANPRESTO, 4 Dimps, 5 CRIWARE.
+pub const LOGO_FILE: u32 = 14125;
+const LOGOS: usize = 4;
+/// The updates of its fades: 0.5 s (`FUN_00092698`)
+const LOGO_FADE: u32 = 15;
+
+/// The logo page: each logo fades in from white, stays 2 s (`FUN_00092ba0`) and fades out; the title's navigator
+/// reads the first two out (voices 0 and 1), and they stay until that is over (`FUN_000927a0`, `FUN_000928b4`).
+/// shortcut: the copyright notice is not shown; the engine starts at the title, not here
+#[derive(Default)]
+pub struct Logo {
+    /// the logo showing, 0-3 (anim 2 + it)
+    pub at: usize,
+    /// the white over it, in steps of its fades: 15 is all white
+    white: u32,
+    out: bool,
+    /// the updates left (+0x84)
+    timer: i32,
+    voiced: bool,
+    pub closed: bool,
+    pub voices: Vec<usize>,
+}
+
+impl Logo {
+    pub fn new() -> Logo {
+        let mut l = Logo::default();
+        l.show(0);
+        l.white = LOGO_FADE;
+        l
+    }
+
+    /// `FUN_00092ba0`
+    fn show(&mut self, at: usize) {
+        (self.at, self.out, self.timer, self.voiced) = (at, false, 60, false);
+    }
+
+    /// How white the screen is, 0 to 1.
+    pub fn level(&self) -> f32 {
+        self.white as f32 / LOGO_FADE as f32
+    }
+
+    /// One update; `speaking` while the navigator's voice plays.
+    pub fn step(&mut self, speaking: bool) {
+        match (self.out, self.white) {
+            (true, LOGO_FADE) if self.at + 1 == LOGOS => self.closed = true,
+            (true, LOGO_FADE) => self.show(self.at + 1),
+            (true, _) => self.white += 1,
+            (false, 1..) => self.white -= 1,
+            (false, 0) => {
+                self.timer -= 1;
+                if self.at < 2 {
+                    if self.timer < 30 && !self.voiced {
+                        self.voiced = true;
+                        self.voices.push(self.at);
+                    }
+                    self.out = self.timer < 1 && !speaking;
+                } else {
+                    // these two test the count before taking one (`FUN_000929c8`, `FUN_00092a38`)
+                    self.out = self.timer < 0;
+                }
+            }
+        }
+    }
+
+    /// START or ○ (`FUN_00092e08`; `FUN_00092704`): ends a fade in, else shows the next logo at once, or ends the
+    /// last one's time. The page takes no key before its first fade in is over, nor while it closes.
+    pub fn press(&mut self) {
+        let last = self.at + 1 == LOGOS;
+        match (self.out, self.white) {
+            (false, 1..) if self.at == 0 => {}
+            (true, _) if last => {}
+            (false, 1..) => self.white = 0,
+            (false, 0) if last => self.timer = 0,
+            _ => {
+                self.show(self.at + 1);
+                self.white = 0;
+                // a voice due on this very update is not played over the next logo
+                self.voices.clear();
+            }
+        }
+    }
+}
+
+/// The registry category of each navigator's voices (`FUN_000ca20c`), by battle index.
+pub const VOICES: [usize; 12] = [30, 31, 32, 34, 35, 33, 36, 39, 40, 30, 37, 38];
+
+/// The entries navigator voice `id` is picked from, at random among those with a file (`FUN_000ca348`,
+/// `FUN_000ca8dc`); the groups are those of the engine's screens. `visits` is how often the main menu has opened
+/// (save +0x18): its greeting, voice 3, is entry 8 every 100th time.
+/// shortcut: on December 24 and 25 the game greets with entry 9 or 10; the standard library has no local date
+pub fn voice_entries(id: usize, visits: u32) -> std::ops::Range<usize> {
+    match id {
+        3 if visits.is_multiple_of(100) => 8..9,
+        3 => 3..7,
+        0xC | 0xF | 0x12 | 0x3A | 0x3D => id..id + 2,
+        _ => id..id + 1,
+    }
+}
+
+/// The title's navigator, picked anew each time the logo page opens (`FUN_000975c8`): not 9 and not the last one.
+pub fn navigator(rng: &mut crate::battle::Rng, last: usize) -> usize {
+    loop {
+        let n = rng.next() as usize % VOICES.len();
+        if n != 9 && n != last {
+            return n;
+        }
     }
 }
 
@@ -302,8 +431,15 @@ pub struct MainMenu {
     pub result: Option<MainResult>,
     /// `es_s_sys` tones to play
     pub tones: Vec<i32>,
+    /// navigator voices to play (`voice_entries`)
+    pub voices: Vec<usize>,
     tables: [Vec<(usize, Play)>; 7],
     leaving: Option<MainResult>,
+    /// the table and state a key asked for: the page steps before it takes its input (`FUN_00099598`), so the
+    /// table's first frame shows on that update (test 93)
+    next: Option<(usize, MainState)>,
+    /// the leave table is done (the page's flag +0x90)
+    closed: bool,
 }
 
 impl MainMenu {
@@ -326,8 +462,11 @@ impl MainMenu {
             sub: 0,
             result: None,
             tones: vec![],
+            voices: vec![],
             tables,
             leaving: None,
+            next: None,
+            closed: false,
         };
         m.apply(0);
         m
@@ -355,6 +494,10 @@ impl MainMenu {
         let done = self.anims.iter().enumerate().all(|(i, a)| a.done(len(i)));
         match self.state {
             MainState::Intro | MainState::Closing if done => {
+                // the greeting (`FUN_00099338`)
+                if self.state == MainState::Intro {
+                    self.voices.push(3);
+                }
                 self.apply(1);
                 self.state = MainState::Items;
             }
@@ -362,7 +505,9 @@ impl MainMenu {
                 self.apply(4);
                 self.state = MainState::Subs;
             }
-            MainState::Leaving if done => self.result = self.leaving,
+            // the flag it sets is read an update later (`FUN_000996e8`; test 93)
+            MainState::Leaving if self.closed => self.result = self.leaving,
+            MainState::Leaving => self.closed = done,
             _ => {}
         }
         // the cursor's item is held on frame 120, the others on 20 (`FUN_0009b2cc`, `FUN_0009b4cc`); the
@@ -377,12 +522,17 @@ impl MainMenu {
             MainState::Subs => self.anims[10].set(Play::Hold(Some(120.0 + self.sub as f32))),
             _ => {}
         }
+        if let Some((table, state)) = self.next.take() {
+            self.apply(table);
+            self.state = state;
+        }
     }
 
     /// ← / → (`FUN_0009a658`, `FUN_0009a790`, `FUN_0009a6bc`, `FUN_0009a7f4`): ← adds one (the items run right to
     /// left), → takes one; both wrap, with tone 0.
     pub fn move_cursor(&mut self, left: bool) {
         let (c, n) = match self.state {
+            _ if self.next.is_some() => return,
             MainState::Items => (&mut self.cursor, ITEMS),
             MainState::Subs => (&mut self.sub, SINGLE_SUBS),
             _ => return,
@@ -391,21 +541,22 @@ impl MainMenu {
         self.tones.push(0);
     }
 
-    /// ○ (`FUN_0009d604`, `FUN_0009dac4`): シングルモード opens (tone 1); a sub-item is chosen (tone 4). False for
-    /// an item whose screen the engine does not have.
+    /// ○ (`FUN_0009d604`, `FUN_0009dac4`): シングルモード opens (tone 1); a sub-item is chosen (tone 4); each with
+    /// its voice. False for an item whose screen the engine does not have.
     pub fn confirm(&mut self) -> bool {
         match self.state {
+            _ if self.next.is_some() => return false,
             MainState::Items if self.cursor == 0 => {
-                self.apply(3);
+                self.next = Some((3, MainState::Opening));
                 self.sub = 0;
-                self.state = MainState::Opening;
                 self.tones.push(1);
+                self.voices.push(0xC);
             }
             MainState::Subs => {
-                self.apply(5);
+                self.next = Some((5, MainState::Leaving));
                 self.leaving = Some(MainResult::Single(self.sub));
-                self.state = MainState::Leaving;
                 self.tones.push(4);
+                self.voices.push(0xF + 3 * self.sub);
             }
             _ => return false,
         }
@@ -416,10 +567,10 @@ impl MainMenu {
     /// returns true and `quit` leaves on はい; in シングルモード its column closes (`FUN_0009e744`).
     pub fn cancel(&mut self) -> bool {
         let ask = match self.state {
+            _ if self.next.is_some() => return false,
             MainState::Items => true,
             MainState::Subs => {
-                self.apply(6);
-                self.state = MainState::Closing;
+                self.next = Some((6, MainState::Closing));
                 false
             }
             _ => return false,
@@ -428,21 +579,26 @@ impl MainMenu {
         ask
     }
 
-    /// はい to the quit dialog: the page leaves (0x1546A0), back to the title.
+    /// はい to the quit dialog (`FUN_0009a08c`): the page leaves (0x1546A0), back to the title, with voice 0x3D.
     pub fn quit(&mut self) {
         if self.state == MainState::Items {
-            self.apply(2);
+            self.next = Some((2, MainState::Leaving));
+            self.voices.push(0x3D);
             self.leaving = Some(MainResult::Back);
-            self.state = MainState::Leaving;
         }
     }
 
-    /// The description shown (system text group 1), while an item or sub-item is chosen.
+    /// The description shown (system text group 1): the item's from the fade in on, the sub-item's until its column
+    /// has closed (`FUN_0009fef4`), and the last one while the page leaves (test 93).
+    /// shortcut: a text the font has not made yet does not show. The game shows the sub-item's 6 updates after ○,
+    /// the engine once the column is open (11); and after the intro the game makes the item's text again, gone for
+    /// 36 updates (test 93)
     pub fn text(&self) -> Option<usize> {
-        match self.state {
-            MainState::Items => Some(ITEM_TEXT[self.cursor]),
-            MainState::Subs => Some(SINGLE_TEXT[self.sub]),
-            _ => None,
+        match (self.state, self.leaving) {
+            (MainState::Opening, _) => None,
+            (MainState::Subs | MainState::Closing, _)
+            | (MainState::Leaving, Some(MainResult::Single(_))) => Some(SINGLE_TEXT[self.sub]),
+            _ => Some(ITEM_TEXT[self.cursor]),
         }
     }
 
@@ -571,6 +727,8 @@ pub struct StoryMenu {
     pub result: Option<StoryResult>,
     /// `es_s_sys` tones to play
     pub tones: Vec<i32>,
+    /// navigator voices to play (`voice_entries`)
+    pub voices: Vec<usize>,
     tables: [Vec<(usize, Play)>; 3],
     leaving: Option<StoryResult>,
     pub progress: Progress,
@@ -597,6 +755,7 @@ impl StoryMenu {
             },
             result: None,
             tones: vec![],
+            voices: vec![],
             tables,
             leaving: None,
             progress,
@@ -670,12 +829,18 @@ impl StoryMenu {
                 self.anims[3][1 + i].set(Play::Hold(Some(f)));
             }
         }
+        // `FUN_000a602c`: the sequence closes the page after its update, so the leave table's first frame shows
+        // (test 93)
+        if self.state == StoryState::Items && self.leaving.is_some() {
+            self.apply(2);
+            self.state = StoryState::Leaving;
+        }
     }
 
     /// ← / → (`FUN_000a60c8`, `FUN_000a6140`): ← adds one (the titles run right to left), → takes one; both wrap
     /// over the open stories, with tone 0; the old story's scenery goes out and the new one's comes in.
     pub fn move_cursor(&mut self, left: bool) {
-        if self.state != StoryState::Items || !self.progress.open.contains(&true) {
+        if !self.choosing() || !self.progress.open.contains(&true) {
             return;
         }
         let old = self.cursor;
@@ -689,13 +854,13 @@ impl StoryMenu {
         self.tones.push(0);
     }
 
-    /// ○ (`FUN_000a6b60`): the story is chosen, with tone 1; true when the game then asks
+    /// ○ (`FUN_000a6b60`): the story is chosen, with tone 1 and voice 0x66 + the story; true when the game then asks
     /// "…を開始します。よろしいですか？" (`FUN_00019124`, a yes/no `Dialog`), and `play` leaves on はい.
-    /// shortcut: the navigator's voice (0x66 + the story) is not played; until the voices' files are known
     pub fn confirm(&mut self) -> bool {
-        let ok = self.state == StoryState::Items;
+        let ok = self.choosing();
         if ok {
             self.tones.push(1);
+            self.voices.push(0x66 + self.cursor);
         }
         ok
     }
@@ -709,18 +874,21 @@ impl StoryMenu {
 
     /// ✕ (`FUN_000a6204`): back to the main menu, with tone 2.
     pub fn cancel(&mut self) {
-        if self.state == StoryState::Items {
+        if self.choosing() {
             self.tones.push(2);
         }
         self.leave(StoryResult::Back);
     }
 
-    /// `FUN_000a602c`: the leave table, then the page closes.
+    /// Input is taken: a story is being chosen, and none has been.
+    fn choosing(&self) -> bool {
+        self.state == StoryState::Items && self.leaving.is_none()
+    }
+
+    /// The page closes: `step` plays the leave table.
     fn leave(&mut self, res: StoryResult) {
-        if self.state == StoryState::Items {
-            self.apply(2);
+        if self.choosing() {
             self.leaving = Some(res);
-            self.state = StoryState::Leaving;
         }
     }
 
@@ -754,17 +922,17 @@ const LIST_TEXTS: [(usize, u32); 4] = [(19, 24), (20, 25), (21, 26), (22, 27)];
 pub const DIALOG_SIZE: f32 = 16.0;
 
 /// The updates a dialog with these texts shows nothing for: the font makes its texts first (`FUN_0008cff4` state 1
-/// waits on its text object, then starts the open table with tone 3). shortcut: 2 updates and one more for every 3
-/// characters, a fit to test 93's live counts after the open call: exact for the main menu's quit dialog (44
-/// characters, 17 in 3 of 3 runs) and the story list's (26, 11), one short for its 続きから dialog (14, 8); the lists
-/// after a story battle (32 and 36) took 17 and 18 over the result page, so the engine's show 4 updates sooner.
-/// Until the font renderer's pace is read
+/// waits on its text object, then starts the open table with tone 3). shortcut: the update of its press and one more
+/// for every 3 characters, a fit to test 93's pictures, which are 2 updates behind their stops: exact for the main
+/// menu's quit dialog (44 characters, 15 after the press's update, 3 of 3 runs) and the story list's (26, 9), one
+/// short for its 続きから dialog (14, 6); the lists after a story battle (32 and 36) took 15 and 16 over the result
+/// page, so the engine's show about 4 updates sooner. Until the font renderer's pace is read
 pub fn dialog_shows(texts: &[String]) -> u32 {
     let n: usize = texts
         .iter()
         .map(|t| t.chars().filter(|&c| c != '\n').count())
         .sum();
-    2 + n.div_ceil(3) as u32
+    1 + n.div_ceil(3) as u32
 }
 
 /// What the dialog box does (its state +0x84, `FUN_0008cff4`).
@@ -798,17 +966,29 @@ pub struct Dialog {
     list: bool,
     /// `es_s_sys` tones to play
     pub tones: Vec<i32>,
+    /// navigator voices to play (`voice_entries`)
+    pub voices: Vec<usize>,
+    /// asks with voice 0x3A once open: the open call's word (+0x9C), set for the main menu's quit and the battle
+    /// end's confirms, clear in the story's template
+    voice: bool,
     /// はい's tone: the row's sound (4 in the story's template 0x175B78), else 1 (`FUN_0008ac50`)
     yes_tone: i32,
     open: Vec<(usize, Play)>,
     close: Vec<(usize, Play)>,
     chosen: Option<bool>,
+    /// it has had its first update: the page behind it stands still from then on (test 93: the page still moved on
+    /// the update of the dialog's key, at the main menu's quit and in the story list)
+    pub stepped: bool,
 }
 
 impl Dialog {
-    /// The yes/no dialog as it opens (`FUN_0008d214`, `FUN_0008ae14`), shown after `shows` updates.
-    pub fn new(eboot: &[u8], yes_tone: i32, shows: u32) -> Dialog {
-        Dialog::open(eboot, &YES_NO_TEXTS, 1, yes_tone, shows)
+    /// The yes/no dialog as it opens (`FUN_0008d214`, `FUN_0008ae14`), shown after `shows` updates; `voice`: it asks
+    /// aloud.
+    pub fn new(eboot: &[u8], yes_tone: i32, shows: u32, voice: bool) -> Dialog {
+        Dialog {
+            voice,
+            ..Dialog::open(eboot, &YES_NO_TEXTS, 1, yes_tone, shows)
+        }
     }
 
     /// The 4-row list as it opens; a row's tone is 1 (its sixth word is 0, `FUN_0008ac50`).
@@ -834,10 +1014,13 @@ impl Dialog {
             rows: if list { 4 } else { 2 },
             list,
             tones: vec![],
+            voices: vec![],
+            voice: false,
             yes_tone,
             open: vec![],
             close: rows(eboot, DIALOG_CLOSE.0, DIALOG_CLOSE.1, 20),
             chosen: None,
+            stepped: false,
         };
         let mut open = rows(eboot, DIALOG_OPEN.0, DIALOG_OPEN.1, 20);
         // the "!" icon's row: mode 4 when +0x98 is set, else 1; the open call always sets it (`FUN_0008a7a0`
@@ -860,9 +1043,14 @@ impl Dialog {
         self.tones.push(3);
     }
 
-    /// Drawn: not while its texts are made.
+    /// Drawn: not while its texts are made, nor once it has closed.
     pub fn shown(&self) -> bool {
-        !matches!(self.state, DialogState::Waiting(_))
+        !matches!(self.state, DialogState::Waiting(_)) && self.answer.is_none()
+    }
+
+    /// Input is taken: a row is being chosen, and none has been.
+    fn choosing(&self) -> bool {
+        self.state == DialogState::Choosing && self.chosen.is_none()
     }
 
     /// `FUN_00093958`: the rows' anims as they say, the others hidden.
@@ -874,6 +1062,7 @@ impl Dialog {
 
     /// One frame. `len` is each anim's length.
     pub fn step(&mut self, len: impl Fn(usize) -> f32) {
+        self.stepped = true;
         for a in &mut self.anims {
             a.step();
         }
@@ -881,15 +1070,27 @@ impl Dialog {
         match self.state {
             DialogState::Waiting(n) if n <= 1 => self.show(),
             DialogState::Waiting(n) => self.state = DialogState::Waiting(n - 1),
-            DialogState::Opening if done => self.state = DialogState::Choosing,
+            DialogState::Opening if done => {
+                self.state = DialogState::Choosing;
+                if self.voice {
+                    self.voices.push(0x3A);
+                }
+            }
             DialogState::Closing if done => self.answer = self.chosen,
+            // the box steps before it takes its input (`FUN_0008cff4`), so the close table (`FUN_0008a7f4`,
+            // `FUN_0008af20`) shows its first frame on that update (test 93)
+            DialogState::Choosing if self.chosen.is_some() => {
+                let close = std::mem::take(&mut self.close);
+                self.apply(&close);
+                self.state = DialogState::Closing;
+            }
             _ => {}
         }
     }
 
     /// ↑ / ↓ (`FUN_0008ab50`, `FUN_0008abcc`): the cursor wraps over the rows, with tone 0.
     pub fn move_cursor(&mut self, down: bool) {
-        if self.state == DialogState::Choosing {
+        if self.choosing() {
             self.cursor = (self.cursor + if down { 1 } else { self.rows - 1 }) % self.rows;
             self.tones.push(0);
         }
@@ -907,14 +1108,11 @@ impl Dialog {
         self.close(false, 2);
     }
 
-    /// The close table (`FUN_0008a7f4`, `FUN_0008af20`), as the dialog manager starts it on the first update with
-    /// an answer (`FUN_00095320` → vt+0x1D4)
+    /// The row is chosen: `step` plays the close table, as the dialog manager starts it on the first update with an
+    /// answer (`FUN_00095320` → vt+0x1D4).
     fn close(&mut self, yes: bool, tone: i32) {
-        if self.state == DialogState::Choosing {
-            let close = std::mem::take(&mut self.close);
-            self.apply(&close);
+        if self.choosing() {
             self.chosen = Some(yes);
-            self.state = DialogState::Closing;
             self.tones.push(tone);
         }
     }
@@ -1006,9 +1204,10 @@ mod tests {
         // the "new" mark stays hidden (no save)
         assert!(!m.anims[59].shown());
         for _ in 0..11 {
+            assert_eq!(m.text(), Some(27));
             m.step(len);
         }
-        assert_eq!(m.state, MainState::Items);
+        assert_eq!((m.state, m.voices.as_slice()), (MainState::Items, &[3][..]));
         assert_eq!(
             (m.anims[0].play, m.anims[2].t, m.anims[3].t),
             (Play::Loop(20.0, 80.0), 120.0, 20.0)
@@ -1026,7 +1225,13 @@ mod tests {
         assert!(!m.confirm());
         m.move_cursor(false);
         assert!(m.confirm());
-        assert_eq!(m.state, MainState::Opening);
+        // one key an update; the table's first frame shows on the key's update
+        assert!(!m.confirm() && !m.cancel());
+        m.step(len);
+        assert_eq!(
+            (m.state, m.anims[10].t, m.text()),
+            (MainState::Opening, 0.0, None)
+        );
         assert!(!m.anims[11].shown() && !m.anims[0].shown());
         // the open table's longest row is the sub-cursor's 0-11
         for _ in 0..11 {
@@ -1040,21 +1245,31 @@ mod tests {
         assert_eq!((m.sub, m.anims[10].t), (1, 121.0));
         // ✕ closes the column: back at the items on シングルモード
         m.cancel();
+        m.step(len);
+        assert_eq!(
+            (m.state, m.anims[10].t, m.text()),
+            (MainState::Closing, 210.0, Some(38))
+        );
         for _ in 0..10 {
             m.step(len);
         }
         assert_eq!((m.state, m.cursor), (MainState::Items, 0));
         assert!(m.confirm());
-        for _ in 0..11 {
+        for _ in 0..12 {
             m.step(len);
         }
         m.move_cursor(true);
         assert!(m.confirm());
-        for _ in 0..9 {
+        // the chosen table's frames 110-119, then the update that sets the page's flag
+        for _ in 0..10 {
             m.step(len);
         }
+        assert_eq!((m.anims[10].t, m.result, m.text()), (119.0, None, Some(38)));
+        m.step(len);
         assert_eq!(m.result, Some(MainResult::Single(1)));
         assert_eq!(m.tones, [0, 0, 0, 0, 1, 0, 2, 1, 0, 4]);
+        // the greeting, シングルモード twice, フリー対戦モード
+        assert_eq!(m.voices, [3, 0xC, 0xC, 0x12]);
     }
 
     #[test]
@@ -1118,11 +1333,14 @@ mod tests {
         // input is not taken while leaving
         m.cancel();
         assert!(!m.confirm());
+        m.step(len);
+        assert_eq!((m.state, m.anims[3][1].t), (StoryState::Leaving, 110.0));
         for _ in 0..9 {
             m.step(len);
         }
         assert_eq!(m.result, Some(StoryResult::Story(1)));
         assert_eq!(m.tones, [0, 0, 0, 1]);
+        assert_eq!(m.voices, [0x67]);
     }
 
     #[test]
@@ -1159,7 +1377,7 @@ mod tests {
         }
         let len = |_| 300.0;
         // nothing shows while the texts are made; then the open table starts with tone 3
-        let mut b = Dialog::new(&d, 4, 3);
+        let mut b = Dialog::new(&d, 4, 3, true);
         assert!(!b.shown() && !b.anims[1].shown());
         b.step(len);
         b.step(len);
@@ -1174,14 +1392,14 @@ mod tests {
             (b.state, b.tones.as_slice()),
             (DialogState::Opening, &[3][..])
         );
-        // the quit dialog's 44 characters: 17 updates (test 93)
+        // the quit dialog's 44 characters: 15 updates after the press's (test 93)
         let quit = [
             "タイトルに戻ります。\nよろしいですか？\n（セーブされていないデータは失われます。）",
             "はい",
             "いいえ",
         ];
-        assert_eq!(dialog_shows(&quit.map(String::from)), 17);
-        let mut b = Dialog::new(&d, 4, 0);
+        assert_eq!(dialog_shows(&quit.map(String::from)), 16);
+        let mut b = Dialog::new(&d, 4, 0, true);
         // the "!" icon plays though its row says mode 0; the text anchor plays unseen
         assert!(b.anims[1].shown() && !b.anims[8].shown());
         assert_eq!((b.cursor, b.bar()), (1, (10, 15)));
@@ -1190,24 +1408,31 @@ mod tests {
         for _ in 0..10 {
             b.step(len);
         }
-        assert_eq!(b.state, DialogState::Choosing);
+        assert_eq!(
+            (b.state, b.voices.as_slice()),
+            (DialogState::Choosing, &[0x3A][..])
+        );
         // ↓ wraps to はい; ○ answers yes after the close table's 9 frames
         b.move_cursor(true);
         b.confirm();
         b.cancel();
+        // the close table's first frame shows on the key's update
+        b.step(len);
+        assert_eq!((b.state, b.anims[0].t), (DialogState::Closing, 110.0));
         for _ in 0..8 {
             b.step(len);
         }
-        assert_eq!(b.answer, None);
+        assert!(b.answer.is_none() && b.shown());
         b.step(len);
+        assert!(!b.shown());
         assert_eq!((b.answer, b.tones.as_slice()), (Some(true), &[3, 0, 4][..]));
         // いいえ is a no, with tone 2
-        let mut b = Dialog::new(&d, 4, 0);
+        let mut b = Dialog::new(&d, 4, 0, true);
         for _ in 0..10 {
             b.step(len);
         }
         b.confirm();
-        for _ in 0..9 {
+        for _ in 0..10 {
             b.step(len);
         }
         assert_eq!((b.answer, b.tones.as_slice()), (Some(false), &[3, 2][..]));
@@ -1220,7 +1445,7 @@ mod tests {
         b.move_cursor(false);
         assert_eq!((b.cursor, b.state), (3, DialogState::Choosing));
         b.confirm();
-        for _ in 0..9 {
+        for _ in 0..10 {
             b.step(len);
         }
         assert_eq!(
@@ -1233,7 +1458,7 @@ mod tests {
             b.step(len);
         }
         b.cancel();
-        for _ in 0..9 {
+        for _ in 0..10 {
             b.step(len);
         }
         assert_eq!((b.answer, b.tones.as_slice()), (Some(false), &[3, 2][..]));
@@ -1281,7 +1506,63 @@ mod tests {
         assert_eq!(t.chosen, None);
         t.step(len);
         assert_eq!(t.chosen, Some(0));
+        // the title call plays as the opening ends; no logo page once a choice is made
+        assert_eq!(t.voices, [2]);
+        for _ in 0..TITLE_IDLE {
+            t.step(len);
+        }
+        assert!(!t.idle());
         // with a save the cursor starts on つづきから
         assert_eq!(Title::new(true).cursor, 1);
+    }
+
+    #[test]
+    fn title_idles_to_the_logo() {
+        let len = |i: usize| [100.0, 80.0, 20.0, 210.0, 120.0][i];
+        let mut t = Title::new(false);
+        for _ in 1..TITLE_IDLE {
+            t.step(len);
+        }
+        assert!(!t.idle());
+        t.step(len);
+        assert!(t.idle());
+        // the four logos in turn, each in from white and out to it, the navigator reading the first two out
+        let mut l = Logo::new();
+        l.press();
+        assert_eq!((l.at, l.level()), (0, 1.0));
+        let mut n = 0;
+        while !l.closed {
+            l.step(false);
+            n += 1;
+        }
+        assert_eq!(
+            (l.at, l.level(), l.voices.as_slice()),
+            (3, 1.0, &[0, 1][..])
+        );
+        // the fades, the 2 s and the change of logo; a longer voice adds to it (12.9 s in all in test 93)
+        assert_eq!(n, 2 * (15 + 60 + 15 + 1) + 2 * (15 + 61 + 15 + 1));
+        // a voice still playing keeps its logo up; a key shows the next one at once
+        let mut l = Logo::new();
+        for _ in 0..200 {
+            l.step(true);
+        }
+        assert_eq!((l.at, l.level()), (0, 0.0));
+        l.press();
+        assert_eq!((l.at, l.level()), (1, 0.0));
+    }
+
+    #[test]
+    fn voices() {
+        // the greeting is one of entries 3-6, on every 100th visit entry 8; an item's id plays that entry
+        assert_eq!((voice_entries(3, 1), voice_entries(3, 100)), (3..7, 8..9));
+        assert_eq!(
+            (voice_entries(0x3D, 1), voice_entries(0x66, 1)),
+            (0x3D..0x3F, 0x66..0x67)
+        );
+        let mut rng = crate::battle::Rng(4);
+        for last in 0..12 {
+            let n = navigator(&mut rng, last);
+            assert!(n < 12 && n != 9 && n != last);
+        }
     }
 }
