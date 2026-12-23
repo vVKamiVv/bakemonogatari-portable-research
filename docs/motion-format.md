@@ -175,6 +175,21 @@ frame 99 on. All 4,049 skinned vertices matched the engine at frames 71, 72, 75,
 is up to 4.5 units off at those frames. Normalizing the quaternion after each step leaves up to 0.2 units of
 error, and normalizing only for drawing leaves 0.006 in the partly weighted skin groups.
 
+## The pose a scene starts with
+
+A character that a new scene gives no motion keeps the pose of the last frame of the scene before. When a scene ends to
+make place for the next, the game takes both characters' motions off (`FUN_0004ef5c` → `FUN_000266ec`): the motion
+handle (motion controller +0xC0) becomes 0 and its index −1. While a pose is held, no face keys run. A later motion with
+a blend fades from the held pose.
+
+*Checked in-game* (test 100): in 47 logged scene changes, one or both characters got no new motion on the first frame,
+55 characters in all. The handle was cleared each time. MYO's line 77 shows it on the screen. In its scene, MYO 56, the
+listener has no motion of its own, and the close-up of the listener's eye matches the game only with the held pose. On
+frames 117–207 the engine is then about 4.9 levels of 255 off, against 21 to 112 with the old motion going on.
+
+The engine does the same since test 100 (`Play::hold` in `scene.rs`). A scene that is played alone (`--scene`, `--line`)
+has no scene before it. There, such a character plays motion 0, its standing motion.
+
 ## Checked
 
 - **Bind pose:** skinning with the bind rotations reproduces every stored body vertex of Mayoi (error 5e-7).

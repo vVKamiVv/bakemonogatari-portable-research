@@ -774,23 +774,35 @@ A free battle's intro (`FUN_00042ce0`) plays three talk lines in slot 14, each o
    (CMN 102) when side 0 is a CPU (`FUN_0004c030`).
 3. Side 1's line 29–31 (CMN 102) for a CPU, or 26–28 (common scene 1, CMN 101) for a human (`FUN_0004bfd8`).
 
-Step 5 starts line 5 (`FUN_00035940` plays slot 14), loads the next line into slot 14 and starts the stage's
-ambience on stream 0 (category 29, 31 + stage; `FUN_00032be0`); the intro's end (step 0xB) fades stream 0 over 30
-frames (`FUN_00032e38`). The players and their hands are set
-up in step 4, just before line 5 (`FUN_00034b70` → `FUN_0003c048`), and dealt again by round 1's set-up. A free
-battle's round set-up then loads side 0's line 6 (event 3, step 5), starts it with the ambience again while it loads
-side 1's line 7 (event 4, step 6), plays line 7 (step 7), and fades the ambience over 60 frames in step 9
-(`FUN_00043398`). These lines'
-voices are system voices (KYM 3908–3910, TUB 3953–3955). All read from the code; the engine plays none of it, as it
-has no free battles. A trial run of the intro in `--battle` drew its scenes as read: both characters in CMN 117,
-then each speaker alone with a name card, 壹 吸血鬼 and 敵 猫 (test 78). Test 87 played a free battle in the
-test PPSSPP from フリー対戦モード (KYM against HTG in the classroom): `FUN_00032be0` ran from the intro and again
-from the round set-up with stage 1, and the intro played voice entries 3910 (stream 2) and 3917 (stream 3). Test
-88 logged the same match's slot plays. In the intro, slot 14 played three times in state 0x14 (`FUN_00035940`),
-and the ambience started with the first (from `FUN_00042ce0`). In the round set-up, slot 14 played twice more and
-the ambience started again (from `FUN_00043398`). Then side 1's slot 18 opened the round, as HTG attacked first.
-This fits the intro and round set-up above. Breakpoints on `FUN_00037eac`, `FUN_00031a94` and `FUN_00042390` did
-not fire in this run, so the event numbers (0–4) are known from the code only.
+Step 5 starts line 5 (`FUN_00035940` plays slot 14), loads the next line into slot 14 and starts the stage's ambience on
+stream 0 (category 29, 31 + stage; `FUN_00032be0`). The intro's end (step 0xB) fades stream 0 over 30 frames
+(`FUN_00032e38`). The players and their hands are set up in step 4, just before line 5 (`FUN_00034b70` →
+`FUN_0003c048`), and dealt again by round 1's set-up.
+
+A free battle's round set-up then loads side 0's line 6 (event 3, step 5). It starts line 6, with the ambience again,
+while it loads side 1's line 7 (event 4, step 6). It plays line 7 (step 7) and fades the ambience over 60 frames in step
+9 (`FUN_00043398`). These lines' voices are system voices (KYM 3908–3910, TUB 3953–3955).
+
+All of this is read from the code. The engine plays none of it, as it has no free battles. Three tests looked at parts
+of it:
+
+- **Test 78** drew the intro's scenes in a trial run of `--battle`. They look as read: both characters in CMN 117, then
+  each speaker alone with a name card, 壹 吸血鬼 and 敵 猫.
+- **Test 87** played a free battle in the test PPSSPP from フリー対戦モード (KYM against HTG in the classroom). `FUN_00032be0`
+  ran from the intro and again from the round set-up with stage 1. The intro played voice entries 3910 (stream 2) and
+  3917 (stream 3).
+- **Test 88** logged the same match's slot plays, which fit the intro and the round set-up above. In the intro, slot 14
+  played three times in state 0x14 (`FUN_00035940`), and the ambience started with the first (from `FUN_00042ce0`). In
+  the round set-up, slot 14 played twice more and the ambience started again (from `FUN_00043398`). Then side 1's slot
+  18 opened the round, as HTG attacked first. Breakpoints on `FUN_00037eac`, `FUN_00031a94` and `FUN_00042390` did not
+  fire in this run, so the event numbers (0–4) are known from the code only.
+
+**CMN 117's camera.** CMN 117 shows four stage pictures, then both characters from frame 60. Its preset is 79
+([stage-format.md](stage-format.md#scene-presets-stage_stage_scenebin-44-bytes-each)). On 14 stages preset 79 sets a
+camera of its own (read from the files). On CTY and HAV it keeps the camera, and no scene has set one yet. So the shot
+has the camera that a match starts with: at (0, 0, 20), looking at the origin, with a field of view of 45°
+(`FUN_0000bbd0`). It shows both characters' legs. *Checked in-game* (test 100, on CTY): the logged camera has these
+values. With them the engine's picture differs from the game's by 3.6 levels of 255 from frame 60 on.
 
 ## The round
 

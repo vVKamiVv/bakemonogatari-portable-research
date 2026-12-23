@@ -894,6 +894,32 @@ pub fn int_table(d: &[u8], cols: usize) -> Vec<Vec<i32>> {
         .collect()
 }
 
+/// A character's hair shadow (docs/lighting.md#hair-shadows): shadow volumes on its bones, and a ball round the head
+/// that darkens what lies in them.
+pub struct HairShadow {
+    /// `<CHR>_SVA.amb` in registry category 0x17
+    pub file: usize,
+    /// (attach slot, entry of the file)
+    pub volumes: Vec<(usize, usize)>,
+    pub radius: f32,
+    pub color: [f32; 4],
+}
+
+/// Model `n`'s part of ID08071: rows of 10 words, a header {-1, file, x, y, z, radius, r, g, b, a}, then the volumes
+/// {slot, entry, x, y, z, ...} up to a row {-1, -1}. The parts are in the order of the model numbers, but for the
+/// first two (FUN_0002950c). The offsets x, y, z are 0 in every row.
+pub fn hair_shadow(d: &[u8], n: usize) -> Option<HairShadow> {
+    let rows = int_table(d, 10);
+    let mut parts = rows.split(|r| r[0] == -1 && r[1] == -1);
+    let (head, volumes) = parts.nth([1, 0].get(n).copied().unwrap_or(n))?.split_first()?;
+    Some(HairShadow {
+        file: head[1] as usize,
+        volumes: volumes.iter().map(|r| (r[0] as usize, r[1] as usize)).collect(),
+        radius: f32::from_bits(head[5] as u32),
+        color: std::array::from_fn(|k| head[6 + k] as f32 / 255.0),
+    })
+}
+
 // ---------------------------------------------------------------- stages
 
 /// One part placement of a layout (STAGE_<STAGE>.amb entry), 68 bytes.
@@ -1083,6 +1109,26 @@ mod tests {
         let d = c.eye - Vec3::new(5.0576, 14.0623, -0.1945);
         assert!((-d.y.atan2(d.x.hypot(d.z)).to_degrees() - 8.0456).abs() < 0.001);
         assert!((d.x.atan2(d.z).to_degrees() + 70.5325).abs() < 0.001);
+    }
+
+    #[test]
+    fn hair_shadow_parts() {
+        let row = |r: [i32; 10]| r.map(i32::to_le_bytes).concat();
+        let head = |file| row([-1, file, 0, 0, 0, 1.5f32.to_bits() as i32, 51, 0, 255, 42]);
+        let end = row([-1, -1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let volume = |slot, entry| row([slot, entry, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let d = [
+            7u32.to_le_bytes().to_vec(),
+            [head(0), volume(25, 0), end.clone()].concat(),
+            [head(1), volume(15, 0), volume(0, 1), end].concat(),
+        ]
+        .concat();
+        // the first two models are the other way round
+        let s = hair_shadow(&d, 0).unwrap();
+        assert_eq!((s.file, s.volumes, s.radius), (1, vec![(15, 0), (0, 1)], 1.5));
+        assert_eq!(s.color, [0.2, 0.0, 1.0, 42.0 / 255.0]);
+        assert_eq!(hair_shadow(&d, 1).unwrap().volumes, [(25, 0)]);
+        assert!(hair_shadow(&d, 2).is_none()); // no such part
     }
 
     #[test]

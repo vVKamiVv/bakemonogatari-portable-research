@@ -99,8 +99,12 @@ Three of these flags in detail (read from the code, 2026-12-20; the engine follo
   point at +0x00, times 1000 and cut to an integer (`FUN_000d7a68`, `FUN_000d7fbc`, `FUN_000d7c9c`), with depth writes
   off (0xE7, `FUN_000d69e4`). No character file has a material with this bit, so the pass holds stage meshes only.
 
-Checked against the game's captures (stage CLS, tests 95, 97 and 98), over the pixels that the change altered: with the
-alpha test alone, the mean error of TUB scene 101 fell from 27.2 to 1.4 of 255. No captured scene shows the sort.
+Two of these were checked against the game's captures, over the pixels that each one alters:
+
+- The alpha test (stage CLS, tests 95, 97 and 98): with it alone, the mean error of TUB scene 101 fell from 27.2 to 1.4
+  of 255.
+- The sort (stages NSP and CTY, 8 scenes, test 100): the error is 4.7–12.5 of 255 with it and 17.8–92.4 without it
+  ([stage-format.md](stage-format.md#checked-in-the-running-game)).
 
 Read from `FUN_000d8c70` (2026-12-10); counts from all models (counted in the files):
 
@@ -125,7 +129,7 @@ Read from `FUN_000d8c70` (2026-12-10); counts from all models (counted in the fi
   clamped to ±0.07 in u and ±0.06 in v), so the pupils move by texture offset; and `FUN_0002cb64` puts a stage
   part's texture scroll there ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries)). Slot 7 is
   only set by the transparent pass (`FUN_000d8098`), from per-draw values. The engine does the stage's scroll
-  since test 99. It does not do the pupils' offset or slot 7 yet.
+  since test 99 and the pupils' offset ([below](#the-pupils-look_at)) since test 100. It does not do slot 7 yet.
 
 **Draw chunk** (16 bytes, the first one at material + 0x40):
 
@@ -212,7 +216,7 @@ are rigid. A variant is drawn in place of the node's own mesh. It stands at the 
 `FUN_000e760c`), not at the node's (read, 2026-12-20). The two differ only for the eyes: the variants' records are
 at 0, while the `_EYE` nodes are at y 0.10 to 0.72 (35 of the 36 character files; HTM's is at 0 too; counted in the
 files). The engine places the variants so since test 99. Checked against the game's captures for KYM and TUB (tests
-97 and 98).
+97 and 98), and for HTG, MYO, NAD and KAN (test 100).
 
 Hanekawa has 17 slots per node; slots past a part's last variant repeat it.
 
@@ -309,7 +313,9 @@ The voice is ID08079 row a0, column of side 1's character: the listener's reply 
 `CH_<listener>_<speaker>.adx` (rows 0–11; rows 12 and 13 are `S_<chr>_O_…`). With a4 = −1 no lip-sync runs, and
 all 12 uses in the scene files have a4 = −1 (counted in the files). If one ran, it would drive side 0's `_THIN`
 with side 1's line, and the handler reads the line id from ID08079 where the preload pass (`FUN_00054bdc`) reads
-ID08074. The engine does not play this voice yet.
+ID08074. The engine plays this voice since test 100. If the scene's `END` waits for voices (a0 ≥ 0; with this command
+only CMN 103 and 108), the scene lasts until both voices have ended
+([scene-opcodes.md](scene-opcodes.md#how-scenes-run)).
 
 ### Face patterns by character: `FACE_SET_TABLE`
 
@@ -322,10 +328,31 @@ pattern that depends on the character:
 - a3 is the flag that `FACE_SET`'s a2 sets (char+0xD4).
 
 The scenes that use it are HTG 67, MYO 54, NAD 59, TUB 103, KAN 66, MEM 101, TUK 101 and CMN 103, 105 and 108
-(counted in the files). The engine runs it since test 99; it has not been compared with the game.
+(counted in the files). The engine runs it since test 99. The faces of TUB 103, NAD 59, HTG 67 and MYO 54 match the
+game's (test 100).
+
+### The pupils: `LOOK_AT`
+
+`LOOK_AT` (0x30; `FUN_00054054`, `FUN_00028a64`) moves the pupils. It sets the texture offset of the eye material
+(char+0x1E0 in u, +0x1E4 in v), which the draw code hands to effect callback 6 ([above](#material-list-and-materials)).
+
+- a0 is the mode: 0 = straight ahead, 1 = to a bone of side 1's character (the listener), 2 = in a direction, 3 = to the
+  camera. The scene files use only 0 and 2.
+- a1 is the direction in mode 2, laid out like a number pad: 4 and 6 are −x and +x in the eye node's space, 2 and 8 are
+  down and up, 1, 3, 7 and 9 are the corners, and 5 is none. In mode 1 it is the bone's
+  [attach slot](#swappable-parts-faces-and-hands).
+- a2 is the weight, 0 to 1, in modes 2 and 3. Mode 1 always has weight 1.
+- a3 ≠ 0 picks the other side's character.
+
+In mode 2 the pupils look at a point 10 units from the eye, or 5 units along each axis for a corner. The offset is then
+clamped to ±0.07 in u and ±0.06 in v. The point is always far enough to reach the clamp, so on each axis the offset is
+either 0 or full: u = −0.07 × weight towards +x, v = +0.06 × weight upwards. The offset stays until the next `LOOK_AT`
+or the next scene's start, which sets it to 0 (`FUN_0005c33c`). The engine does nothing for modes 1 and 3.
+
+*Checked in-game* (test 100): with `LOOK_AT(2, 6, 0.7)` in KYM scene 52, the game's memory held (−0.049, 0), and the
+pupils stand as in the engine's picture. TUB scenes 52, 54 and 58 match too.
 
 ## Not yet known
 
-- How the pupils' offset from `LOOK_AT` looks next to the game: the engine does not do it yet.
 - Particles: [particles.md](particles.md); motions: [motion-format.md](motion-format.md); cameras:
   [camera-format.md](camera-format.md).

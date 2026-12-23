@@ -53,11 +53,14 @@ as a loop range; that is wrong.
 Parts with an animation (counted in the files): NSP part 26, NSM and NSN part 25 (tone 34 at frame 2 each), SRM
 part 1 (tone 33 at frame 10), BRD part 22, CTY parts 5–10 (start −1).
 
-The engine plays the motions (`Scene::part_motion`) and their tones since test 99. Checked in the engine: the parts
-move in NSP, NSM and NSN with preset 69, SRM with 38, BRD with 0 and CTY with 22. The tones come on scene frames 1
-and 91 (NSP, preset 69) and 9 (SRM, preset 38). They have not been compared with the game. The global counter that
-CTY's parts start from runs from the match's start in the game, and from the scene player's start in the engine (a
-shortcut).
+The engine plays the motions (`Scene::part_motion`) and their tones since test 99. The motions were compared with the
+game ([below](#checked-in-the-running-game)); the tones were not. Seen in the engine: the parts move in NSP, NSM and NSN
+with preset 69, SRM with 38, BRD with 0 and CTY with 22. The tones come on scene frames 1 and 91 (NSP, preset 69) and 9
+(SRM, preset 38).
+
+The global counter that CTY's parts start from goes up once per update of the scene manager (`FUN_000565ec`), from the
+match's loading on. The engine counts from the scene player's start instead (a shortcut), so CTY's street stands at
+another place in the engine.
 
 Several parts can use the same model (CLS parts 6–10 are all model 6, placed side by side).
 
@@ -115,6 +118,10 @@ for nothing else.
 TKS, BRD, HOS, SRE, KRM, SRM, NSN, SRN and HAV, for example BRD's lamp streaks (parts 12–17). 20 placements have both
 a mode and a rotation. The engine uses these matrices (`formats::placement_matrix`).
 
+The camera-attached placements are in the layouts of 15 of the 16 stages, all but HAV (counted in test 82). Mode 1 is in
+all 15 (NSN 42, NSM 38, NSP 35, HOS 34, CTY 24, BRD 14, and 1–3 in the rest). Mode 2 is in NSP, NSM and NSN (16 each).
+Mode 0 is in CTY, NSM, NSN, NSP and SGT (1–6 each). On CLS only presets 46, 66 and 75 use them.
+
 **Draw order:** a layout's parts are drawn in file order, camera-attached ones mixed with the rest (read,
 2026-12-09). Meshes whose material has flag bit 31 come after them, the farthest first
 ([model-format.md](model-format.md#material-list-and-materials)).
@@ -137,7 +144,22 @@ counter-clockwise, and the floor is drawn in every test 90 game frame where it i
 frame 54 and line 554 frame 96).
 
 The engine culls the same way since test 99. In TUB scene 101 culling alone took the mean error against the game
-from 42.7 to 2.3 of 255, over the pixels it changed. All compared captures are on stage CLS.
+from 42.7 to 2.3 of 255, over the pixels it changed.
+
+**The GE's drawing range.** The GE, the PSP's graphics chip, draws only inside a range of 4096 × 4096 pixels around the
+screen. When a corner of a triangle lies outside this range, the GE drops the whole triangle. Before that it cuts the
+triangle at the near plane; the game's GE start-up list turns this cut on (`0x1C000001` at 0x15889C). A PC graphics card
+instead cuts the triangle at the screen's edge and draws the rest. So the engine showed parts that the game does not: in
+MYO scene 101, the tips of two benches in the lower corners.
+
+The engine drops these triangles since test 100 (`in_range` in `render.rs`), and MYO 101 then matches. In its lower
+right corner the mean difference is 2.5 levels of 255 with the rule and 53.7 without it. Few other pictures change. Of
+64 stage pictures (16 stages, 4 presets each), the rule changed SGT presets 7 and 10 by 1.1 % and 1.8 % of their pixels,
+and CTY presets 0 and 10 by less than 0.1 %. The rule was seen in PPSSPP's software renderer; it was not checked on a
+PSP.
+
+PPSSPP 1.20.4's software renderer leaves out more triangles than that, by an error of its own. The engine does not copy
+the error ([testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input), the debugger pitfalls).
 
 ## Camera ranges (`stage_data_<stage>.bin`), 1 record of 40 bytes
 
@@ -156,25 +178,45 @@ file 2, 40–45 → file 3.
 
 | Word | Meaning |
 |---|---|
-| 0 | camera: −2 = reset the camera, −1 = keep it, ≥ 0 = camera shot (see the ranges above) |
+| 0 | camera: −2 = [reset the camera](camera-format.md#which-shot-plays), −1 = keep it, ≥ 0 = camera shot (see the ranges above) |
 | 1 | layout (0–39) |
 | 2–4 | clear colour R, G, B (what shows where there is no geometry) |
 | 5–6 | fog start, fog end (f32) |
 | 7–9 | fog colour R, G, B |
 | 10 | 255 (ignored: the colour is masked to 24 bits) |
 
-`SCENE_PRESET` takes its preset number modulo the preset count. −1 = random: (a random number % 40) % the preset
-count, except the first random pick of a battle, which is preset 0 (read from the code). The random number is the
-next of four numbers drawn for each scene (`FUN_0004e61c`: player +0x28…+0x34, cycling with +0x40). They are drawn
-when the scene is requested (`FUN_00055b10` → `FUN_0005c0e0`), with the game's LFSR (`FUN_000e9aec`), skipping any
-number whose value % 80 equals one of the last 40 drawn. The LFSR is seeded once at start-up from the clock
-(`FUN_000001a0` → `FUN_000e99cc`), so the picks differ from run to run (read from the code, 2026-12-10). The engine
-uses preset 0 for every random pick.
+`SCENE_PRESET` takes its preset number modulo the preset count. −1 = a random preset: (a random number % 40) % the
+preset count. The first random pick of a battle is always preset 0 (`FUN_000528ac`). *Checked in-game* (test 100):
+in all 10 scenes with a random preset, the logged layout is that of the preset which this rule gives. The presets were
+29, 25 and 3 in KYM scene 71, 37, 10 and 39 in CMN 130, and 0 for the first random pick of four battles.
+
+The random number is the next of four numbers drawn for each scene (`FUN_0004e61c`: player +0x28…+0x34, cycling with
++0x40). They are drawn when the scene is requested (`FUN_00055b10` → `FUN_0005c0e0`), with the game's LFSR, a shift
+register that makes random numbers (`FUN_000e9aec`). A number whose value % 80 equals one of the last 40 drawn is
+skipped. The LFSR is seeded once at start-up from the clock (`FUN_000001a0` → `FUN_000e99cc`), so the picks differ from
+run to run (read from the code, 2026-12-10).
+
+The engine follows the rule since test 100. Its random numbers are its own, from `--seed`, and it does not skip the last
+40.
 
 `RANDOM_MOTION` calls `FUN_0004fc64` with its row's preset (71 in every `random_motion_<chr>.bin`) without the
 modulo ([scene-opcodes.md](scene-opcodes.md#random_motion-0x39)). Preset 71 keeps the camera (−1) and sets a
-layout (CLS: layout 9). HAV has only 11 presets, so the game reads preset 71 from past the end of HAV's file (read
-from the code); what shows then is not yet known. The engine takes the preset modulo the count.
+layout (CLS: layout 9).
+
+### HAV
+
+On HAV (stage 15) the game crashed when the first scene with a `RANDOM_MOTION` was due to play (test 100, seen in PPSSPP
+only). Three battles on HAV stopped at this point. The scene was CMN 116, which plays behind side 0's choice.
+
+The likely cause is preset 71, which `RANDOM_MOTION` sets without a modulo. HAV has only 11 presets. So the game reads
+3,128 bytes into its file's heap block of 512 bytes, past the 488 bytes of the file. In the third battle the main thread
+stood in the loop that applies the layout (0x2C920 in `FUN_0002c888`), with 0x28282828 in a register. That is the value
+the heap's code writes into its block headers, so the game took a layout from outside the file. That the crash comes
+from there is inferred. The engine takes the preset modulo the count, so it does not crash.
+
+A player should not meet this. The battles were made with a debugger, by writing HAV into the battle's setup. No story
+battle uses HAV ([battle-flow.md](battle-flow.md#models)), and the game's text file ID14267 has names for only 15
+stages. What HAV is for is not yet known.
 
 ## Checked in the running game
 
@@ -188,12 +230,34 @@ In the tutorial (stage 1, CLS, PPSSPP, 2026-12-02):
   it. In test 8 ([testing.md](testing.md)), changing `SCENE_PRESET` 51 → 49 changed the background: those two
   presets differ only in their layout (21 vs 19).
 
+In test 100 each feature below was switched off in the engine. The table gives the error against the game with the
+feature and without it, over the pixels that it changes (mean levels of 255). The scenes are in brackets, on NSP unless
+the row names another stage:
+
+| Feature | With it | Without it |
+|---|---:|---:|
+| parts attached to the camera, modes 1 and 2 (HTG 55) | 6.2 | 39.8 |
+| the same, mode 1 (HTG 67; MYO 58 from frame 125; MYO 106) | 3.5; 4.4; 5.5 | 34.6; 18.5; 22.7 |
+| the sky's scroll (HTG 55; MYO 54) | 5.3; 1.0 | 29.5; 15.5 |
+| transparent meshes, farthest first (HTG 55; HTG 67) | 6.6; 4.7 | 35.2; 26.7 |
+| the stage's yaw (MYO 58, frames 62–124) | 5.2 | 24.7 |
+| parts in the world that face the camera, mode 1: BRD's lamp streaks (KYM 118, frames 63–93) | 8.2 | 23.4 |
+| parts in the world that turn about the vertical, mode 2: HAV's part 7 (KAN 103, frames 159–225) | 3.8 | 9.0 |
+| a part's motion: the swing on NSM, preset 69 (TUB 59) | 7.3 | 37.4 |
+
+**CTY's street** (parts 5–10, test 100). These parts start from the global counter, and the test shows that rule to be
+right to the update. Frame 61 of KYM scene 118 was compared with the engine's, with the engine's counter at the scene's
+start set to each value from 1564 to 1580. The best match was 1576, with a mean difference of 3.7 levels over the
+picture's lower part. Its neighbours had 5.0 and 4.4. The game's counter should have been 1576 there too: in another run
+of the same capture script, a memory dump had it 1,310 ahead of the script's update number, and this scene started on
+update 266.
+
+**CTY's far windows.** The windows of CTY's far houses are hatched in the game and whole in the engine (KYM scene 118).
+The cause is the depth buffer. The PSP's has 16 bits, so two close surfaces mix; the engine's has 24. A test build that
+rounded the engine's depth to 16 bits cut the same windows in the same slanted pattern (test 100). The engine keeps the
+windows whole.
+
 ## Not yet known
 
-- How placements in mode 1 or 2 look in the game: none has been compared with a game frame. Camera-attached
-  placements are in 15 of the 16 stages' layouts, all but HAV: mode 1 in all 15 (NSN 42, NSM 38, NSP 35, HOS 34,
-  CTY 24, BRD 14, and 1–3 in the rest), mode 2 in NSP, NSM and NSN (16 each), mode 0 in CTY, NSM, NSN, NSP and SGT
-  (1–6 each; test 82). On CLS only presets 46, 66 and 75 use these modes.
-- What HAV shows for `RANDOM_MOTION`'s preset 71: it is 3,128 bytes into a 512-byte heap block, past the 488-byte
-  file (read from the code), so it depends on what the heap holds there.
+- What HAV is for ([above](#hav)).
 - Models and textures: [model-format.md](model-format.md); camera files: [camera-format.md](camera-format.md).

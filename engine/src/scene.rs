@@ -1,7 +1,7 @@
 //! Scene interpreter: plays one scene of a `SCENE_<CHR>.amb` file frame by frame, as the game's executor
 //! FUN_0004f674 does (docs/scene-opcodes.md). It runs the commands that place and animate the characters,
 //! move the camera, switch stage presets and faces, and lip-sync side 0's voice. What needs a character's bones, the
-//! bone cameras and the attached particles, is queued for main.rs, which has the models. Look-at is skipped.
+//! bone cameras and the attached particles, is queued for main.rs, which has the models.
 use crate::formats::*;
 use crate::particle;
 use glam::{Mat4, Vec3, Vec4Swizzles};
@@ -29,16 +29,16 @@ const LONGEST: i32 = 18_000;
 pub const MANY: usize = 16;
 
 /// A scene's updates until the game takes it as finished (FUN_0004e4d4; docs/scene-opcodes.md#how-scenes-run), with
-/// the lengths of its voice and movie in frames (30 per second): `END`, or with a voice and END.a0 >= 0 the voice's
-/// end instead, and in both cases not before the movie's end. The updates after each end are logged ones (test 99).
-/// shortcut: the listener's voice (opcode 44, 12 lines) is not counted; the game waits for it too
-pub fn finished(cmds: &[Cmd], voice: Option<f64>, movie: Option<f64>) -> i32 {
+/// the lengths of its voice, the listener's reply and its movie in frames (30 per second): `END`, or with a voice and
+/// END.a0 >= 0 the last voice's end instead (FUN_0004e5a4 waits for both sides'), and in both cases not before the
+/// movie's end. The updates after each end are logged ones (test 99).
+pub fn finished(cmds: &[Cmd], voice: Option<f64>, reply: Option<f64>, movie: Option<f64>) -> i32 {
     let end = |op: u32, len: Option<f64>| {
         let c = cmds.iter().find(|c| c.op == op)?;
         Some(((c.start.max(0) as f64 + len?).ceil() as i32).saturating_add(2))
     };
     let wait = cmds.iter().find(|c| c.op == 1).map_or(-1, |c| c.a[0] as i32);
-    let over = match end(0x0F, voice) {
+    let over = match end(0x0F, voice).max(end(0x44, reply)) {
         Some(v) if wait >= 0 => v.saturating_add((wait - 1).max(0)),
         _ => length(cmds) + 1,
     };
@@ -100,6 +100,9 @@ pub struct Play {
     /// cross-fade frames (the MOTION_PLAY blend argument) and the motion it fades from
     pub blend: f32,
     pub from: Option<Box<Play>>,
+    /// the scene frame it stopped on: a scene's start takes the motions off, and a character that the new scene
+    /// gives none keeps its last pose (live, test 100)
+    pub hold: Option<i32>,
 }
 
 impl Play {
@@ -107,7 +110,7 @@ impl Play {
     /// at frame 70 was on its frame 2 at frame 71. Loops wrap at `frames`; others hold at `frames - 1` (live:
     /// a 41-frame loop on frame 13 after 136 frames, a 51-frame motion held at 50).
     pub fn frame(&self, f: i32, frames: u32) -> f32 {
-        let t = self.start + (f - self.t0 + 1) as f32;
+        let t = self.start + (self.hold.map_or(f, |h| h.min(f)) - self.t0 + 1) as f32;
         if self.looped {
             t % frames.max(1) as f32
         } else {
@@ -118,7 +121,7 @@ impl Play {
     /// Cross-fade steps done at scene frame f, while the fade runs. The blend counter (mc+0x250) counts the
     /// motion updates since the command (not the start frame) up to blend - 1; weight = steps / (blend - 1).
     pub fn fade_steps(&self, f: i32) -> Option<i32> {
-        let k = f - self.t0 + 1;
+        let k = self.hold.map_or(f, |h| h.min(f)) - self.t0 + 1;
         (self.from.is_some() && (k as f32) < self.blend - 1.0).then_some(k)
     }
 }
@@ -132,6 +135,10 @@ pub struct Actor {
     pub face: [i32; 4],
     /// whether the motion's face keys may change each part (char+0xCC..0xD8, on by default)
     pub drive: [bool; 4],
+    /// the eye textures' offset (char+0x1E0/0x1E4, LOOK_AT)
+    pub pupils: [f32; 2],
+    /// CHAR_TINT: the one colour the character is drawn in, unlit, and the first frame it is over, if it has a duration
+    pub tint: Option<([f32; 3], Option<i32>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -152,6 +159,17 @@ pub enum Cam {
     Fixed(CameraState),
 }
 
+/// What a stage preset does with the camera (its word 0, FUN_0004fc64).
+#[derive(Clone, Copy)]
+pub enum PresetCam {
+    /// -1
+    Keep,
+    /// -2 (FUN_0000addc): at the origin, looking along -Z, 45 degrees
+    Reset,
+    /// camera file, shot, still frame
+    Shot(u32, usize, Option<f32>),
+}
+
 impl Default for Cam {
     /// The view before a scene's first camera command.
     fn default() -> Cam {
@@ -168,6 +186,8 @@ enum Change {
     Eye(Vec3, Vec3),
     Target(Vec3, Vec3),
     Fov(f32, f32),
+    /// the view at the start, and the eye's yaw about the target from and to (degrees)
+    Yaw(CameraState, f32, f32),
 }
 
 /// A change spread linearly over `dur` frames (the tasks linked into player+0xA8).
@@ -266,7 +286,7 @@ fn rotation(deg: Vec3) -> Mat4 {
 /// first draw (FUN_00061320) and puts them back when it ends (FUN_000612b4).
 pub fn stage_yaw(turn: Option<(f32, i32, i32)>, f: i32) -> f32 {
     match turn {
-        Some((by, t0, frames)) if f < t0 + frames => by * (f - t0 + 1) as f32,
+        Some((by, t0, frames)) if f < t0.saturating_add(frames) => by * (f - t0 + 1) as f32,
         _ => 0.0,
     }
 }
@@ -354,8 +374,8 @@ pub struct Player {
     /// orbit camera FOV in degrees (camera+0x80, FUN_0000b5d0), used when the eye or target is set
     pub orbit_fov: f32,
     pub preset: usize,
-    /// per stage preset: the camera it starts (camera file, shot, still frame), if any
-    pub preset_cams: Vec<Option<(u32, usize, Option<f32>)>>,
+    /// per stage preset
+    pub preset_cams: Vec<PresetCam>,
     /// CAMERA_ANIM id -> (camera file, shot) (ID08072, slot -> `<CHR>_EX.amc`)
     pub cam_anims: Vec<Option<(u32, usize)>>,
     /// MOTION_PLAY_TABLE rows (ID08076), one column per battle character
@@ -377,6 +397,8 @@ pub struct Player {
     pub movie_t0: Option<i32>,
     /// per side: the random number a RANDOM_MOTION row is picked with (player+0x38 / +0x3C)
     pub rand: [u32; 2],
+    /// a random stage preset has been picked this battle: only the first one is always preset 0
+    pub picked: bool,
     /// RANDOM_MOTION's default category (FUN_0005c564): table ID08180 for side 0, ID08188 for side 1, at the row
     /// the talk line gives (`random_rows`, player+0x64 / +0x68; -1 = none) and the side's battle character column
     pub random_cats: [Vec<Vec<i32>>; 2],
@@ -402,6 +424,8 @@ pub struct Player {
     /// particle effects playing, and the bone cameras at work
     pub particles: Vec<Particles>,
     pub bone_cams: Vec<BoneCam>,
+    /// VOICE_START_TABLE's voice files (ID08079), one column per battle character
+    pub replies: Vec<Vec<Option<u32>>>,
     /// side 0's extra presses in a wide window this scene (scene object +0x7E8, FUN_000561e0; 0 at each scene's
     /// start, FUN_0004f328), set by the window from its prompt
     pub mashes: u32,
@@ -509,22 +533,29 @@ impl Player {
         self.casts.swap(0, 1);
     }
 
-    /// Starts the next scene's commands where this one ended: motions keep playing, their frames counted from the new
-    /// scene's frame 0. The camera shot stops where it is, and the roll goes to 0 (`FUN_0004ef5c` → `FUN_0000b1ac`,
-    /// `FUN_0000b734`; logged live, test 99: KYM's line 4 after a missed press). The old scene's tasks end
+    /// Starts the next scene's commands where this one ended. The motions are taken off (`FUN_0004ef5c` →
+    /// `FUN_000266ec`): each character holds its last pose until it gets a new motion. The camera shot stops where it
+    /// is, and the roll goes to 0 (`FUN_0000b1ac`, `FUN_0000b734`; logged live, test 99: KYM's line 4 after a missed
+    /// press). The old scene's tasks end
     /// (`FUN_0004ef5c` → `FUN_000587b4` on player+0xA8): moves, turns, camera moves, the lip-sync, the random motions,
-    /// the sprites and the particles. A scene object that becomes active (FUN_0004edf0) shows both characters and
-    /// resets their faces (FUN_0005c33c), and applies preset 0's layout, which shows the stage again.
-    /// shortcut: FUN_0005c33c also puts them back in their formation slots and FUN_00027dd4 resets a costume part;
-    /// positions and costumes carry over, and the layout stays the current preset's, not preset 0's
-    pub fn next_scene(&mut self, cmds: Vec<Cmd>, listener: Vec<Cmd>, by: i32) {
-        (self.cmds, self.listener) = (cmds, listener);
-        for a in &mut self.actors {
+    /// the sprites and the particles. A scene object that becomes active (FUN_0004edf0) shows both characters, resets
+    /// their faces and puts each back in its own formation slot (FUN_0005c33c), and applies preset 0's layout, clear
+    /// colour and fog, which shows the stage again (KYM 63 and 103, live).
+    /// shortcut: FUN_00027dd4 also resets one costume part of TUK, MEM and TUB; costumes carry over
+    pub fn next_scene(&mut self, cmds: Vec<Cmd>, listener: Vec<Cmd>, roles: [usize; 2], by: i32) {
+        (self.cmds, self.listener, self.roles, self.preset) = (cmds, listener, roles, 0);
+        for (a, slot) in self.actors.iter_mut().zip(roles) {
             (a.visible, a.face, a.drive) = (true, [0; 4], [true; 4]);
+            a.world = formation(slot);
+            (a.pupils, a.tint) = ([0.0; 2], None);
             let mut p = a.play.as_mut();
             while let Some(play) = p {
                 play.t0 -= by;
+                play.hold = play.hold.map(|h| h - by);
                 p = play.from.as_deref_mut();
+            }
+            if let Some(play) = &mut a.play {
+                play.hold.get_or_insert(-1);
             }
         }
         self.orbit(by);
@@ -555,7 +586,7 @@ impl Player {
         self.cam = Cam::Anim {
             file,
             shot,
-            t0: f,
+            t0: f.max(0), // the setup pass runs in frame 0's update: its shots start with it (KYM 54, live)
             start,
             still,
             anchor: Mat4::IDENTITY,
@@ -569,8 +600,20 @@ impl Player {
     fn set_preset(&mut self, p: i32, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
         self.preset = p.rem_euclid(self.preset_cams.len() as i32) as usize;
         self.apply_layout();
-        if let Some((file, shot, still)) = self.preset_cams[self.preset] {
-            self.start_camera(file, (shot, f, 0.0, still), load);
+        self.preset_camera(f, load);
+    }
+
+    /// The current preset's camera.
+    pub fn preset_camera(&mut self, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
+        match self.preset_cams[self.preset] {
+            PresetCam::Keep => {}
+            PresetCam::Reset => {
+                self.orbit_fov = 45.0;
+                let fov = self.orbit_fov.to_radians();
+                self.cam = Cam::Fixed(CameraState { eye: Vec3::ZERO, target: Vec3::NEG_Z, roll: 0.0, fov });
+                self.follow = None;
+            }
+            PresetCam::Shot(file, shot, still) => self.start_camera(file, (shot, f, 0.0, still), load),
         }
     }
 
@@ -626,6 +669,9 @@ impl Player {
         }
         self.sprites.retain(|s| s.until.is_none_or(|u| f < u));
         self.particles.retain(|p| p.until.is_none_or(|u| f < u));
+        for a in &mut self.actors {
+            a.tint = a.tint.filter(|t| t.1.is_none_or(|u| f < u));
+        }
         // the random-motion tasks (FUN_0005fc68): the next motion once the character's has ended
         // (FUN_000269a0), the next shot once the camera's is done (camera+0x118, which a new shot clears)
         for n in 0..self.randoms.len() {
@@ -661,7 +707,7 @@ impl Player {
         // then the motion advances
         if f >= 0 {
             for s in 0..self.actors.len() {
-                if let Some(p) = &self.actors[s].play {
+                if let Some(p) = self.actors[s].play.as_ref().filter(|p| p.hold.is_none()) {
                     let now = p.frame(f - 1, p.frames);
                     self.face_keys(s, p.number, |k| k as f32 == now);
                 }
@@ -702,12 +748,20 @@ impl Player {
                     cam.fov = (a + (b - a) * k).to_radians();
                 }
             }
+            Change::Yaw(c, a, b) => {
+                if let Cam::Fixed(cam) = &mut self.cam {
+                    let (d, yaw) = (c.eye - c.target, (a + (b - a) * k).to_radians());
+                    let flat = d.x.hypot(d.z);
+                    cam.eye = cam.target + Vec3::new(yaw.sin() * flat, d.y, yaw.cos() * flat);
+                    *cam = cam.stored();
+                }
+            }
         }
     }
 
     fn task(&mut self, change: Change, f: i32, dur: f32) {
         if dur > 0.0 {
-            self.tasks.push(Task { change, t0: f, dur });
+            self.tasks.push(Task { change, t0: f.max(0), dur });
         } else {
             self.apply(change, 1.0);
         }
@@ -763,6 +817,7 @@ impl Player {
             frames: u32_at(&load(file), 0x20),
             blend,
             from,
+            hold: None,
         });
         // FUN_000285b0: a start frame > 0 runs the face keys of the frames skipped
         for i in 0..start.max(0.0) as u16 {
@@ -814,7 +869,7 @@ impl Player {
 
     fn run(&mut self, c: Cmd, side: usize, f: i32, load: &dyn Fn(u32) -> Vec<u8>) {
         let running = match c.op {
-            0x0D | 0x0F => self.sounds.len(),
+            0x0D | 0x0F | 0x44 => self.sounds.len(),
             0x22 | 0x25 => self.bone_cams.len(),
             0x2C | 0x2D => self.particles.len(),
             0x36 | 0x37 | 0x3E..=0x41 => self.sprites.len(),
@@ -860,6 +915,29 @@ impl Player {
                 if a[1] != -1.0 {
                     self.voice_t0 = Some(f.max(0));
                 }
+            }
+            // VOICE_START_TABLE (side 0 only, FUN_0005109c): a0 table row, the column is side 1's character. Its lip-sync
+            // (a1, a2) is off in every use (a4 = -1)
+            0x44 if side == 0 => {
+                let reply = self.casts[1].as_ref().and_then(|cast| *self.replies.get(a[0] as usize)?.get(cast.chr)?);
+                self.sounds.extend(reply.map(Sound::File));
+            }
+            // LOOK_AT (FUN_00054054, FUN_00028a64): a0 mode (0 ahead, 2 to a direction), a1 numpad direction, a2 weight,
+            // a3 other side. The game makes a point 10 units off and clamps it to 0.07 and 0.06, so each axis is full or 0.
+            // shortcut: modes 1 (the other's bone) and 3 (the camera) are in no scene file and do nothing
+            0x30 => {
+                let (x, y) = match (a[0] as i32, a[1] as i32) {
+                    (2, d @ 1..=9) => ((d - 1) % 3 - 1, (d - 1) / 3 - 1),
+                    (0 | 2, _) => (0, 0),
+                    _ => return,
+                };
+                self.actors[side ^ (a[3] != 0.0) as usize].pupils = [x as f32 * -0.07 * a[2], y as f32 * 0.06 * a[2]];
+            }
+            // CHAR_TINT (FUN_000529c0): a0 other side, a1-a3 RGB, a4 frames (<= 0: to the scene's end, 0x5FA64)
+            0x31 => {
+                let rgb = [a[1], a[2], a[3]].map(|v| (v as i32 & 0xFF) as f32 / 255.0);
+                let until = (a[4] >= 1.0).then(|| f.max(0).saturating_add(a[4] as i32));
+                self.actors[side ^ (a[0] != 0.0) as usize].tint = Some((rgb, until));
             }
             // MOVIE_START (side 0, when the talk line has a movie; FUN_00053600): hides both characters and the
             // stage, and plays the movie over the whole screen
@@ -909,7 +987,7 @@ impl Player {
                 // class B sets its timer only for a4 > 0 (FUN_00060de0), class A for a4 >= 0 (FUN_0006084c); class
                 // B ends a frame later (its update flags the end on the tick after its count is full, 0x60B4C)
                 let until = (if play { b[4] > 0.0 } else { b[4] >= 0.0 })
-                    .then(|| t0 + b[4] as i32 + play as i32);
+                    .then(|| t0.saturating_add(b[4] as i32).saturating_add(play as i32));
                 let layer = match b[5] as i32 {
                     -2 => 2,
                     -1 => 3,
@@ -1042,7 +1120,7 @@ impl Player {
                     bone: attach.then(|| self.bone(side, &a[1..])),
                     follow: attach && a[7] != 0.0,
                     origin: if attach { Vec3::ZERO } else { self.point(side, &a[1..6]) },
-                    until: (dur > 0.0).then(|| f.max(0) + dur as i32),
+                    until: (dur > 0.0).then(|| f.max(0).saturating_add(dur as i32)),
                     mash: mash != 0.0,
                     fx: None,
                 });
@@ -1053,6 +1131,14 @@ impl Player {
                 let from = self.orbit_fov;
                 self.orbit_fov = a[0] + if a[1] != 0.0 { from } else { 0.0 };
                 self.task(Change::Fov(from, self.orbit_fov), f, a[2]);
+            }
+            // CAMERA_YAW_EX (FUN_00053df8): a0 degrees, a1 relative, a2 dur, a3 mirror. The eye turns about the target
+            // to that yaw. a1 does nothing: the handler adds the old yaw only for opcode 0A's number
+            0x2A => {
+                let c = self.orbit(f);
+                let d = c.eye - c.target;
+                let to = if role == 1 && a[3] as i32 != 0 { -a[0] } else { a[0] };
+                self.task(Change::Yaw(c, d.x.atan2(d.z).to_degrees(), to), f, a[2]);
             }
             // CAMERA_ANIM: a0 id, a1 alt, a2 mode, a3 dur, a4 start frame. The shot plays and holds its last frame;
             // the mode is stored at camera +0x104, which nothing reads, and dur only keeps the command's task alive
@@ -1074,11 +1160,15 @@ impl Player {
                     self.start_camera(file, (shot, f, a[5], None), load);
                 }
             }
-            // SCENE_PRESET (side 0 only): a0 preset, a1 alt; -1 = random
+            // SCENE_PRESET (side 0 only): a0 preset, a1 alt; -1 = random (FUN_000528ac), preset 0 for a battle's first.
+            // shortcut: the game's own number for it also skips the last 40 drawn (FUN_0005c0e0)
             0x2E if side == 0 => {
-                let mut p = alt(a[0], a[1]) as i32 % self.preset_cams.len() as i32;
+                let n = self.preset_cams.len() as i32;
+                let mut p = alt(a[0], a[1]) as i32 % n;
                 if p == -1 {
-                    p = 0; // shortcut: the game's first random pick is 0; later random picks are not reproduced
+                    let random = (self.rand[0] >> 16) as i32 % 40 % n;
+                    p = if self.picked { random } else { 0 };
+                    self.picked = true;
                 }
                 self.set_preset(p, f, load);
             }
@@ -1166,11 +1256,12 @@ mod tests {
     fn next_scene_freezes_the_camera() {
         // logged live (test 99): KYM's press 1 ends rolled by -13.5 degrees; the line after it starts unrolled
         let (eye, target) = (Vec3::new(-22.0555, 5.3444, 0.8666), Vec3::new(11.659, 17.434, -0.388));
-        let rolled = CameraState { eye, target, roll: -0.2357, fov: 0.5236 };
+        let fov = 30f32.to_radians();
+        let rolled = CameraState { eye, target, roll: -0.2357, fov };
         let mut p = Player { cam: Cam::Fixed(rolled), ..Player::default() };
-        p.next_scene(vec![], vec![], 241);
+        p.next_scene(vec![], vec![], [0, 1], 241);
         let c = p.camera(0);
-        assert_eq!((c.eye, c.target, c.roll, c.fov), (eye, target, 0.0, 0.5236));
+        assert_eq!((c.eye, c.target, c.roll, c.fov), (eye, target, 0.0, fov));
         // a random motion's write moves the target; the eye stays within a cut step (35.8 * TAU / 65536)
         p.aim(0, Vec3::ZERO);
         assert_eq!(p.camera(0).target, Vec3::ZERO);
@@ -1199,13 +1290,102 @@ mod tests {
     #[test]
     fn a_command_listed_after_a_later_one_never_runs() {
         let cmd = |start, op| Cmd { start, op, a: [0.0; 10] };
-        let mut p = Player::default();
-        p.cmds = vec![cmd(5, 0x0D), cmd(3, 0x0D), cmd(9, 1)];
+        let mut p = Player { cmds: vec![cmd(5, 0x0D), cmd(3, 0x0D), cmd(9, 1)], ..Player::default() };
         let heard = [-1, 3, 5, 9].map(|f| {
             p.step(f, &|_| vec![]);
             p.sounds.len()
         });
         assert_eq!(heard, [0, 0, 1, 1]);
+    }
+
+    fn cmd(start: i32, op: u32, a: &[f32]) -> Cmd {
+        let mut c = Cmd { start, op, a: [0.0; 10] };
+        c.a[..a.len()].copy_from_slice(a);
+        c
+    }
+
+    /// Two characters; side 1 plays a looping motion of 60 frames.
+    fn two_actors() -> Vec<Actor> {
+        let actor = |play| Actor {
+            world: Mat4::IDENTITY,
+            visible: true,
+            play,
+            face: [0; 4],
+            drive: [true; 4],
+            pupils: [0.0; 2],
+            tint: None,
+        };
+        let play = Play {
+            file: 0,
+            t0: 0,
+            start: 0.0,
+            looped: true,
+            number: None,
+            frames: 60,
+            blend: 0.0,
+            from: None,
+            hold: None,
+        };
+        vec![actor(None), actor(Some(play))]
+    }
+
+    #[test]
+    fn look_turn_and_tint() {
+        // NAD scene 54: to a yaw of 25.65 degrees, whatever a1 says; the distance and the height stay
+        let (eye, target) = (Vec3::new(0.0, 14.0, 10.0), Vec3::new(0.0, 12.0, 0.0));
+        let cam = CameraState { eye, target, roll: 0.0, fov: 1.0 };
+        let mut p = Player { cam: Cam::Fixed(cam), roles: [0, 1], ..Player::default() };
+        p.cmds = vec![cmd(0, 0x2A, &[25.65, 1.0, 2.0]), cmd(9, 1, &[])];
+        for (f, yaw) in [(0, 12.825f32), (1, 25.65), (2, 25.65)] {
+            p.step(f, &|_| vec![]);
+            let d = p.camera(f).eye - target;
+            assert!((d.x.atan2(d.z).to_degrees() - yaw).abs() < 0.01 && (d.y - 2.0).abs() < 0.01, "{f}");
+        }
+        // MYO scene 101: both black on frames 0 to 14
+        p.actors = two_actors();
+        p.cmds = vec![cmd(-1, 0x31, &[1.0, 0.0, 0.0, 0.0, 15.0]), cmd(-1, 0x31, &[0.0, 0.0, 0.0, 0.0, -1.0]), cmd(99, 1, &[])];
+        let tinted = [-1, 14, 15].map(|f| {
+            p.step(f, &|_| vec![]);
+            [0, 1].map(|s| p.actors[s].tint.is_some())
+        });
+        assert_eq!(tinted, [[true, true], [true, true], [true, false]]);
+        // KYM scene 52 looks to its right with weight 0.7: (-0.049, 0) in the game's memory (test 100)
+        p.cmds = vec![cmd(0, 0x30, &[2.0, 6.0, 0.7]), cmd(1, 0x30, &[2.0, 7.0, 1.0]), cmd(2, 0x30, &[]), cmd(9, 1, &[])];
+        let pupils = [0, 1, 2].map(|f| {
+            p.step(f, &|_| vec![]);
+            p.actors[0].pupils.map(|v| (v * 1000.0).round())
+        });
+        assert_eq!(pupils, [[-49.0, 0.0], [70.0, 60.0], [0.0, 0.0]]);
+    }
+
+    #[test]
+    fn scene_start() {
+        let mut p = Player { actors: two_actors(), roles: [0, 1], ..Player::default() };
+        // a scene that sets no place or preset: both in their own slots, preset 0's layout (KYM 63, live); a battle's
+        // first random preset is 0, the next one (a random number % 40) % the count
+        (p.preset_cams, p.preset, p.rand) = (vec![PresetCam::Keep; 11], 9, [35 << 16, 0]);
+        p.next_scene(vec![cmd(0, 0x2E, &[-1.0, -1.0]), cmd(9, 1, &[])], vec![], [1, 0], 12);
+        // a character without a motion of its own keeps its last pose, here the motion's frame 12 (MYO 56, live)
+        let frame = |p: &Player, f| p.actors[1].play.as_ref().unwrap().frame(f, 60);
+        assert_eq!([frame(&p, 0), frame(&p, 40)], [12.0; 2]);
+        p.next_scene(p.cmds.clone(), vec![], [1, 0], 41);
+        assert_eq!(frame(&p, 40), 12.0);
+        assert_eq!((p.preset, p.actors[0].world, p.actors[1].world), (0, formation(1), formation(0)));
+        let picks = [0, 0].map(|f| {
+            p.step(f, &|_| vec![]);
+            p.preset
+        });
+        assert_eq!(picks, [0, 2]);
+        // a preset that resets the camera (TUB 59 on NSM, live)
+        p.preset_cams[2] = PresetCam::Reset;
+        p.set_preset(2, 5, &|_| vec![]);
+        let c = p.camera(5);
+        assert_eq!((c.eye, c.target, c.roll, c.fov.to_degrees()), (Vec3::ZERO, Vec3::NEG_Z, 0.0, 45.0));
+        // KYM scene 54: a shot from the setup pass shows its first frame in the scene's frame 0 (test 100)
+        p.cam_anims = vec![Some((7, 0))];
+        p.cmds = vec![cmd(-1, 0x28, &[0.0, -1.0]), cmd(9, 1, &[])];
+        p.step(-1, &|_| [b"#AMC".to_vec(), vec![0; 0x20]].concat());
+        assert!(matches!(p.cam, Cam::Anim { t0: 0, .. }));
     }
 
     #[test]
@@ -1214,15 +1394,20 @@ mod tests {
         let cmd = |start, op, a0| Cmd { start, op, a: [a0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] };
         // CMN 130 with a 1.4 s voice: finished before its END; without a voice, and with END.a0 = -1: after END
         let s = [cmd(30, 0x0F, 0.0), cmd(90, 1, 0.0)];
-        assert_eq!(finished(&s, Some(41.355), None), 74);
-        assert_eq!(finished(&s, Some(77.691), None), 110);
-        assert_eq!(finished(&s, None, None), 91);
+        assert_eq!(finished(&s, Some(41.355), None, None), 74);
+        assert_eq!(finished(&s, Some(77.691), None, None), 110);
+        assert_eq!(finished(&s, None, None, None), 91);
         // a damaged header: a rate of 0
-        assert_eq!(finished(&s, Some(f64::INFINITY), None), LONGEST);
-        assert_eq!(finished(&[cmd(30, 0x0F, 0.0), cmd(136, 1, -1.0)], Some(103.2), None), 137);
+        assert_eq!(finished(&s, Some(f64::INFINITY), None, None), LONGEST);
+        assert_eq!(finished(&[cmd(30, 0x0F, 0.0), cmd(136, 1, -1.0)], Some(103.2), None, None), 137);
+        // two voices, as in CMN 103 and 108 (made-up lengths): the later end counts, and a reply alone is waited for too
+        let two = [cmd(39, 0x0F, 0.0), cmd(70, 0x44, 0.0), cmd(210, 1, 0.0)];
+        assert_eq!(finished(&two, Some(50.0), Some(90.0), None), 162);
+        assert_eq!(finished(&two, Some(150.0), Some(90.0), None), 191);
+        assert_eq!(finished(&two, None, Some(90.0), None), 162);
         // CMN 141: the voice ends first, then the movie of 75 frames
         let s = [cmd(75, 0x3A, 0.0), cmd(75, 0x0F, 0.0), cmd(105, 1, 0.0)];
-        assert_eq!(finished(&s, Some(58.9), Some(75.0 * 1.001)), 153);
+        assert_eq!(finished(&s, Some(58.9), None, Some(75.0 * 1.001)), 153);
     }
 
     #[test]
@@ -1260,6 +1445,7 @@ mod tests {
             frames: 10,
             blend: 0.0,
             from: None,
+            hold: None,
         };
         let p = Play {
             t0: 70,

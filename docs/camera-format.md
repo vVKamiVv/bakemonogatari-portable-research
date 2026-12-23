@@ -84,7 +84,8 @@ Shots run 2–400 frames. FOVs are mostly 20–45° (30° is the most common). 4
   FOV +0xC4.
 - **Timing:** a shot started at scene frame t shows its frame f − t at scene frame f (the frame counter at +0x110
   is advanced after sampling). Live, in Hanekawa's scene 52, the camera at scene frames 15 and 35 equalled the
-  decoder at shot frames 15 and 35 to 4 decimals.
+  decoder at shot frames 15 and 35 to 4 decimals. A shot that starts in the setup pass (start −1) counts as started at
+  scene frame 0 ([scene-opcodes.md](scene-opcodes.md#how-scenes-run)).
 - **The orbit camera** (`CAMERA_EYE_REL`, `CAMERA_TARGET_REL`, `CAMERA_FOV2`) cancels the shot. It keeps its FOV
   in degrees at +0x80; the shot's eye and target stay in +0x90/+0xA0 and are not updated by these commands.
   `FUN_0000b744` writes the shot's roll and FOV to +0x7C / +0x80 on every shot frame, and `CAMERA_EYE_REL` reuses
@@ -121,10 +122,15 @@ Read from the code (2026-12-10):
     0.023) in 33 frames in test 95's log. In KYM's line 152 this moves the background by about 3 pixels left and 2
     up in 88 frames, while the face stays in place (test 99).
   - `CAMERA_EYE_REL` and `CAMERA_TARGET_REL` each keep the other point from the last view. So the camera after both
-    depends a little on the camera of the scene before. In test 99 the background of KYM scene 61 stood (0.3, 1.0)
-    pixels beside the engine's. The scene before it (71) takes a random stage preset. Of the 21 cameras such a preset
-    can have, only cameras 12 and 35 give this shift: (0.32, 1.06), computed. Scene 71 hides the stage, so which
-    preset the game drew was not seen.
+    depends a little on the camera of the scene before. *Checked in-game* (test 100): the logged eye of KYM scene 61
+    differed by 0.0013 between two plays, one after scene 60 and one after scene 113. The engine's camera is 0.0003 off
+    when it plays scene 60 first, and equal to 4 decimals when it plays scene 113 first. It is 0.0026 off when it plays
+    scene 61 alone.
+
+    A shift seen in test 99 fits this: the background of KYM scene 61 stood (0.3, 1.0) pixels beside the engine's. The
+    scene before it, 71, takes a random stage preset. Of the 21 cameras that such a preset can have on CLS, only 12 and
+    35 give this shift: (0.32, 1.06), computed. They belong to presets 11, 29 and 37. Test 100 logged scene 71 taking
+    preset 29 once. Which preset test 99's run took was not logged.
 - **In the engine:** `CameraState::stored` in `src/formats.rs` does the same at each write. The camera was compared
   with the game's logged one on every update of three stretches. The frames are counted from the scene's frame 0, also
   past its `END`:
@@ -181,6 +187,12 @@ Read from the code (2026-12-10):
   - ranges 2–3 (`M` files): plays **shot n** from frame 0 (CLS `M_STG`: 8 shots for cameras 30–37).
 
   Presets use only ranges 0 and 2 (CLS: 22 and 19 presets; the rest keep or reset the camera).
+- **A preset that resets the camera** has the camera number −2 (`FUN_0000addc`). The camera then stands at the origin
+  and looks along −Z, with a field of view of 45° and no roll. These presets do it: 69 on NSP, CLS, HAI, NSM and NSN, 39
+  on SGT, and 38 and 39 on SRM. TUB scene 59 is the only scene that names one (69). A random preset can also be SGT's or
+  SRM's, because it is always below 40. *Checked in-game* (test 100, TUB scene 59 on NSM): the logged camera had these
+  values on the shot's 60 frames. The engine's picture differs from the game's by 3.2 levels of 255 in the median frame
+  and 4.3 at most. The engine resets the camera since test 100. Before, it kept the camera it had.
 
 ## Checked in the running game
 

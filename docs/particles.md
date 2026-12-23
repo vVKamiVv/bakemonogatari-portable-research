@@ -244,9 +244,11 @@ The opcodes (`FUN_00051578`, `FUN_00052614`, `FUN_0005270c`) create a scene task
 - **Start:** `FUN_0005e800` / `FUN_0005ec44` create the effect (`FUN_00027a34` → `FUN_000dc224`) and set its
   origin (task+0xB0). The scene's commands run at exec priority 4 and the particles at 5, so the effect has its
   first update on its command's frame (read). KYM 62's "?" fits this live ([below](#in-the-engine)).
-- **Duration > 0:** the task ends after that many frames (`FUN_0005ca78`, `FUN_0005ca0c`, `FUN_0005e7ac`) and the
-  effect goes at once (`FUN_00027914` → `FUN_00027b1c`), live particles included. It is last drawn on its start
-  frame + duration − 1 (`FUN_000586c4`, read; not seen live).
+- **Duration > 0:** the task ends after that many frames (`FUN_0005ca78`, `FUN_0005ca0c`, `FUN_0005e7ac`) and the effect
+  goes at once (`FUN_00027914` → `FUN_00027b1c`), live particles included. It is last drawn on its start frame +
+  duration − 1 (`FUN_000586c4`, read). BLK scene 102 fits this live (test 100). Its lightning starts on frame 129 and
+  lasts 63 frames, so its last frame is 191. Of two plays, one still showed it on frame 191, and neither showed it
+  later.
 - **Duration ≤ 0:** the task ends when no emitter or particle is left (effect+0x64 < 0). An emitter with life −1
   never ends, so such an effect lasts to the scene's end.
 - **Scene end:** as a scene task it ends at the next scene's start.
@@ -291,21 +293,36 @@ sequences are its own. A file that links to a node twice, or has more than 1,024
   frame 167. The compared captures are of frames 116–175; through the fade-in they fit best with no offset.
 - **KYM scene 54**, the streaks (resource 0): the look and the colour match. The streaks cover 10.0 % and 11.5 %
   of the compared box on average in two plays of the game, and 9.6 % in the engine. Their places are random.
-- KYM 54's effect starts with its scene (start −1, the setup pass). In 2 of 3 plays the game showed streaks already on
-  scene frame 0. The engine shows almost none there: 4 particles exist after the first update (24 after the sixth, the
-  mean over 400 seeds).
+- **KYM scene 54's first frames.** The effect starts with its scene (start −1, the setup pass). In 2 of 3 plays the game
+  showed streaks already on scene frame 0. The effect gets no extra update for that: memory dumps of the game on frames
+  0, 1, 2 and 5 (test 100) had 4, 8, 12 and 24 live particles. The engine also has 4 after its first update, and 24
+  after the sixth (the mean over 400 seeds).
 
-These scenes were rendered in the engine and looked at, but not compared with the game: MYO 101, HTG 68, SNB 14,
-100, 102 and 103, BLK 102 and KYM 103. The mash scale was only drawn at 1.0.
+**Checked** live (test 100, 2026-12-22; the captures show every update,
+[testing.md](testing.md#scenes-compared-in-test-100)):
+
+- **KYM 103, HTG 68, SNB 14, 100 and 102, BLK 102:** the look, the colours and the timing match. The places of most
+  particles are random, so their pixels differ.
+- **MYO 101 with the mash flag:** side 0's mash count was set to 0, 6, 12 and 18, and the light grew as the scale table
+  says ([above](#tasks)). The mean difference from the engine was 5.1, 7.6, 8.5 and 9.1 levels of 255. It is larger for
+  a larger light.
+- **SNB 103:** the scene matches (3.2 levels of 255 in the median frame), except for a flash, one big yellow particle on
+  frames 48–52. In some plays the test PPSSPP does not show it.
+  - With the camera that a match starts with, at (0, 0, 20), the test PPSSPP shows the flash, and it matches (1.2–2.9
+    levels).
+  - With the camera that SNB 102 leaves, the test PPSSPP leaves the particle out. Memory dumps on frames 48, 49, 50 and
+    52 still had it. By its size and the camera, its side is 2,922 to 3,307 pixels on the screen. PPSSPP 1.20.4's
+    software renderer drops a triangle that large by an error of its own
+    ([testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input), the debugger pitfalls). So the engine
+    draws the flash. With the same error copied into a test build, frames 49–52 differ by 2.4–3.1 levels instead of
+    36–63.
+  - On frames 60–110 neither picture has the hard edge at x 288 that the engine of test 99 drew.
 
 ## Not yet known
 
-- Whether the game gives an effect that starts with its scene (start −1) an extra update (KYM 54, above).
-- On which frame an effect with a duration is last drawn, seen live. A live test: a breakpoint on `FUN_0005e7ac`,
-  noting the scene frame.
-- That `FUN_000dc424` runs once a game frame (count its hits per frame in a live run). KYM 62's timing fits it.
-- Which pose an attached effect reads: by the code's order it is the bone's place from the frame before. No capture
-  tells the two apart.
+- Which pose an attached effect reads. By the code's order it is the bone's place from the frame before. The bone
+  cameras read that one, as the logged camera showed (test 100, [scene-opcodes.md](scene-opcodes.md#camera)). For an
+  effect, no capture tells it from the same frame's place.
 - The random sequences cannot be matched frame for frame (an LFSR, `FUN_000e9aec`, and the game's LCG,
   `FUN_000cba04`).
 - The fields marked "not read" above, and flag 0x8000000.

@@ -61,7 +61,7 @@ The character and stage variants of `SPRITE_SHOW` take the resource from a secon
 | a3 | class A: the frame it holds (truncated to an integer); class B ignores it |
 | a4 | duration in frames (`FUN_0005ca78`). Class A ends when a4 ≥ 0 (`FUN_0006084c`), class B only when a4 > 0 (`FUN_00060de0`); otherwise no end |
 | a5 | layer → draw priority (`FUN_00060d70`): −2 → 2, −1 → 3, 0 → 10, 1 → 11, 2 → 12, 3 → 14, others 10 |
-| a6 | class B only: meter flag (a meter driven by player+0x7E8, side 0's mash count; read from the code); with it set the main animation is not started. 2 of the 246 class B commands in the scene files set it: KRN's scene 102 (frame 135) and KYM's scene 113 (frame 139; test 82). How the meter is drawn: [scene-opcodes.md](scene-opcodes.md) (read from the code, `FUN_00060bec`); the engine draws it so |
+| a6 | class B only: meter flag (a meter driven by player+0x7E8, side 0's mash count; read from the code); with it set the main animation is not started. 2 of the 246 class B commands in the scene files set it: KRN's scene 102 (frame 135) and KYM's scene 113 (frame 139; test 82). How the meter is drawn: [scene-opcodes.md](scene-opcodes.md) (read from the code, `FUN_00060bec`; it matches the game in both scenes, test 100) |
 
 Class A holds frame a3. Class B plays the animation from frame 0: `FUN_00060de0` sets frame a3, then `FUN_0002b568` (the only call that sets an entry playing, +0x14) restarts it at frame 0. Class B steps in its draw before its first draw (`FUN_0002bce0`), so it shows frame 1 on its start frame, and its update flags the end on the tick after its count is full (module address 0x60B4C), so it ends at start + a4 + 1 (read from the code; the engine does so since test 81). Every sprite ends at the next scene's start, with the scene's other tasks (`FUN_0004ef5c` → `FUN_000587b4` on player+0xA8; read). a2 = −1 in class B plays every animation of the file. The background entry never gets `FUN_0002b568`, so it stays on frame 0 in both classes ([scene-opcodes.md](scene-opcodes.md#effects-sprites-stage)).
 
@@ -76,7 +76,8 @@ The draw lists are registered with `FUN_00006d2c` and drawn in order of priority
 | 4 | stage models (`Stage_Model`) |
 | 5 | characters (the battle loader `FUN_00056ba8`) |
 | 6 | translucent parts and particles |
-| 9 | shadows |
+| 8 | the hair shadows' volumes, into the stencil buffer ([lighting.md](lighting.md#hair-shadows)) |
+| 9 | the hair shadows' balls ("Shadow Object Draw") |
 | 10, 11, 12, 14 | sprites, layers 0, 1, 2, 3 |
 | 11 | the movie player `DAT_00175328` (CCSofdecManager, `FUN_0000fbcc`; draws only while a movie plays, `FUN_0000ff10`) |
 | 13 | HUD |
@@ -200,13 +201,13 @@ sprite.
   HUD and subtitles are drawn separately).
 - The engine's `--scene KYM:71` holds the sprite on its start frame for frames 0–44 (0x36, 45 frames) and plays
   it from frame 45 (0x37), up to the pink 變 ("hen.") card. This agrees with the in-game class A/B test (test 10).
-- Not yet compared frame by frame with the game.
 
 2026-12-16 (test 90):
 
 - Captured game frames of KYM line 150 (KYM scene 71, `KYM/w12_hentai`) matched `--line KYM:150` at frames 1–9, 16,
-  23 and 37 (mean per-channel difference 12.4–20.2 out of 255, mostly the HUD). HTG countered at frame 45, so frames
-  45–150 are not yet compared.
+  23 and 37 (mean per-channel difference 12.4–20.2 out of 255, mostly the HUD). HTG countered at frame 45, so test 90
+  has no later frames. Test 100 captured the whole scene, frames 0–150 and a few updates after them. Outside the HUD it
+  differs from the engine by 1.2 levels of 255 in the median frame and by 1.8 at most.
 - Every menu page captured in tests 84 and 89 matched its `.ama` sprites drawn with `ama_dump.py` (`tree` and `draw`):
   the logos (ID14125), the title and its choices (ID14157), the main menu (ID14197, ID14199, ID14201, ID14203 and the
   button bar ID14131), the story list (ID14145, ID14147, ID14149, ID14151) and the dialog (ID14057, alone and over the

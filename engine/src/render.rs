@@ -1,7 +1,7 @@
 //! wgpu renderer: world-space triangle lists with a texture and material flags (docs/model-format.md), drawn
 //! into an offscreen RGBA8 target (read back to PNG) or a window surface. Colours stay linear like the PSP's.
 use crate::formats::Vertex;
-use glam::Mat4;
+use glam::{Mat4, Vec3, Vec4};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
@@ -21,6 +21,54 @@ pub struct Item<'a> {
     pub layer: Option<i32>,
     /// GE fog colour and factor (sprites' "flash"): the colour becomes lerp(colour, rgb, a)
     pub flash: [f32; 4],
+    /// the hair shadows' use of the stencil buffer; `Off` for everything else
+    pub stencil: Stencil,
+}
+
+/// Whether the GE draws a triangle, given in clip space: it drops one with a corner outside its 4096 x 4096 drawing
+/// range, whose middle is the screen's, after cutting it at the near plane. The dropping was seen in PPSSPP (MYO 101,
+/// test 100); it was not checked on a PSP.
+fn in_range(tri: [Vec4; 3]) -> bool {
+    let inside = |p: Vec4| p.x.abs() * 240.0 < 2048.0 * p.w && p.y.abs() * 136.0 < 2048.0 * p.w;
+    (0..3).all(|k| {
+        let (p, q) = (tri[k], tri[(k + 1) % 3]);
+        let cut = (p.z < 0.0) != (q.z < 0.0);
+        (p.z < 0.0 || inside(p)) && (!cut || inside(p.lerp(q, p.z / (p.z - q.z))))
+    })
+}
+
+/// The part of its texture a sprite's quad shows at the PSP's size: from half a PSP pixel inside each edge. Drawn
+/// larger, the pixels nearer to an edge would mix in the texel beside the picture (port only).
+fn inside(quad: &[Vertex]) -> Option<[f32; 4]> {
+    let [p, q, r, ..] = quad else { return None };
+    let px = |v: &Vertex| [(v.pos[0] - p.pos[0]) * 240.0, (v.pos[1] - p.pos[1]) * 136.0];
+    let (a, b) = (px(q), px(r));
+    let det = a[0] * b[1] - a[1] * b[0];
+    if quad.len() != 6 || det == 0.0 {
+        return None;
+    }
+    let axis = |k: usize| {
+        let (s, t) = (q.uv[k] - p.uv[k], r.uv[k] - p.uv[k]);
+        let half = 0.5 * ((s * b[1] - t * a[1]).abs() + (t * a[0] - s * b[0]).abs()) / det.abs();
+        let lo = quad.iter().fold(f32::MAX, |m, v| m.min(v.uv[k]));
+        let hi = quad.iter().fold(f32::MIN, |m, v| m.max(v.uv[k]));
+        let mid = (lo + hi) / 2.0;
+        (mid.min(lo + half), mid.max(hi - half))
+    };
+    let ((u0, u1), (v0, v1)) = (axis(0), axis(1));
+    Some([u0, v0, u1, v1])
+}
+
+/// The hair shadows' three steps (FUN_000d86dc's states 4 to 6; docs/lighting.md#hair-shadows).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stencil {
+    Off,
+    /// a volume's back faces: where one lies behind the picture and the stencil is 0, count
+    Back,
+    /// its front faces: where one lies before the picture and the stencil is not 0, count again
+    Front,
+    /// the ball round the head, drawn where the count reached 2
+    Shadow,
 }
 
 pub struct Frame<'a> {
@@ -43,6 +91,7 @@ struct Globals {
 }
 
 const DRAW_STRIDE: u64 = 256; // uniform offset alignment
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
 pub struct Renderer {
     pub device: wgpu::Device,
@@ -50,6 +99,8 @@ pub struct Renderer {
     pub format: wgpu::TextureFormat,
     /// drawing every face, then culling: opaque, blended, blended w/o depth write, shade map, additive (2)
     pipelines: [[wgpu::RenderPipeline; 6]; 2],
+    /// `Stencil`'s Back, Front and Shadow
+    shadow: [wgpu::RenderPipeline; 3],
     tex_layout: wgpu::BindGroupLayout,
     draw_layout: wgpu::BindGroupLayout,
     globals: wgpu::Buffer,
@@ -111,7 +162,10 @@ impl Renderer {
             bind_group_layouts: &[Some(&globals_layout), Some(&tex_layout), Some(&draw_layout)],
             ..Default::default()
         });
-        let pipeline = |cull_mode: Option<wgpu::Face>, blend: Option<wgpu::BlendState>, depth_write: bool| {
+        let stencilled = |cull_mode: Option<wgpu::Face>,
+                          blend: Option<wgpu::BlendState>,
+                          depth_write: bool,
+                          stencil: wgpu::StencilFaceState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: Some(&layout),
@@ -141,10 +195,15 @@ impl Renderer {
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
+                    format: DEPTH,
                     depth_write_enabled: Some(depth_write),
                     depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: Default::default(),
+                    stencil: wgpu::StencilState {
+                        front: stencil,
+                        back: stencil,
+                        read_mask: 0xFF,
+                        write_mask: 0xFF,
+                    },
                     bias: Default::default(),
                 }),
                 multisample: Default::default(),
@@ -152,6 +211,8 @@ impl Renderer {
                 cache: None,
             })
         };
+        let pipeline =
+            |cull, blend, depth_write| stencilled(cull, blend, depth_write, wgpu::StencilFaceState::IGNORE);
         let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
         // GE blend 0xA0 with FIX B = white: src * dst + dst * 1; destination alpha kept
         let shade = Some(wgpu::BlendState {
@@ -188,6 +249,27 @@ impl Renderer {
                 pipeline(cull, additive, false),
             ]
         });
+        // the volumes write depth as well (GE command 0xE7 is 0 for them)
+        let count = wgpu::StencilOperation::IncrementClamp;
+        let shadow = [
+            (wgpu::Face::Front, wgpu::CompareFunction::Equal, Some(true)),
+            (wgpu::Face::Back, wgpu::CompareFunction::NotEqual, Some(false)),
+            (wgpu::Face::Back, wgpu::CompareFunction::LessEqual, None),
+        ]
+        .map(|(cull, compare, behind)| {
+            let op = |on: bool| if on { count } else { wgpu::StencilOperation::Keep };
+            stencilled(
+                Some(cull),
+                alpha,
+                true,
+                wgpu::StencilFaceState {
+                    compare,
+                    fail_op: wgpu::StencilOperation::Keep,
+                    depth_fail_op: op(behind == Some(true)),
+                    pass_op: op(behind == Some(false)),
+                },
+            )
+        });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: std::mem::size_of::<Globals>() as u64,
@@ -220,6 +302,7 @@ impl Renderer {
             queue,
             format,
             pipelines,
+            shadow,
             tex_layout,
             draw_layout,
             globals,
@@ -275,12 +358,14 @@ impl Renderer {
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
 
         // one vertex buffer and one draw-parameter slot per item: sprites under the 3D by priority; opaque, then the
-        // shade-map pass over them, then the transparent pass; then the sprites over the 3D (a stable sort keeps
-        // the given order within each)
+        // shade-map pass over them, then the transparent pass; then the sprites over the 3D, with the hair
+        // shadows' volumes (priority 8) and balls (9) among them (a stable sort keeps the given order within each)
         let mut order: Vec<usize> = (0..frame.items.len())
             .filter(|&i| !frame.items[i].verts.is_empty())
             .collect();
         let key = |it: &Item| match (it.layer, it.flags >> 31, it.shade_map) {
+            _ if it.stencil == Stencil::Shadow => (2, 9),
+            _ if it.stencil != Stencil::Off => (2, 8),
             (Some(p), ..) if p < 4 => (0, p),
             (None, 0, false) => (1, 0),
             (None, 0, true) => (1, 1),
@@ -294,7 +379,12 @@ impl Renderer {
         for &i in &order {
             let it = &frame.items[i];
             let start = verts.len() as u32;
-            verts.extend_from_slice(it.verts);
+            if it.layer.is_some() {
+                verts.extend_from_slice(it.verts);
+            } else {
+                let on = |t: &&[Vertex; 3]| in_range([0, 1, 2].map(|k| frame.view_proj * Vec3::from(t[k].pos).extend(1.0)));
+                verts.extend(it.verts.as_chunks().0.iter().filter(on).flatten());
+            }
             ranges.push((i, start..verts.len() as u32));
             let mut p = [0u32; 64];
             p[0] = (it.flags >> 6) & 1; // alpha test
@@ -306,10 +396,17 @@ impl Renderer {
             for (k, v) in it.flash.iter().enumerate() {
                 p[8 + k] = v.to_bits();
             }
+            // at the PSP's own size the pixels fall where the GE's do
+            let rect = if it.layer.is_some() && h > 272 { inside(it.verts) } else { None };
+            for (k, v) in rect.unwrap_or([f32::MIN, f32::MIN, f32::MAX, f32::MAX]).iter().enumerate() {
+                p[12 + k] = v.to_bits();
+            }
             params.extend_from_slice(bytemuck::cast_slice(&p));
         }
         if verts.is_empty() {
             verts.push(Vertex::default());
+        }
+        if params.is_empty() {
             params.resize(DRAW_STRIDE as usize, 0);
         }
         let vbuf = self
@@ -348,7 +445,7 @@ impl Renderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
+            format: DEPTH,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
@@ -378,7 +475,10 @@ impl Renderer {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
                     }),
-                    stencil_ops: None,
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
                 }),
                 ..Default::default()
             });
@@ -399,7 +499,11 @@ impl Renderer {
                 // shade-map pass writes no material (FUN_000d86dc), so the bit of the character's last material
                 // holds for it; it is set in every character file
                 let cull = it.shade_map || it.flags >> 1 & 1 != 0;
-                pass.set_pipeline(&self.pipelines[cull as usize][p]);
+                pass.set_pipeline(match it.stencil {
+                    Stencil::Off => &self.pipelines[cull as usize][p],
+                    step => &self.shadow[step as usize - 1],
+                });
+                pass.set_stencil_reference(if it.stencil == Stencil::Shadow { 2 } else { 0 });
                 let tex = it
                     .texture
                     .and_then(|k| self.textures.get(&k))
@@ -513,3 +617,31 @@ fn texture(
 
 /// A sprite texture id's bit for its repeating copy (`add_sprite_textures`).
 pub const REPEAT: i32 = 1 << 24;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn far_corners_drop_the_triangle() {
+        let at = |x: f32, z: f32, w: f32| Vec4::new(x, 0.0, z, w);
+        let near = [at(0.0, 1.0, 2.0), at(1.0, 1.0, 2.0)];
+        // 2048 / 240 = 8.53 half screens to the side is the end of the range
+        assert!(in_range([near[0], near[1], at(8.5, 0.5, 1.0)]));
+        assert!(!in_range([near[0], near[1], at(8.6, 0.5, 1.0)]));
+        // a corner behind the near plane counts where the edge crosses it, here at x 5 and 5.5 (w 1), then at 10 (w 1)
+        assert!(in_range([near[0], near[1], at(10.0, -1.0, 0.0)]));
+        assert!(!in_range([near[0], near[1], at(20.0, -1.0, 0.0)]));
+    }
+
+    #[test]
+    fn sprites_stay_inside_their_picture() {
+        // 20 x 10 PSP pixels showing u 0.5-0.25 (mirrored) and v 0-0.5: half a pixel is 0.00625 and 0.025
+        let vert = |x: f32, y: f32, uv| Vertex { pos: [x / 240.0, y / 136.0, 0.0], uv, ..Vertex::default() };
+        let c = [vert(0.0, 0.0, [0.5, 0.0]), vert(0.0, 10.0, [0.5, 0.5]), vert(20.0, 0.0, [0.25, 0.0]), vert(20.0, 10.0, [0.25, 0.5])];
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+        assert!(near(inside(&[0, 1, 2, 2, 1, 3].map(|k| c[k])).unwrap(), [0.25625, 0.025, 0.49375, 0.475]));
+        // nothing to stay inside of: a quad with no area
+        assert!(inside(&[c[0]; 6]).is_none());
+    }
+}

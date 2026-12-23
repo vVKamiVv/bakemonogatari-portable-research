@@ -38,6 +38,8 @@ Uses seen so far:
 
 - model bundles: entries are `#AMO` (see [model-format.md](model-format.md));
 - `rom/database/SCENE_<chr>.amb`: 150 scenes each (12 files: one per character plus `CMN`);
+- `rom/chara/<CHR>_SVA.amb`: the shapes of a character's hair shadows, `#AMO` models (registry category 0x17; see
+  [lighting.md](lighting.md#hair-shadows));
 - `rom/stage/<stage>.amb`: the stage's `#AMO` models;
 - `rom/database/STAGE_<STAGE>.amb`: 40 stage layouts (HAV 11), see [stage-format.md](stage-format.md).
 

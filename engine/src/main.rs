@@ -51,6 +51,7 @@ mod sprite;
 
 use formats::*;
 use glam::{Mat4, Vec3};
+use render::Stencil;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -70,6 +71,8 @@ const MOTION_TABLE: u32 = 8076;
 const CAMERA_TABLE: u32 = 8073;
 /// FACE_SET_TABLE's tables, upper face and mouth (row x battle character)
 const FACE_TABLES: [u32; 2] = [8075, 8078];
+/// VOICE_START_TABLE's voices (row x battle character)
+const REPLY_TABLE: u32 = 8079;
 /// RANDOM_MOTION's default categories for side 0 and side 1 (FUN_0005c564)
 const RANDOM_CATS: [u32; 2] = [8180, 8188];
 /// Light setups (unnamed database file): u32 count 32, records of 0x118 bytes, two per stage; +4 = ambient RGB.
@@ -294,6 +297,12 @@ impl Data {
             movie,
             reaction,
         )
+    }
+
+    /// The files of the listener's replies (REPLY_TABLE holds voice list entries, -1 = none).
+    fn replies(&self) -> Vec<Vec<Option<u32>>> {
+        let voice = |v: &i32| Some(self.registry.get(0, usize::try_from(*v).ok()?));
+        int_table(&self.file(REPLY_TABLE), 12).iter().map(|row| row.iter().map(voice).collect()).collect()
     }
 
     /// --battle CH:BT | other:N: plays the battle with the battle rules and prints every card as CHR:LINE (render one
@@ -898,6 +907,34 @@ impl Data {
 struct Actor {
     model: Model,
     tex_set: usize,
+    /// the hair shadow: each volume's attach slot and model, and the ball that darkens what lies in them
+    volumes: Vec<(usize, Model)>,
+    ball: Vec<Vertex>,
+}
+
+/// The hair shadow's ball round the origin: 6 x 12 facets of 30 degrees (FUN_00145854).
+fn ball(radius: f32, col: [f32; 4]) -> Vec<Vertex> {
+    let at = |a: u32, b: u32| {
+        let (sin, cos) = (30.0 * a as f32).to_radians().sin_cos();
+        let (x, z) = (30.0 * b as f32).to_radians().sin_cos();
+        let pos = [x * sin * radius, cos * radius, z * sin * radius];
+        Vertex { pos, col, ..Default::default() }
+    };
+    (0..6)
+        .flat_map(|a| (0..12).map(move |b| (a, b)))
+        .flat_map(|(a, b)| {
+            let (p, q, r, s) = (at(a, b), at(a + 1, b), at(a, b + 1), at(a + 1, b + 1));
+            [p, q, r, q, s, r]
+        })
+        .collect()
+}
+
+/// The matrix of attach slot `slot` with the nodes at `nodes` (FUN_00028638); identity without its node.
+fn attach(model: &Model, nodes: &[Mat4], world: Mat4, slot: usize) -> Mat4 {
+    match model.parts.get(slot) {
+        Some(&Some(node @ 1..)) => world * nodes[node],
+        _ => Mat4::IDENTITY,
+    }
 }
 
 /// World-space vertices and normals of every draw of a model in a pose. With `ambient`, materials with
@@ -1135,8 +1172,9 @@ type Part = (Vec<Vertex>, i32, u32, u32, Vec3);
 /// GE blend function 0xA2: src x src alpha + dst x FIX, with FIX B = white in the game's display list
 const ADDITIVE: u32 = 0xA2;
 
-/// A character draw in world space: vertices, texture id, material flags, blend function, texture set, shade map.
-type Posed = (Vec<Vertex>, i32, u32, u32, usize, Option<(usize, i32)>);
+/// A character draw in world space: vertices, texture id, material flags, blend function, texture set, shade map,
+/// and the hair shadow's step.
+type Posed = (Vec<Vertex>, i32, u32, u32, usize, Option<(usize, i32)>, Stencil);
 
 /// A sprite quad in clip space: vertices, texture key, additive, draw priority, flash.
 type SpriteDraw = (Vec<Vertex>, Option<(usize, i32)>, bool, i32, [f32; 4]);
@@ -1155,6 +1193,12 @@ const SPRITE_SET: usize = 1000;
 const PARTICLE_FILES: u32 = 8178;
 const PARTICLE_SET: usize = 999;
 
+/// The models: rows of 14, word 0 the `.amo`'s index in registry category 2; and their hair shadows
+const MODEL_TABLE: u32 = 8163;
+const HAIR_SHADOWS: u32 = 8071;
+/// The shade maps: a row per battle character, a column per stage, indices in registry category 0x1B
+const SHADE_MAPS: u32 = 8070;
+
 /// The stage, the models, the loaded motions, and the scene player that moves them.
 struct Scene {
     actors: Vec<Actor>,
@@ -1169,7 +1213,7 @@ struct Scene {
     motions: HashMap<u32, Motion>,
     /// the stage's ambient light for characters (ID08140)
     ambient: Vec3,
-    /// each character's shade map texture (`<CHR>_SDM_<STAGE>.amt`, else `HTG_SDM_<STAGE>.amt`)
+    /// each character's shade map texture
     sdm: Vec<Option<(usize, i32)>>,
     /// --camera's anchor character (free view only; scene cameras are never anchored)
     anchor: Mat4,
@@ -1212,23 +1256,27 @@ impl Scene {
         for (i, c) in a.chars.iter().enumerate() {
             let mut f = c.split(':');
             let chr = f.next().unwrap().to_uppercase();
-            let model = Model::parse(&data.named(&format!("rom/chara/{chr}/{chr}.amo")));
+            let amo = data.id(&format!("rom/chara/{chr}/{chr}.amo"));
+            let model = Model::parse(&data.file(amo));
+            let models = int_table(&data.file(MODEL_TABLE), 14);
+            let number =
+                (models.iter()).position(|row| data.registry.get(2, row[0] as usize) == amo);
+            let hair = number.and_then(|n| hair_shadow(&data.file(HAIR_SHADOWS), n));
             r.add_textures(
                 1 + i,
                 &textures(&data.named(&format!("rom/chara/{chr}/{chr}.amt"))),
             );
             let cast = data.cast(&chr);
-            // shade map: the character's own for this stage, else the default (HTG_) one
-            let shade = [chr.as_str(), "HTG"].iter().find_map(|c| {
-                let id = data
-                    .names
-                    .get(&format!("rom/chara/{c}_SDM_{}.amt", STAGES[s]))?;
-                let texs = textures(&data.file(*id));
+            // the character's shade map on this stage (FUN_000686f0); a costume takes its character's row
+            let shade = number.and_then(|n| {
+                let maps = int_table(&data.file(SHADE_MAPS), STAGES.len());
+                let map = usize::try_from(*maps.get(models[n][2] as usize)?.get(s)?).ok()?;
+                let texs = textures(&data.file(data.registry.get(0x1B, map)));
                 let first = *texs.keys().min()?;
                 r.add_textures(100 + i, &texs);
                 Some((100 + i, first))
             });
-            sdm.push(shade); // shortcut: stages without an SDM file (KRM, HAV) get no second pass
+            sdm.push(shade);
             let play = match f.next().filter(|m| !m.is_empty()) {
                 Some(m) => Some((None, data.id(&format!("rom/chara/{chr}/MOTION/{m}.amm")))),
                 // motion number 0: standing
@@ -1243,6 +1291,7 @@ impl Scene {
                 frames: u32_at(&data.file(file), 0x20),
                 blend: 0.0,
                 from: None,
+                hold: None,
             });
             let world = match f.next() {
                 Some(p) => {
@@ -1250,7 +1299,7 @@ impl Scene {
                     Mat4::from_translation(Vec3::new(v[0], 0.0, v[1]))
                         * Mat4::from_rotation_y(v[2].to_radians())
                 }
-                None => scene::formation(i.min(1)),
+                None => scene::formation(i.min(1) ^ a.role),
             };
             if i < 2 {
                 casts[i] = cast;
@@ -1261,10 +1310,20 @@ impl Scene {
                 play,
                 face: [0; 4],
                 drive: [true; 4],
+                pupils: [0.0; 2],
+                tint: None,
             });
             actors.push(Actor {
                 model,
                 tex_set: 1 + i,
+                volumes: hair.as_ref().map_or(vec![], |h| {
+                    let file = data.file(data.registry.get(0x17, h.file));
+                    let models = amb_entries(&file);
+                    (h.volumes.iter().take(scene::MANY)) // the files have at most 14
+                        .filter_map(|&(slot, n)| Some((slot, Model::parse(models.get(n)?))))
+                        .collect()
+                }),
+                ball: hair.map_or(vec![], |h| ball(h.radius, h.color)),
             });
         }
 
@@ -1289,15 +1348,17 @@ impl Scene {
         let preset_cams = stage
             .presets
             .iter()
-            .map(|p| {
-                stage.camera_shot(p.camera).map(|(k, n)| {
+            .map(|p| match stage.camera_shot(p.camera) {
+                Some((k, n)) => {
                     let file = data.registry.get(0x18, stage.cams[k] as usize);
                     if k < 2 {
-                        (file, 0, Some(n as f32))
+                        scene::PresetCam::Shot(file, 0, Some(n as f32))
                     } else {
-                        (file, n, None)
+                        scene::PresetCam::Shot(file, n, None)
                     }
-                })
+                }
+                None if p.camera == -2 => scene::PresetCam::Reset,
+                None => scene::PresetCam::Keep,
             })
             .collect();
         let mut player = scene::Player {
@@ -1328,6 +1389,7 @@ impl Scene {
             movie: a.line_movie,
             movie_t0: None,
             rand: [a.seed, a.seed >> 16],
+            picked: false,
             random_cats: RANDOM_CATS.map(|id| int_table(&data.file(id), 12)),
             random_rows: a.random_rows,
             randoms: vec![],
@@ -1344,6 +1406,7 @@ impl Scene {
             stage: s,
             particles: vec![],
             bone_cams: vec![],
+            replies: data.replies(),
             mashes: 0,
         };
 
@@ -1359,11 +1422,7 @@ impl Scene {
                     anchor = player.actors[i.parse::<usize>().unwrap()].world;
                 }
             }
-            None => {
-                if let Some((file, shot, still)) = player.preset_cams[a.preset] {
-                    player.start_camera(file, (shot, 0, 0.0, still), &load);
-                }
-            }
+            None => player.preset_camera(0, &load),
         }
         player.step(-1, &load); // setup pass
         let first = if scene_mode { a.start as i32 } else { 0 };
@@ -1620,14 +1679,38 @@ impl Scene {
 
     fn slot(&self, s: usize, slot: usize, f: i32, world: Mat4, play: &Option<scene::Play>) -> Mat4 {
         let model = &self.actors[s].model;
-        let Some(&Some(node @ 1..)) = model.parts.get(slot) else {
-            return Mat4::IDENTITY;
-        };
+        attach(model, &self.nodes(model, play, f), world, slot)
+    }
+
+    /// The nodes of a model at scene frame f of `play`, in the model's space.
+    fn nodes(&self, model: &Model, play: &Option<scene::Play>, f: i32) -> Vec<Mat4> {
         let pose = play
             .as_ref()
             .map(|p| self.pose(model, p, f))
             .unwrap_or_default();
-        world * model.pose(&pose).0[node]
+        model.pose(&pose).0
+    }
+
+    /// The hair shadows: each volume's back faces, then its front faces, and each character's ball. A hidden
+    /// character has no volumes, but keeps its ball (FUN_000289cc).
+    /// shortcut: poses both characters a second time (0.2 ms a frame); share the nodes with `posed` if that ever shows
+    fn hair_shadows(&self, f: i32) -> Vec<Posed> {
+        let mut out = Vec::new();
+        for (a, s) in self.actors.iter().zip(&self.player.actors) {
+            let nodes = self.nodes(&a.model, &s.play, f);
+            for (slot, volume) in a.volumes.iter().filter(|_| s.visible) {
+                let at = attach(&a.model, &nodes, s.world, *slot);
+                for (v, t, fl, bl, _) in vertices(volume, at, &[], None, &[]) {
+                    out.push((v.clone(), t, fl, bl, 0, None, Stencil::Back));
+                    out.push((v, t, fl, bl, 0, None, Stencil::Front));
+                }
+            }
+            let mut ball = a.ball.clone();
+            let at = attach(&a.model, &nodes, s.world, 0);
+            (ball.iter_mut()).for_each(|v| v.pos = at.transform_point3(v.pos.into()).into());
+            out.push((ball, -1, 0x3023, 0x32, 0, None, Stencil::Shadow));
+        }
+        out
     }
 
     /// Where a character's face is at scene frame f: attach slot 0 (`_EYE`).
@@ -1689,9 +1772,10 @@ impl Scene {
                 shade_map: false,
                 layer: None,
                 flash: [0.0; 4],
+                stencil: Stencil::Off,
             })
             .collect();
-        for (v, t, fl, bl, set, shade) in posed {
+        for (v, t, fl, bl, set, shade, stencil) in posed {
             items.push(render::Item {
                 verts: v,
                 texture: (*t >= 0).then_some((*set, *t)),
@@ -1700,6 +1784,7 @@ impl Scene {
                 shade_map: false,
                 layer: None,
                 flash: [0.0; 4],
+                stencil: *stencil,
             });
             if let Some(key) = shade {
                 items.push(render::Item {
@@ -1710,6 +1795,7 @@ impl Scene {
                     shade_map: true,
                     layer: None,
                     flash: [0.0; 4],
+                    stencil: Stencil::Off,
                 });
             }
         }
@@ -1722,6 +1808,7 @@ impl Scene {
                 shade_map: false,
                 layer: Some(*layer),
                 flash: *flash,
+                stencil: Stencil::Off,
             });
         }
         // light 0 = minus the camera's forward vector (FUN_0000e440, FUN_000e3528)
@@ -1752,12 +1839,12 @@ impl Scene {
         }
     }
 
-    /// The characters' draws, then the particles' (draw priority 6, after the characters' 5).
+    /// The characters' draws, then the particles' (draw priority 6, after the characters' 5) and the hair shadows'.
     fn posed(&self, f: i32) -> Vec<Posed> {
         let view = self.view(f);
         let particles = (self.player.particles.iter())
             .flat_map(|p| p.fx.iter().flat_map(move |fx| fx.draws(view, p.origin)))
-            .map(|(v, t, fl, bl)| (v, t, fl, bl, PARTICLE_SET, None));
+            .map(|(v, t, fl, bl)| (v, t, fl, bl, PARTICLE_SET, None, Stencil::Off));
         self.actors
             .iter()
             .zip(&self.player.actors)
@@ -1775,11 +1862,24 @@ impl Scene {
                     .iter()
                     .filter_map(|&(node, k)| Some((parts[node]?, s.face[k])))
                     .collect();
-                vertices(&a.model, s.world, &pose, Some(self.ambient), &slots)
-                    .into_iter()
-                    .map(move |(v, t, fl, bl, _)| (v, t, fl, bl, a.tex_set, *shade))
+                let mut draws = vertices(&a.model, s.world, &pose, Some(self.ambient), &slots);
+                let ([du, dv], mut shade) = (s.pupils, *shade);
+                for (verts, ..) in draws.iter_mut().filter(|d| d.2 >> 22 & 15 == 6) {
+                    verts.iter_mut().for_each(|v| v.uv = [v.uv[0] + du, v.uv[1] + dv]);
+                }
+                // a tinted character is drawn once, in one colour, without the shade map (FUN_00026204, mode 2)
+                if let Some(([r, g, b], _)) = s.tint {
+                    shade = None;
+                    for (verts, tex, ..) in &mut draws {
+                        *tex = -1;
+                        verts.iter_mut().for_each(|v| v.col = [r, g, b, 1.0]);
+                    }
+                }
+                (draws.into_iter())
+                    .map(move |(v, t, fl, bl, _)| (v, t, fl, bl, a.tex_set, shade, Stencil::Off))
             })
             .chain(particles)
+            .chain(self.hair_shadows(f))
             .collect()
     }
 }
@@ -2208,8 +2308,9 @@ type BattleScene = (
 /// --battle with --out: the match's scenes one after another in one frame sequence, as the battle shows them: the
 /// round's start line, each card's line and the defender's reply (after a push of 300 or more), each combo line, the
 /// round's loser's line.
-/// The speaker is the scene's side 0 with its battle side as role (as the tutorial's TUB line 49 plays). The stage, characters, motions and camera
-/// carry over from one scene to the next, as the common scenes expect (CMN 131 only picks a random motion).
+/// The speaker is the scene's side 0 with its battle side as role (as the tutorial's TUB line 49 plays). The camera and
+/// each character's last pose carry over from one scene to the next (`scene::Player::next_scene`), as the scenes that
+/// set neither expect.
 /// --frames caps the total.
 /// Side 0's button prompts are drawn as the engine's own side 0 lands them (hud::Prompt::landed).
 /// shortcut: the match's end is not drawn (phase 6: the winner's line and the result pages); models are the base ones,
@@ -2403,9 +2504,13 @@ fn start_line(
     let other = BATTLE[s.chr[side ^ 1]];
     let (scene, lip, rows, voice, movie, listener) = data.talk_line(&format!("{me}:{line}"), s.stage, Some(other));
     let cmds = data.scene(&scene);
+    let frames = |v: Option<u32>| audio::adx_frames(&data.file(v?));
+    let reply = cmds.iter().find(|c| c.op == 0x44);
+    let reply = reply.and_then(|c| *sc.player.replies.get(c.a[0] as usize)?.get(s.chr[side ^ 1])?);
     let over = scene::finished(
         &cmds,
-        voice.and_then(|v| audio::adx_frames(&data.file(v))),
+        frames(voice),
+        frames(reply),
         movie.and_then(|m| movie::length(&data.rom.file(&data.iso, m).unwrap_or_default())),
     );
     let listener = listener.map_or(vec![], |l| data.scene(&l));
@@ -2413,8 +2518,7 @@ fn start_line(
         sc.swap();
         *speaker = side;
     }
-    sc.player.next_scene(cmds, listener, sc.now + 1);
-    sc.player.roles = [side, side ^ 1];
+    sc.player.next_scene(cmds, listener, [side, side ^ 1], sc.now + 1);
     sc.player.lip = lip.as_ref().map(|l| data.lip(me, l));
     sc.player.rand = [rng.next(), rng.next()];
     sc.player.random_rows = rows;

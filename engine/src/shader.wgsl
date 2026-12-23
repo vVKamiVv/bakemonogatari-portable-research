@@ -10,6 +10,7 @@ struct Draw {
     flags: vec4<u32>,      // alpha test, textured, fog, blended
     mode: vec4<u32>,       // shade map, sprite (position already in clip space)
     flash: vec4<f32>,      // sprites: GE fog colour and factor
+    rect: vec4<f32>,       // the texture coordinates to stay inside (render.rs, inside)
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(1) @binding(0) var tex: texture_2d<f32>;
@@ -43,7 +44,7 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         let s = textureSample(tex, samp, clamp(vec2<f32>(t, t), vec2<f32>(0.004), vec2<f32>(0.996)));
         return vec4<f32>(s.rgb, 1.0);
     }
-    let t = textureSample(tex, samp, i.uv);
+    let t = textureSample(tex, samp, clamp(i.uv, d.rect.xy, d.rect.zw));
     var c = i.col;
     if (d.flags.y != 0u) {
         c = c * t;

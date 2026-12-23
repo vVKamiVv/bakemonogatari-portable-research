@@ -98,9 +98,9 @@ round's end with the replay offer ([battle-flow.md](battle-flow.md#the-round)). 
   Check: log a CPU's special after a combo, and those two lines again.
 - **A scene with a movie, or with the listener's voice.** A scene waits for its movie's end
   ([scene-opcodes.md](scene-opcodes.md#how-scenes-run)). The rule ⌈start + length⌉ + 2 fits the one that was logged,
-  TUB's line 67 (update 153). By the code the scene also waits for the listener's voice (opcode 0x44, 12 lines). The
-  engine neither plays nor counts that voice. Check: log the finished flag through two more lines with movies (lines
-  78 and 107) and one line with a listener's voice.
+  TUB's line 67 (update 153). By the code, a scene whose `END` has a0 ≥ 0 also waits for the listener's voice (opcode
+  0x44). Only CMN scenes 103 and 108 have both. The engine follows this since test 100. Check: log the finished flag
+  through two more lines with movies (lines 78 and 107) and line 6 or 7 of any character (scenes CMN 103 and 108).
 - **A round's end and start in the engine** ([battle-flow.md](battle-flow.md#between-rounds)). The engine plays the
   loser's line, the round card and the clear colour since test 99. Not seen in the game yet, or not the same:
   - *The end without the replay offer.* The next round starts 91 updates after the loser's line does. This is read from
@@ -241,151 +241,71 @@ Test 92 settled the subtitle's row layout and page timing; the engine follows bo
   and a height at +0x10 and +0x12 (read from the code, test 95). Not yet known: what fills that list, and at what pace;
   why a round's first card can take longer; and whether the pauses delay the font's work. Check: in the test PPSSPP, set
   a memory write breakpoint on a new run's list, and poll more lines without pauses (one, two and three runs).
-- **Other card texts.** Live in test 92, a 15-character card showed its first 13 characters and "…", and a
-  full-width space stayed a gap, matching how the engine sets them
-  ([battle-screen.md](battle-screen.md#hand-cards-id13711)). The engine has drawn the texts' cross-fade during the
-  hand's turn since test 95; its frame-by-frame check is listed under Battle screen above. Two things remain
-  uncompared. First, a card with a line break and under 14 characters (the break is dropped, read from the code).
-  Of the 11 battle characters' card lines, only SNB line 50 is such a card (read from the line files, test 96).
-  SNB is side 1 in every story and other battle ([battle-flow.md](battle-flow.md#models)), so the check needs a
-  free battle with SNB on side 0. Second, the window's card text against a game frame (the window draws it with the
-  same `Hud::text` as `--out`, which test 32 compared). Check: deal such a card in the test PPSSPP, and capture the
-  window's hand at a known frame.
+- **Other card texts.** Live in test 92, a 15-character card showed its first 13 characters and "…", and a full-width
+  space stayed a gap, matching how the engine sets them ([battle-screen.md](battle-screen.md#hand-cards-id13711)). The
+  engine has drawn the texts' cross-fade during the hand's turn since test 95; its frame-by-frame check is listed under
+  Battle screen above. Two things remain uncompared. First, a card with a line break and under 14 characters (the break
+  is dropped, read from the code). Of the 11 battle characters' card lines, only SNB line 50 is such a card (read from
+  the line files, test 96). SNB is side 1 in every story and other battle ([battle-flow.md](battle-flow.md#models)), so
+  the check needs a free battle with SNB on side 0, with a deck of SNB's own cards
+  ([testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input)). Second, the window's card text against a
+  game frame (the window draws it with the same `Hud::text` as `--out`, which test 32 compared). Check: deal such a card
+  in the test PPSSPP, and capture the window's hand at a known frame.
 
 ## Scenes and sprites
 
-In test 90, game frames were captured in the test PPSSPP with `t90cap.py`. A pausing breakpoint on the scene executor
-`FUN_0004f674` (player in `a0`, side in `a1`, frame in `a2`) filtered on the scene player and target frame, and read
-both VRAM buffers at each stop. On entry to `FUN_0004f674`, the buffers hold the frames drawn before the current scene
-frame. After about ten stops, each pause made the scene skip 7 to 49 frames, hitting the same frame numbers across
-repeated runs, and some breakpoints never fired. Each capture therefore records the frame passed in `a2`, and one run
-cannot capture every frame. In a free battle, `FUN_0004df48` can load a scene into a different scene object from the
-one that plays it, up to about 20 s earlier (line 151, test 90).
+Test 100 captured 46 scenes in the test PPSSPP, once per update, and compared them with the engine
+([testing.md](testing.md#scenes-compared-in-test-100)). What it left open:
 
-- **KYM's 變態 cut-in, frame by frame.** In a free battle, captured game frames of KYM line 150 (KYM scene 71) matched
-  `--line KYM:150` within 1–3 frames at frames 1–9, 16, 23 and 37 (test 90). The black face with 目 目 appeared at the
-  same position, with a mean per-channel difference of 12.4–20.2 out of 255 (mostly the HUD). At frame 45, HTG
-  countered (超必殺技返し), so later frames showed her counter instead of the cut-in. Frames 45–150 are not yet
-  compared. Check: capture line 150 again with side 1's gauge set to 0.
-- **What closed the brightness gap of the tutorial's stage.** With the engine of test 95 the game's stage was about 4
-  levels brighter in TUB scene 52; with the engine of test 99 the brightness agrees within 0.5 % on frames 71–119
-  ([lighting.md](lighting.md)). The alpha test altered the most pixels there, but the scene was not rendered with that
-  change alone. Check: render the scene with the alpha test off, and compare the brightness.
-- **The stage shown again after a movie.** `MOVIE_START` (opcode 0x3A) hides the stage's parts; the next scene's
-  start, a preset change and opcode 0x1B show them again (read from the code; in the engine since test 81). This is not
-  yet seen live: KYM line 107 (CMN 141, movie at frame 75) did not play during test 90's free battle. Check: watch a
-  movie scene into the next scene in the test PPSSPP.
-- **HAV's 11 presets.** `RANDOM_MOTION` sets its row's preset (71) without a modulo; HAV has only 11 presets, so the
-  game reads past the file's end: preset 71 is 3,128 bytes into a 512-byte heap block (read from the code,
-  2026-12-09), so what it holds depends on the heap and cannot be read from the code. The engine takes the preset
-  modulo the count. What shows then is not yet known
-  ([stage-format.md](stage-format.md#scene-presets-stage_stage_scenebin-44-bytes-each)). Check: play a HAV battle in the
-  test PPSSPP until that row is picked. The test save's free battle offers only KYM and HTG; its stage list was seen
-  showing 教室, 公園（朝） and 公園（昼）, and the rest of the list was not checked (test 90).
-- **The opcodes not A/B-tested.** 04, 0D, 0F, 1B, 30, 32, 36, 37, 3D, 3F and 44 ran with the files' arguments, but
-  their effects were not changed and compared ([scene-opcodes.md](scene-opcodes.md#not-yet-verified)). 22, 25, 2C, 2D,
-  31, 40 and 42 were also seen doing what their arguments say; they are not A/B-tested either. Check: change an
-  argument in the test ISO and compare, as for the ✓ opcodes.
-- **Four opcodes the engine skips.** `LOOK_AT` (0x30, 151 uses; it moves the pupils by the eye material's texture
-  offset, `FUN_00027f6c`), `VOICE_START_TABLE` (0x44, 12), `CHAR_TINT` (0x31, 5) and `CAMERA_YAW_EX` (0x2A, 3). All four
-  are read from the code ([scene-opcodes.md](scene-opcodes.md#opcode-table)). Check: once the engine runs them, compare
-  a close-up with `LOOK_AT`, KYM scene 60 (the tint) and NAD scene 50 (the yaw) with the game.
-- **Two opcodes the engine runs from the code only.** `FACE_SET_TABLE` (0x3D; for example HTG scene 67, NAD scene 59,
-  TUB scene 103) was not compared with the game. `CAMERA_ANIM_CHAR` (0x42) was compared for row 3 only (CMN 105); rows
-  0–2 are used by CMN 100–104 and 108. Check: capture TUB scene 103 for the face, and a free battle's intro (CMN
-  100–102) for the camera.
-- **Particles, live.** The engine plays the `.ame` effects since test 99 ([particles.md](particles.md#in-the-engine)).
-  KYM scene 62's "?" matches the game in place, look and time (frames 116–175), and KYM scene 54's streaks match in look
-  and coverage. Still open:
-  - *The other effects.* MYO 101, HTG 68, SNB 14, 100, 102 and 103, BLK 102 and KYM 103 were rendered and looked at, but
-    not compared with the game.
-  - *An effect that starts with its scene.* In 2 of 3 plays of KYM scene 54 the game shows streaks on frame 0 already,
-    where the engine shows almost none. The game may give such an effect one more update. The engine places the commands
-    of the setup pass by frame 0's pose (a shortcut).
-  - *The mash scale* (MYO 101 only): the engine was run without presses, so only scale 1 was drawn.
-  - *The last frame drawn.* By the code it is start + duration − 1; it was not timed in the game.
-  - *An effect on a bone* (0x2D). By the code it reads the bone's place from the frame before. No capture tells this
-    from the same frame's place.
-  - *Role 1 and the window.* The mirroring of effects was not rendered, and the effects were looked at in `--out` only.
-  - *Left out:* the game's one limit of 1,024 particles for all effects together, and the spin sign that a particle
-    spawned at a death keeps.
+- **Triangles outside the GE's drawing range, on a PSP.** The GE is the PSP's graphics chip. It leaves out a triangle
+  with a corner outside its drawing range of 4096 × 4096 pixels, and so does the engine
+  ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries)). This was seen in PPSSPP's software renderer
+  only. The part of the rule at the near plane follows from how the GE works and was not seen in a picture. SGT presets
+  7 and 10 change most with the rule. Apart from this rule, PPSSPP 1.20.4's software renderer leaves out very large
+  triangles by an error of its own, which the engine does not copy
+  ([testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input)). Check: compare three pictures with a
+  video of a real PSP: MYO scene 101's lower corners, a scene with one of those two presets, and the yellow flash of SNB
+  scene 103 (frames 48–52).
+- **The shape of KYM's hair shadow.** In KYM scene 60 the game's shadow patches on the face are a little larger and have
+  coarser edges than the engine's. The PSP's 16-bit depth buffer is at most a part of the cause
+  ([lighting.md](lighting.md#hair-shadows), test 100). The order in which two characters' shadows are drawn where they
+  overlap was not compared either: the engine draws the speaker's first, the game the one created first. Check: compare
+  the corners of the shadow's volumes and the depth range with a GE dump of the scene, and a picture with one
+  character's hair in front of the other's.
+- **Hiding the stage.** `STAGE_PARTS_VISIBLE` (0x1B) ran in test 100, but its effect was not compared. In TUB scene 101
+  and CMN scene 117 a full-screen picture covers the stage while it is hidden
+  ([scene-opcodes.md](scene-opcodes.md#checked-in-the-running-game)). In KAN scene 103 the command that hides it does
+  not run. Check: leave the command out of the engine in the other 11 scenes that use it (CMN 118–120 and 125, KAN
+  100–102, NAD 101–103, TUB 102). If a picture changes, compare that scene with the game.
+- **Sounds that a scene plays.** Test 100 compared pictures only, as the test PPSSPP ran without sound. The engine plays
+  `SE_PLAY` (0x0D), `VOICE_START` (0x0F) and the listener's reply `VOICE_START_TABLE` (0x44) as the code says. The
+  length of a reply counts for the scene's end (read from the code), but no reply was timed. Check: record MYO scene 101
+  or KRN scene 102 with its sound in both, and compare when each sound starts. Time the end of CMN scene 103 or 108,
+  which every character's lines 6 and 7 use: of the 12 scenes with a reply, only these two wait for it (their `END` has
+  a0 ≥ 0).
+- **Stage details that differ from the game or are not proven** ([stage-format.md](stage-format.md)):
+  - CTY's street starts from a global counter. In the game it runs from the match's loading on (confirmed to the update,
+    test 100), in the engine from the scene player's start.
+  - By the code, one texture offset can stay set after the transparent pass (`FUN_000d7c9c`) and shift a later material
+    for one draw. This was not reproduced.
+  - The code also has the parts' camera modes for characters (`FUN_00026f3c`, +0x270). What sets them is not yet known.
+  - The stage's motions and scroll past a scene's `END` were not compared with the game.
+  - Words 11–13 of a camera-attached part in mode 1 or 2 turn its place about the world's origin. This is inferred from
+    the code ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries)).
 
-  Check: capture MYO scene 101 on frames 55–138, once without a press and once each with 6, 12 and 18 presses. Read the
-  particle pool in memory on KYM scene 54's frame 0. Log `FUN_000dc424` and `FUN_0005e7ac` in a scene with opcode 0x2C
-  or 0x2D, and add read watches on the fields that no code was seen to read
-  ([particles.md](particles.md#not-yet-known)).
-- **Bone cameras (opcodes 22 and 25).** The engine runs them since test 99. KYM scene 62's frame 135 matches test 90's
-  capture (mean difference 1.6 of 255). By the code, a command reads the bone's place from the frame before. That
-  capture cannot confirm it, because KYM stands still there. The blend and the follow (MYO scene 106 only) were checked
-  by a unit test and by eye, and the mirroring for role 1 was not rendered. Check: capture a scene whose character moves
-  at the command: KYM 52 frame 40, HTG 67 frame 100, NAD 59 frame 170, TUB 54 frame 50 or MYO 54 frame 110; and MYO 106
-  on frames 10–40.
-- **A small camera shift after a random preset.** In test 99, KYM scene 61's background stood (0.3, 1.0) pixels beside
-  the engine's. `CAMERA_EYE_REL` and `CAMERA_TARGET_REL` keep a trace of the camera before them, and scene 71, which
-  plays before scene 61, takes a random stage preset. Only cameras 12 and 35 give this shift (computed;
-  [camera-format.md](camera-format.md#the-view)). Which preset the game took was not seen. Check: log the preset that
-  scene 71 sets, together with the camera of scene 61.
-- **A hard edge in SNB's scene 103.** In the engine, the yellow light has a vertical edge at x 288 (of 480) on frames
-  60–114, when the scene follows SNB scene 102 (`--battle other:3 --seed 4`). Rendered alone, the scene has no such
-  edge. Whether the game shows it is not yet known. Check: capture SNB's special in the test PPSSPP.
-- **A thin line at twice the game's size.** At 960 × 544, the BANPRESTO and Dimps logos have a thin grey line along
-  their right and bottom edges: the engine's sprite sampling reads one texel past the picture. The line at y 124 on the
-  main menu, at the skyline's top edge, looks like the same fault, but was not checked. Check: keep the sampling inside
-  the sprite's rectangle, and compare both again at 480 × 272.
-- **Stage parts, against the game.** The engine does these from the code since test 99
-  ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries)). Culling and the alpha test match the game's
-  captures on 教室 (CLS). No capture shows the rest:
-  - parts turned to the camera (modes 1 and 2). On CLS only presets 46, 66 and 75 have them;
-  - the parts' motions, their tones and the texture scroll. NSP preset 69, SRM preset 38 and the sky of NSP preset 7
-    have them;
-  - the stage's yaw (MYO scene 58 only; an angle set at once, a1 ≤ 0, does nothing in the engine, and no scene has it);
-  - the drawing order of transparent meshes, farthest first (BRD preset 12 and NSP preset 12 change with it);
-  - the turn of an attached part's place about the world's origin (ROU part 5, BRD part 9, HOS part 6), which is
-    inferred from the code.
-
-  All 1,226 stage presets were rendered before and after the change. 923 changed, and about 50 of them, the largest
-  changes, were looked at. Check: capture TUB scene 58 on CLS (preset 46), a match on NSP and one on SRM, and MYO scene
-  58.
-- **Stage details that differ from the game or are not proven.** CTY's backdrops start from a global counter. In the
-  game it runs from the match's start, in the engine from the scene player's start. By the code, one texture offset can
-  stay set after the transparent pass (`FUN_000d7c9c`) and shift a later material for one draw; this was not
-  reproduced. The code also has the parts' camera modes for characters (`FUN_00026f3c`, +0x270); what sets them is not
-  yet known. The stage's motions and scroll past a scene's `END` were not compared with the game. Check: watch a sky
-  past a scene's `END` in both, and set a write watch on a character's +0x270.
-- **Commands listed after a later one.** By the code (`FUN_0004f674`) they never run, and the engine leaves them out
-  since test 99 ([scene-opcodes.md](scene-opcodes.md#how-scenes-run)). Two talk lines look different because of it:
-  KAN's line 3 opens on the character's hand instead of an empty screen, and TUB's line 91 shows the bright classroom.
-  Not compared with the game. Check: capture both lines.
-- **The stage under a round's title.** The engine holds the round's first scene on frame 0 while the title shows, so
-  moving stage parts stand still there. What the game's stage does then was not looked at. Check: watch a round's
-  title on a stage with moving parts, such as NSP.
-- **The eyes' place.** The engine draws an eye pattern at its own record's position since test 99. That matches the
-  captures for KYM and TUB. The other characters were not compared. It takes the `_EYE` node as not turned or scaled by
-  itself; no motion file has a track for that node (all 3,925 searched). Check: compare a close-up of HTG or MYO with an
-  eye pattern of 1 or more.
+  Check: watch a sky past a scene's `END` in both, set a write watch on a character's +0x270, and capture a scene with
+  ROU's part 5, BRD's part 9 or HOS's part 6 in view.
+- **An effect on a bone.** By the code, an effect on a bone (`PARTICLE_ATTACH`, 0x2D) reads the bone's place from the
+  frame before, as the bone cameras do. No capture tells this from the same frame's place
+  ([particles.md](particles.md#not-yet-known)). Check: capture a scene whose character moves when the effect starts, and
+  compare the effect's place on its first frames.
+- **A costume part at a scene's start.** The game resets one costume part of TUK, MEM and TUB when a scene starts
+  (`FUN_00027dd4`, read). The engine does not ([engine.md](engine.md#not-done-yet)). What it changes on screen is not
+  yet known. Check: find the part in the model, and compare a scene of TUK or MEM.
 - **The id list of +0x7A's lines, and the theater export.** Talk-line field +0x7A adds ids to a list (`FUN_000c435c`),
   and field +0x7C is summed for the theater video export (`FUN_00059bf4`, `FUN_0001a848`; read from the code,
   2026-12-16, [talk-lines.md](talk-lines.md)). Which screen shows the id list is not yet known. Check: create a theater
   in the game, choose 動画変換, and compare the shown file sizes and running time with the sum of +0x7C.
-- **`FACE_SET`'s part 3.** Part 4 (the right hand) was confirmed live: in line 554 (KYM scene 58), `FACE_SET(4, 2)` at
-  frame 73 shows the pointing hand at frame 96, matching the engine (mean per-channel difference 9.5 out of 255; test
-  90). Part 3 (the left hand) is not yet confirmed live: in KYM scene 114 (`FACE_SET(3, 1)` at frame 36), the HUD's 紙
-  icon covered the hand at frame 117 (test 90). Check: capture a frame of KYM scene 114 after frame 36 with the left
-  hand in view.
-- **Both characters at a scene's start.** The engine shows both characters at every scene's start and resets their
-  faces, as a scene object that becomes active does (`FUN_0004edf0`: `FUN_000289cc` shows them, `FUN_0005c33c` resets
-  the face parts; read); it leaves them where they stood, where the game also puts them back in their formation slots
-  (`FUN_0005c33c`) and resets a costume part (`FUN_00027dd4`), and it keeps the camera's anchor and lock, which the game
-  may clear. It also applies the current preset's layout again, not preset 0's (a shortcut). In KYM line 151, KYM's hair
-  appears at the bottom of the ceiling shot in the game just as in the engine (frames 1–9, 16, 23 and 36, test 90). Line
-  63 (KYM's right hand reset to pattern 0, test 78) is not yet compared. Check: capture KYM's line 63 in the test
-  PPSSPP.
-- **The listener's scene, the meter and the skies, against the game.** Read from the code and drawn by the engine
-  since 2026-12-09: the listener's scene from the reaction tables (12 lines have one: every character's line 22 and
-  MYO's line 77; [talk-lines.md](talk-lines.md)), class B's mash meter (KRN's scene 102 and KYM's scene 113;
-  [scene-opcodes.md](scene-opcodes.md)), and the camera-attached stage parts (skies, far backdrops) in 15 stages
-  ([stage-format.md](stage-format.md)). Test 85 rendered NSP, CTY, HOS and NSN with their skies. None is compared
-  with a game frame. Check: capture MYO's line 77, KRN's scene 102 while mashing, and an NSP line in the test PPSSPP.
 - **Other menu pages' sprites.** Every menu page captured in tests 84 and 89 matches its `.ama` sprites drawn with
   `ama_dump.py` (test 90, [sprite-format.md](sprite-format.md)). Not yet compared (no captures): the story animals, the
   other stories' skylines, the rank stamps, the main menu's opened columns, the title's flash, dialog kinds 8 and 9,
@@ -478,7 +398,7 @@ list held were read from the code on 2026-12-10; what is left:
   ([release.md](release.md#scope), [battle-flow.md](battle-flow.md#not-yet-known), [menus.md](menus.md)).
 - Sound: the missing tones of test 52, and a sound at about 108–115 s of test 51's recording that fits no bank
   ([audio-format.md](audio-format.md#not-yet-known), [testing.md](testing.md)).
-- Stages: what HAV shows for preset 71 ([stage-format.md](stage-format.md#not-yet-known)).
+- Stages: what HAV is for ([stage-format.md](stage-format.md#not-yet-known)).
 - Battle: what the system lines that no match reads are for: 15–17 and 22 of every character, and 43 of all but KYM
   (test 88, [battle-flow.md](battle-flow.md#not-yet-known)).
 - Battle: why side 1 skips state 1 in the turn after its own reply, why the loser's line comes 1 update later in some
@@ -492,7 +412,7 @@ list held were read from the code on 2026-12-10; what is left:
   at 3 (tests 94, 96) ([battle-screen.md](battle-screen.md#not-yet-known), [font-format.md](font-format.md),
   [menus.md](menus.md#the-dialog-box-page-22)).
 - Talk lines: which screen shows the id list built from field +0x7A ([talk-lines.md](talk-lines.md#not-yet-known)).
-- Particles: whether an effect that starts with its scene gets one more update, the last frame drawn, the unread fields
+- Particles: whether an attached effect reads its bone's pose from this frame or the one before, and the unread fields
   ([particles.md](particles.md#not-yet-known)).
 - Menus: pages 8, 0xA, 0xB and 0x17; the title page's vt+0x54; what the menu manager's vt+0x54 waits for before the
   main menu or the story list fades in ([menus.md](menus.md#sequences)); and which call makes the 0.5 s fade from white

@@ -397,7 +397,7 @@ and kept; a tone is decoded each time it plays. Shortcuts:
   only, as its keys are pressed (`--out` has no choice); △ plays none, as in the game (no caller of `FUN_00006c4c`
   is on the special's start; test 55); a race plays side 0's right presses but the 12th (0x17) and wrong face buttons
   (0x19), its countdown and won / lost (test 70; the game's 0x17, 0x19, 0x1F and 10 seen live in test 72);
-- `VOICE_START_TABLE` (0x44), `VOICE_STOP` and `SE_STOP` are not played;
+- `VOICE_STOP` and `SE_STOP` do nothing, as no scene uses them;
 - no stage ambience;
 - in `--window` a sound starts when the window draws its frame, so up to a frame late.
 

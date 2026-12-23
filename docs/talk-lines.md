@@ -75,9 +75,10 @@ Side 1, the listener, then runs that scene of its own `SCENE_<chr>.amb` (or `SCE
 same frame counter; the scene's length and voice wait come from side 0's list (`FUN_00056648`, `FUN_0004df48`;
 read from the code, 2026-12-09). Only two rows have entries in the 12 tables (read from the files): common row 7 →
 CMN 108, which every character's line 22 (common scene 107) uses, and MYO's row 8 (scene 56, line 77) → a scene
-55–71 by listener (KYM 62, HTG 71, NAD 61, TUB 60, KAN 60, BLK 56, the rest 55). MYO's scene 56 shows the listener again on its frame 114, the same
-frame KYM's scene 62 turns the camera to the listener's face. The engine plays the listener's scene since
-2026-12-09 (`scene::Player::listener`); not compared with a game frame.
+55–71 by listener (KYM 62, HTG 71, NAD 61, TUB 60, KAN 60, BLK 56, the rest 55). MYO's scene 56 shows the listener
+again on its frame 114, the same frame KYM's scene 62 turns the camera to the listener's face. The engine plays the
+listener's scene since 2026-12-09 (`scene::Player::listener`). *Checked in-game* with HTG as the listener (test 100):
+MYO's line 77 matches the game, the close-up of HTG's eye included (4.9 levels of 255 off in the median frame).
 
 ## From a line to a scene
 

@@ -162,8 +162,7 @@ The engine plays the page (`menu::Logo`, `LogoScreen` in `main.rs`) when its tit
 notice. With the voices its page took about 389 updates (13.0 s); the game's took about 12.9 s in test 93. The first
 logo's fade in matches test 93's captures within 0.54 levels on every update. The other three logos and the presses
 have not been compared with the game. Before the first logo the game showed 7 white frames and the engine shows 2;
-the cause is not yet known. At twice the PSP's size the BANPRESTO and Dimps logos have a thin grey line along their
-right and bottom edges, in the engine only: the sprite sampling reads one texel past the picture.
+the cause is not yet known.
 
 ## The title (page 1)
 
@@ -838,9 +837,8 @@ sample's timing is a likely cause, not proven. In the four of the story's dialog
 mark are at another point of their loop, which depends on how long the list was open.
 
 Known differences: the descriptions sit 1–2 pixels higher in the engine; the cause is not yet known. Their timing after
-the main menu's intro and after ○ differs too ([above](#the-main-menu-page-2)). At twice the PSP's size the engine shows
-a thin line at y 124 on the main menu, at the skyline's top edge. Not compared: the page behind after the story dialog's
-いいえ, and what its はい does update by update.
+the main menu's intro and after ○ differs too ([above](#the-main-menu-page-2)). Not compared: the page behind after the
+story dialog's いいえ, and what its はい does update by update.
 
 Checked in a window (tests 74–76, 84 and 93), for what is drawn: test 74 matched the title's "press START button"
 screen within about 1 level, the idle main menu within 2–3 and the opened シングルモード within 2–5. Test 75 matched the idle
