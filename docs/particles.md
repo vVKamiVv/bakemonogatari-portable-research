@@ -38,7 +38,9 @@ header (0x40)
 0x08  u32 node count + 1  true in all 12 files; not read
 0x0C  u32 offset of the first top-level node (0x40)
 0x10  vec4 bounding-sphere centre, 0x20 f32 radius   (copied with 0x24..0x2F to the instance, FUN_000dc224)
-0x24  zero in all files
+0x24  f32 zero in all files; probably the radius squared. Read for a visibility test (FUN_000d99dc), but only when
+      the radius is above 0
+0x28, 0x2C  zero in all files; no read found
 
 node header (0x20)
 0x00  u16 0
@@ -133,7 +135,7 @@ distance is not multiplied by the effect's scale; the other three types' is (`FU
 | 0x100000, 0x200000 | flip U, V |
 | 0x1000000 | depth test (GE 0x23) |
 | 0x2000000 | no depth write (GE 0xE7) |
-| 0x8000000 | set in 30 nodes; not read by any function found |
+| 0x8000000 | set in all 30 sprite and line nodes and in none of the 10 plane nodes; no function that reads it was found (test 101) |
 
 Blend values in the files: 0x32 (source alpha, 1 − source alpha) and 0xA2 (source alpha, FIX: additive). Textures
 used: 0, 1, 4, 5, 7–14 (counted in the files).
@@ -255,6 +257,15 @@ The opcodes (`FUN_00051578`, `FUN_00052614`, `FUN_0005270c`) create a scene task
 - **Mash flag** (`PARTICLE_PLAY_REL` a7, `PARTICLE_ATTACH` a9): every frame the effect's scale (effect+0x54) is
   1.0, 1.5, 2.0 or 2.5 for min(player+0x7E8 / 6, 3) (`FUN_0005ee3c`, table 0x177778): side 0's mash count.
 - **Follow** (`PARTICLE_ATTACH` a7 ≠ 0): the origin is placed again every frame from the bone (`FUN_0005ea5c`).
+- **The bone's place** (read from the code, test 101): an attached effect starts at the place that its bone had on the
+  frame before. `PARTICLE_ATTACH` reads the bone's matrix at exec priority 4 (`FUN_0005270c` → `FUN_0005ec44` →
+  `FUN_00028638`), but the character's motion writes the matrices only at priority 5 (`FUN_000e5378`). There is one
+  exception: a motion command earlier in the same frame works out the new pose at once (`FUN_000285b0` →
+  `FUN_0002649c`). The character's own place and turn are the current ones.
+
+  In the [scenes below](#scenes-that-use-particles), the ten "?" on frame 114 thus use the pose of frame 113. KYM 103
+  and MYO 103 also use the frame before, and KYM 54 uses the first pose of its motion 41. The engine does the same. This
+  was not seen in the game: no capture tells the two frames apart.
 
 ## Scenes that use particles
 
@@ -320,9 +331,6 @@ sequences are its own. A file that links to a node twice, or has more than 1,024
 
 ## Not yet known
 
-- Which pose an attached effect reads. By the code's order it is the bone's place from the frame before. The bone
-  cameras read that one, as the logged camera showed (test 100, [scene-opcodes.md](scene-opcodes.md#camera)). For an
-  effect, no capture tells it from the same frame's place.
 - The random sequences cannot be matched frame for frame (an LFSR, `FUN_000e9aec`, and the game's LCG,
   `FUN_000cba04`).
-- The fields marked "not read" above, and flag 0x8000000.
+- What the fields marked "not read" and flag 0x8000000 were made for. Test 101 looked for a reader again and found none.

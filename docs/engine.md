@@ -319,7 +319,7 @@ its `END` no more of its commands run, but its motions, camera and sprites keep 
 | the same turn's next line: a press (also the next one after a race), line 3 or 4, a counter line, a combo's next line | 3 |
 | the defender's reply | 4 |
 | a special decided before the turn: any CPU's, or side 0's after a race | 6 (logged twice, both after a race) |
-| side 1's card after its own reply | 8 (why it is shorter is not yet known) |
+| side 1's card after its own reply | 8 (it already chose its card while the reply played) |
 | the next turn's card or combo | 11 |
 | side 0's special in its own turn | 9 |
 | the loser's line at a round's end | 17 (logged 5 times with 17 and 4 times with 18) |
@@ -527,34 +527,45 @@ game's by at most 0.5 of 255. A lost race has not been compared.
     them by the CPU's +0x32C), and whether it is drawn after side 0's turn with no card (the game's +0x328 is −1
     then, while the engine's `Battle::seen` keeps side 0's last card); both are read from the code and change only
     later random draws;
-  - on the battle screen: the hand's anim 0 frames 20–24 when its chosen slot (+0x40) is 3, as after a pick
-    on an empty slot (read from the code, test 96; the engine draws no hand on a turn
-    with no card; [battle-screen.md](battle-screen.md#hand-cards-id13711)), the hand's close held on its end frame,
-    255 (off screen; the engine stops drawing the hand on scene frame 40), the hand standing open, idle and with its
-    time limit stopped, while side 1's card or line 4 plays (mode 4, tests 95 and 97; the engine draws side 0's hand
-    only while side 0 chooses and during the decide and the close), ✕ on the hand (the front card put back and a
-    new one drawn, ending side 0's turn), a turn of the hand onto an empty slot and the hand opened with no card
-    left (see `--battle CH:BT --window` above), the font renderer's own pace for the subtitle's first frame
-    (`hud::subtitle_shows` is a fit), the start of round 1 (above), a sequence's prompt starting on the previous
-    scene's last frame (test 55; the engine starts it on the line's first frame), combo counts past 19, and side 1's
-    label in net battles (always 敵 here) ([battle-screen.md](battle-screen.md)); rock-paper-scissors belongs to free
-    battles, which the engine does not play;
+  - on the battle screen ([battle-screen.md](battle-screen.md)):
+    - the hand's anim 0 frames 20–24 when its chosen slot (+0x40) is 3, as after a pick on an empty slot (read from the
+      code, test 96; the engine draws no hand on a turn with no card;
+      [battle-screen.md](battle-screen.md#hand-cards-id13711));
+    - the hand's close held on its end frame, 255 (off screen; the engine stops drawing the hand on scene frame 40);
+    - the hand standing open, idle and with its time limit stopped, while side 1's card or line 4 plays (mode 4, tests
+      95 and 97; the engine draws side 0's hand only while side 0 chooses and during the decide and the close);
+    - ✕ on the hand (the front card is put back, a new one is drawn, and side 0's turn ends);
+    - a turn of the hand onto an empty slot, and the hand opened with no card left (see `--battle CH:BT --window`
+      above);
+    - the start of round 1 (above);
+    - a sequence's prompt starting on the previous scene's last frame (test 55; the engine starts it on the line's first
+      frame);
+    - combo counts past 19, and side 1's label in net battles (always 敵 here);
+  - rock-paper-scissors: it belongs to free battles, which the engine does not play;
+  - side 0's early choice. While side 1's card plays, ○ already picks side 0's next card, and ✕ makes side 0's next turn
+    one with no card ([battle-flow.md](battle-flow.md#the-round));
+  - side 0's 属性 row (part of the card's banner) playing once more after a missed combo sequence
+    ([battle-screen.md](battle-screen.md#hand-cards-id13711));
+  - the font's own pace, which decides when a text first shows ([font-format.md](font-format.md#the-fonts-pace)). The
+    engine has only fits for it: `hud::subtitle_shows` for a subtitle and `menu::dialog_shows` for a dialog;
   - between rounds and after a match: the reversal and its line, the replay offer, the one update of clear colour
     before the loser's line (seen twice, tests 98 and 99), the winner's line, and the result pages (0xF, 0x10, 24,
     0x12; [battle-flow.md](battle-flow.md#between-rounds), [menus.md](menus.md#after-a-story-battle)): the engine's
     勝利/敗北 result stands in for the match's end;
-  - the game's menus past the story list: the start screen is the engine's own; the deck editor (sequence 22:
-    語録選択して… in the list after a story battle plays on as 次へ, port-only); around the list after a story battle:
-    before it, the after-movie playing with no press (the engine waits for Z on its 勝利 first) and the item and save
-    notices, and after it, the game's fade back in, save and second fade (the engine fades to black once) and the 0.5
-    s fade from white into the next battle's movie; after a win in the tutorial or a chapter's last battle, the result
-    pages before the main menu ([menus.md](menus.md#after-a-story-battle)); a dialog's real wait before its first
-    frame (8–18 updates live in test 93, set by the font's pace, which is not yet known; the engine's wait,
-    `menu::dialog_shows`, is a fit); the "Now Loading" screens (the engine shows 2 black frames); the logo page's
-    copyright notice and the boot before it; the greetings of 24 and 25 December; on the story list, 暦語録選択, the rank
-    stamps and the saves (the stories opened are kept in memory for the session;
-    [menus.md](menus.md#the-story-list-page-13)); on the main menu, the "new" marks, the wallpaper and every item but
-    シングルモード ([menus.md](menus.md#the-main-menu-page-2));
+  - the game's menus past the story list ([menus.md](menus.md)):
+    - the start screen is the engine's own;
+    - the deck editor (sequence 22: 語録選択して… in the list after a story battle plays on as 次へ, port-only);
+    - before the list after a story battle: the after-movie playing with no press (the engine waits for Z on its 勝利
+      first) and the item and save notices ([menus.md](menus.md#after-a-story-battle));
+    - after that list: the game's fade back in, save and second fade (the engine fades to black once), and the white
+      before the next battle (0.5 s after 再戦する, about 2 updates after 次へ);
+    - after a win in the tutorial or a chapter's last battle: the result pages before the main menu;
+    - the "Now Loading" screens (the engine shows 2 black frames);
+    - the logo page's copyright notice and the boot before it, and the greetings of 24 and 25 December;
+    - on the story list: 暦語録選択, the rank stamps and the saves (the stories opened are kept in memory for the session;
+      [menus.md](menus.md#the-story-list-page-13));
+    - on the main menu: the "new" marks, the wallpaper and every item but シングルモード
+      ([menus.md](menus.md#the-main-menu-page-2));
   - each side's model from setup words 4 and 5 (ID08163; [battle-flow.md](battle-flow.md#models)), and the game's
     random numbers for each scene;
   - the reset of one costume part of TUK, MEM and TUB at a scene's start (`FUN_00027dd4`);
@@ -565,6 +576,11 @@ game's by at most 0.5 of 255. A lost race has not been compared.
     player's start ([stage-format.md](stage-format.md));
   - each character's special theme (BGM kind 10) and the 15-frame fade at a special's end
     ([audio-format.md](audio-format.md#how-the-game-plays-sound));
+  - stopping a scene's voices and tones when the scene is cut: the engine plays them to their end
+    ([audio-format.md](audio-format.md#how-the-game-plays-sound));
+  - the 1 update more that a scene takes when its voice ends just under a whole update
+    ([scene-opcodes.md](scene-opcodes.md#how-scenes-run));
+  - reading and writing the save ([save-format.md](save-format.md));
   - the volume options (taken at 100), stage
     ambience (only free battles play it, [battle-flow.md](battle-flow.md#the-intro));
   - sprites: blend modes 0

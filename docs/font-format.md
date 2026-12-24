@@ -59,14 +59,13 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
 
 ## Drawing
 
-- **Size** (read from the code, 2026-12-10): each run of text (part or all of a row in a horizontal text, one
-  character in a vertical one) is drawn by the font library into an image of its own (`FUN_000e01a8`, `FUN_000e0e78`, the
-  texture `FUN_000e9394`: width at +0x10, height at +0x12). A text of size n draws that image at n / its height
-  (horizontal) or n / its width (vertical) (`FUN_00023d88`, `FUN_0002d874`, `FUN_0002d998`, `FUN_0002da88`,
-  `FUN_0002dc70`). The image's height is 2 + the font's largest glyph height, and a vertical image's width is the
-  font's largest glyph width in 1/64 pixel, shifted down by 6. The font library's font info (kept at +0x10 of the
-  game's font slot, `FUN_0014BBA0`) gives both; from this file's header they are 22 (u16 at 0xFE) and 1339 (s32
-  at 0xF4). So:
+- **Size** (read from the code, 2026-12-10): each run of text (part or all of a row in a horizontal text, one character
+  in a vertical one) is drawn by the font library into an image of its own (`FUN_000e01a8`, `FUN_000e0e78`, the texture
+  `FUN_000e9394`: width at +0x10, height at +0x12). A text of size n draws that image at n / its height (horizontal) or
+  n / its width (vertical) (`FUN_00023d88`, `FUN_0002d874`, `FUN_0002d998`, `FUN_0002da88`, `FUN_0002dc70`). The image's
+  height is 2 + the font's largest glyph height, and a vertical image's width is the font's largest glyph width in 1/64
+  pixel, shifted down by 6. The font library's font info (kept at +0x10 of the game's font slot, `FUN_0014BBA0`) gives
+  both; from this file's header they are 22 (u16 at 0xFE) and 1339 (s32 at 0xF4). So:
 
   | Text | Scale |
   |---|---|
@@ -91,28 +90,24 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   a dark ring one pixel wide around white glyphs. The outline's darkness (pixel level) was not measured. The texts of
   the main menu, the story list, the dialogs and the button bar have no outline, in the game and in the engine
   ([menus.md](menus.md#the-menu-manager-and-its-pages)).
-- **Subtitle** ([battle-screen.md](battle-screen.md)): a block centred on x 240. The line box's bottom is at
-  y 268, so the last row's baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with the black outline
-  above. The text is not typed out: it shows in pages of two rows, each page whole (the page timing is in
-  [battle-screen.md](battle-screen.md#other-widgets-read)). It is a text object of the same kind as the centred
-  texts (`FUN_0006d5f8`: block anchor 2, bottom anchor 1, rows left-aligned by default; read from the code,
-  2026-12-10). `FUN_00021628` draws it and `FUN_00024088` lays out its rows 28.7 pixels apart at size 20,
-  left-aligned in a block centred on x 240, with the last row's top 22 pixels above y 268 (read from the code,
-  2026-12-10). Game frames confirm this layout: two rows sit 29 pixels apart and share their left edge (test 92).
-  Test 33's fit, 26 pixels apart and centred, was wrong. The subtitle does not appear until the font has rendered
-  the page (`FUN_00021628` waits on `FUN_00021ee8` → `FUN_0002d804`, read from the code). `FUN_00021ee8` checks
-  each run in the page's run list (text object +0x14 to +0x18 for page 0). `FUN_0002d804` follows the run's +0x10
-  to an object whose +0x14 holds a list, and reports the run ready once every entry of that list is non-zero. Each
-  entry points to an object with a width at +0x10 and a height at +0x12, which `FUN_0002d874` and `FUN_0002d998`
-  read to size the run (read from the code, test 95). What fills the list, and at what pace, is not yet known.
-  With every update logged in the test PPSSPP (tests 94, 95 and 99), the page was marked rendered on scene frames 2
-  to 15 of the line, later for a longer text or one with more runs, and once on frame 20. Polled without pauses, it was
-  marked on frame 2 for a line with one run and on frame 4 for one with three
-  ([battle-screen.md](battle-screen.md#other-widgets-read)). A row can hold several runs: each row in the page's row
-  list (text object +0x20 to +0x24 for page 0) gives how many runs it takes (`FUN_00023d88`). Test 92 had counted 8–14
-  frames, from captures about 6 frames apart. Since test 92, the engine uses this row layout. Since test 99 it shows
-  the subtitle from a frame fitted to the logged ones (`hud::subtitle_shows`, a shortcut). The engine skips characters
-  the font lacks.
+- **Subtitle** ([battle-screen.md](battle-screen.md)): a block centred on x 240. The line box's bottom is at y 268, so
+  the last row's baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with the black outline above. The text
+  is not typed out: it shows in pages of two rows, each page whole (the page timing is in
+  [battle-screen.md](battle-screen.md#other-widgets-read)). It is a text object of the same kind as the centred texts
+  (`FUN_0006d5f8`: block anchor 2, bottom anchor 1, rows left-aligned by default; read from the code, 2026-12-10).
+  `FUN_00021628` draws it and `FUN_00024088` lays out its rows 28.7 pixels apart at size 20, left-aligned in a block
+  centred on x 240, with the last row's top 22 pixels above y 268 (read from the code, 2026-12-10). Game frames confirm
+  this layout: two rows sit 29 pixels apart and share their left edge (test 92). Test 33's fit, 26 pixels apart and
+  centred, was wrong. The subtitle does not appear until the font has rendered the page (`FUN_00021628` waits on
+  `FUN_00021ee8` → `FUN_0002d804`, read from the code). `FUN_00021ee8` checks each run in the page's run list (text
+  object +0x14 to +0x18 for page 0). `FUN_0002d804` follows the run's +0x10 to an object whose +0x14 holds a list, and
+  reports the run ready once every entry of that list is non-zero. Each entry points to an object with a width at +0x10
+  and a height at +0x12, which `FUN_0002d874` and `FUN_0002d998` read to size the run (read from the code, test 95).
+  How long the font takes is under [The font's pace](#the-fonts-pace). A row can hold several runs: each row in the
+  page's row list (text object +0x20 to +0x24 for page 0) gives how many runs it takes (`FUN_00023d88`). Test 92 had
+  counted 8–14 frames, from captures about 6 frames apart. Since test 92, the engine uses this row layout. Since test 99
+  it shows the subtitle from a frame fitted to the logged ones (`hud::subtitle_shows`, a shortcut). The engine skips
+  characters the font lacks.
 - **Where a row splits into runs** (`FUN_000229d8`; read from the code). A run ends at a line break and at each
   character `FUN_000226bc` picks, and that character is a run of its own. With the object's +0x74 at 0 (horizontal
   text) it picks these 52: `（）！：目・中当内口自囘日～｜＋－×÷＝＜＞￥＄％＃＆＊§Ω印円凹画回巨区向甲山旨申占叩同肉白匹冒由呂■`.
@@ -120,6 +115,50 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   rule gives the run counts logged for KYM lines 151 (2), 150 (4) and 152 (9). The engine counts runs the same way
   (`hud::subtitle_shows`).
 - **Vertical text** (the hand's card text; see below).
+
+## The font's pace
+
+A text shows only once the font has drawn all of it. How long that takes is read from the code (test 101). The rule
+below gives the frames that earlier tests had measured.
+
+- A text is drawn as a set of **runs**. A row is one run, but it is cut at certain characters, such as （, ） and ！, and
+  each of these is a run of its own (`FUN_000229d8`, [Drawing](#drawing)).
+- All texts share one queue of runs, first in, first out (`FUN_0002d65c` → `FUN_000e01a8`; head at 0x200AEC, tail at
+  0x200AF0).
+- The main thread works on the queue once an update (`FUN_000dfaec` → `FUN_000e0e78` → `FUN_000e09d0`). It draws at most
+  5 characters an update (the byte at 0x1FFE75; it was 5 in the running game).
+- When a run comes to the front of the queue it is only set up, and that ends the update's work.
+- The font keeps only the characters' measures (128 of them), not the drawn text. So the same text takes as long again
+  when it is drawn again.
+
+A text of m runs, with n₁ … nₘ characters, that finds the queue empty is ready after
+
+k = 1 + (⌊n₁ / 5⌋ + 1) + … + (⌊nₘ₋₁ / 5⌋ + 1) + ⌈nₘ / 5⌉ updates.
+
+The first 1 is the set-up of the first run. The + 1 in each bracket covers the set-up of the next run.
+
+A battle's subtitle first shows on scene frame k − 1. A dialog first shows k + 1 updates after the press that opens it.
+
+| Text | Characters in each run | By the rule | Measured |
+|---|---|---:|---:|
+| subtitle TUB 45 | 12 | frame 3 | 3 (test 99) |
+| subtitle TUB 52 | 18 | frame 4 | 4 (test 99) |
+| subtitle KYM 151 | 16, 1 | frame 5 | 5 (test 99) |
+| subtitle KYM 150 | 22, 6, 1, 1 | frame 9 | 9 (test 99) |
+| subtitle KYM 152 | 9, 1, 1, 1, 8, 1, 2, 23, 1 | frame 15 | 15 (test 99) |
+| the main menu's quit dialog | 10, 8, 1, 19, 1, 2, 3 | 15 updates | 15 (test 93) |
+| the story list's 続きから dialog | 7, 7 | 6 updates | 6 (test 93) |
+
+One subtitle came on frame 20 (test 99, the first card of round 2), because the queue was not empty. A round's set-up
+first queues the hand's 34 card texts: the deck's 30 cards and four "……" for empty slots
+([battle-screen.md](battle-screen.md#hand-cards-id13711)). They alone take 130 updates. By the rule, the subtitle was
+ready 134 updates after the round's set-up, as in the log.
+
+The two lists that open after a story battle take 5 updates more than the rule gives. Why is not yet known
+([menus.md](menus.md#the-dialog-box-page-22)).
+
+The engine does not use the rule yet. It has two older fits. `hud::subtitle_shows` gives the same frames for the
+subtitles in the table. `menu::dialog_shows` is 1 update short for the 続きから dialog.
 
 ## Vertical text
 

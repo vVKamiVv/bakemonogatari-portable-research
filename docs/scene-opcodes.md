@@ -65,12 +65,18 @@ Scenes are lists of 0x30-byte commands (layout in [formats.md](formats.md#scene-
   runs on to `END` and stops there (run f2). How long the next scene takes to start:
   [battle-flow.md](battle-flow.md#the-round).
 
-  The engine does the same (`scene::finished`). A voice's length is its ADX file's samples / rate × 30. A movie's
-  is (last time stamp − first) / 3000, both from the PSMF header (at 0x5C and 0x56): 75.075 frames for TUB's
-  line 67. ⌈start + length⌉ + 2 then gives the logged 153. The two lines that were 1 update late are KYM's line 55
-  and TUB's line 55; the engine finishes them 1 update before the game, and why is not yet known
-  ([open-checks.md](open-checks.md#battle-rules)). With the listener's voice (0x44), the later of the two ends counts
+  The engine does the same (`scene::finished`). A voice's length is its ADX file's samples / rate × 30. A movie's is
+  (last time stamp − first) / 3000, both from the PSMF header (at 0x5C and 0x56): 75.075 frames for TUB's line 67.
+  ⌈start + length⌉ + 2 then gives the logged 153. With the listener's voice (0x44), the later of the two ends counts
   (`FUN_0004e5a4`, read); the engine plays and counts it since test 100.
+
+  The two lines that were 1 update late are KYM's line 55 and TUB's line 55. Their voices end just before an update. The
+  game asks once per update whether a voice is over (`FUN_0004f0f8`), and it learns this a little after the last sample.
+  So for these two lines it notices the end one update later. ⌈start + length + 0.19⌉ gives all 18 voice ends of test
+  99's run f2, with the length at 30 per second, and the scene is finished 2 updates after that. The 0.19 is a fit (test
+  101): any value above 0.174 and up to 0.2095 does. At the game's real 29.97 updates per second it becomes about 0.27,
+  or 9 ms. Where this delay comes from is not yet known. The engine leaves it out, so it still finishes the two lines 1
+  update before the game.
 - **Frame rate:** one scene frame per game frame, 30 per second (a 90-frame scene lasted 3 s in-game). With a pausing
   breakpoint on the sequence manager's per-update call (`FUN_000119a4`, at 0x119A8), the scene object's frame counter
   (+0x10) went up by exactly 1 per update through KYM scene 61 (frames 0–104) and the CPU's scenes (test 94). Each

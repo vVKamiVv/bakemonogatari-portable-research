@@ -297,10 +297,25 @@ state 0xB.
 | 37 | 0xB (`FUN_00075180`) | the fly-in is over: the icon plays on and 属性 (anim 46) starts |
 | 92 | 0x10 (`FUN_0007652c`) | anim 46 has ended |
 
-So the wait before the fly-in is the decide. It runs 30 frames from the pick, and the card's scene starts 4 frames
-into it (read from the code and logged at every update). When the chosen slot (+0x40) is 3, event 4 plays anim 0
-frames 20–24 and holds 25 instead (read from the code). A pick on an empty slot leaves it at 3 (read from the code;
-test 96's log agrees, see [Not yet known](#not-yet-known)). Which other choices leave it at 3 is not yet known.
+So the wait before the fly-in is the decide. It runs 30 frames from the pick, and the card's scene starts 4 frames into
+it (read from the code and logged at every update). When the chosen slot (+0x40) is 3, no slot is chosen. Event 4 then
+plays a short form of the decide: anim 0 frames 20–24, and it holds 25 (read from the code).
+
+**Which choices set the chosen slot** (read from the code, test 101). `FUN_00074138`, `FUN_000743bc` and `FUN_0007652c`
+set +0x40 to 3. Only `FUN_0007482c` sets it to a slot; the battle's choice code (`FUN_0003f5e8`) calls it through
+`FUN_00069c34`. The hand's state 5 is the decide, so its length shows which form played:
+
+| Choice | Chosen slot (+0x40) | Updates in state 5 |
+|---|---|---|
+| ○ or the time-out on a card, □ for a cut-in or a combo | the slot | 30 |
+| ✕ (the front card goes back and a new one is dealt; the turn is played with no card) | 3 | 5 |
+| ○, □ or the time-out on an empty slot | 3 | 5 |
+| △ for a special or a counter | 3 | 5 |
+| the round's end closing the hand | 3 | 5 |
+
+**Checked** live in test 101, with every update logged. ○ on a card (once) set the slot, and state 5 lasted 30 updates.
+✕ (four times) left +0x40 at 3, and state 5 lasted 5 updates; then came states 0xE and 0x10. Test 96 logged the same
+states for the time-out on an empty slot. △ and the round's end were not logged.
 
 Until scene frame 27 the game shows the chosen card, its text and its type icon at the hand's place, with the 決
 emblem over the card's middle (test 94's captures). The emblem is fully shown from about scene frame 0 to 12, very
@@ -312,17 +327,16 @@ An earlier reading of the code (2026-12-09) put the banner's start on scene fram
 4 frames after the choice, through a 2-frame sync in `FUN_000c3140` and then `FUN_000319e8`. The 4 frames agree
 with the log, but that reading missed the decide, which plays before state 0xE (`FUN_000751b8`).
 
-**In the engine** (`hud::items` in `engine/src/hud.rs`). During side 0's card scene, up to scene frame 26, the
-engine draws the decide: anim 0 at frame 124 + scene frame (capped at 150), the card's type icon (anim 10 + 6 ×
-type) and its text. It draws the 決 emblem as anim 62 at frame scene frame + 4, up to anim frame 20 (scene frame
-16). From scene frame 27 it draws the close, anim 0 frames 241–253, as the icon flies in; 属性 and 相性 start on
-frame 37. From scene frame 40 it draws no hand (a shortcut): the game holds the close's end frame, 255, but by
-frame 254 the cards are off screen at alpha 0.04 (drawn from ID13711). The engine places the text and the emblem
-on node 1 during the decide, where the game's frames show them, and the text on node 3 during the close (see
-**Card text** above). It draws the decide for side 0's plain card and for a combo's starter, from 4 updates before
-the scene's frame 0 (`hud::lead_in`). It draws no hand for a cut-in card; what the game's hand does there has not been
-seen live. It does not have the decide's short form (+0x40 = 3), which was logged only for a pick on an empty slot
-(test 96, [Not yet known](#not-yet-known)).
+**In the engine** (`hud::items` in `engine/src/hud.rs`). During side 0's card scene, up to scene frame 26, the engine
+draws the decide: anim 0 at frame 124 + scene frame (capped at 150), the card's type icon (anim 10 + 6 × type) and its
+text. It draws the 決 emblem as anim 62 at frame scene frame + 4, up to anim frame 20 (scene frame 16). From scene frame
+27 it draws the close, anim 0 frames 241–253, as the icon flies in; 属性 and 相性 start on frame 37. From scene frame 40 it
+draws no hand (a shortcut): the game holds the close's end frame, 255, but by frame 254 the cards are off screen at
+alpha 0.04 (drawn from ID13711). The engine places the text and the emblem on node 1 during the decide, where the game's
+frames show them, and the text on node 3 during the close (see **Card text** above). It draws the decide for side 0's
+plain card and for a combo's starter, from 4 updates before the scene's frame 0 (`hud::lead_in`). It draws no hand for a
+cut-in card; what the game's hand does there has not been seen live. It does not have the decide's short form (+0x40 =
+3), which was logged for a pick on an empty slot (test 96) and for ✕ (test 101, above).
 
 **Checked** (test 94). In a `--battle 0:0 --seed 1 --out` render, frames 0–31 of KYM line 151 matched the game's
 per-update captures in the card's place, its icon, the emblem's fade and the close. The card's text was not
@@ -373,20 +387,28 @@ frames:
   the line's frame 0. So they are on their frame 2 at the scene's frame 0.
 - *The end*: the combo is over as its last scene is finished, on the update that enters state 6 or 0xF
   (`FUN_0003cfcc`, read from the code). The count goes at once and the glow plays out ([below](#other-widgets-read)).
-- *The starter's banner*: its icon never faded, and its 属性 row started near frame 28. The test had rewritten side 0's
-  deck but not the cards already dealt, so the hand's icon (鋏) did not match the line's type (石). For a starter that
-  the game dealt itself, the banner's frames are not yet known ([open-checks.md](open-checks.md#battle-screen)).
+- *The starter's banner*: its icon never faded, and its 属性 row started near frame 28. The test itself caused this (read
+  from the code, test 101). It had rewritten side 0's deck but not the cards already dealt, so the icon in the hand (鋏)
+  did not match the type of the line that played (石). State 0xE flies in the icon of the hand's slot (`FUN_000751b8`).
+  The combo's states (7, 8, 9 and 0xF) wait for the icon of the line's own type instead, and play that one on. For a
+  starter that the game dealt, the two icons are the same. Its banner should then run as a plain card's does, with the
+  row on frame 37 and the icon's fade on 88–91 (not seen live, [open-checks.md](open-checks.md#battle-screen)).
 
-**A missed combo sequence** (test 99, run e1). The first sequence's first button was wrong. The next card still came
-in on scene frame 28 and stayed to the scene's end. The hand went to state 8 as the battle entered state 0xF, then
-to 9, 0x10, 0 and 0xC over the next 13 updates, and the card left over the first 5 of them. The count went with
-state 0xF. The glow lasted 9 updates more. Side 0's 属性 row then played once more, over TUB's card; whether that
-also comes from the rewritten deck is not yet known.
+**A missed combo sequence** (test 99, run e1). The first sequence's first button was wrong. The next card still came in
+on scene frame 28 and stayed to the scene's end. The hand went to state 8 as the battle entered state 0xF, then to 9,
+0x10, 0 and 0xC over the next 13 updates, and the card left over the first 5 of them. The count went with state 0xF. The
+glow lasted 9 updates more. Side 0's 属性 row then played once more, over TUB's card.
+
+The game's own code repeats that row; the rewritten deck is not the cause (read from the code, test 101). When no next
+line comes, state 8 clears the mark "banner played" (widget +0x70, `FUN_00076e34`). State 9 plays the current line's
+banner whenever the mark is clear (`FUN_0007759c`). After a landed combo, that is the last line's banner. After a missed
+sequence it is the missed line's banner, which then plays a second time. With a card that the game dealt, the type icon
+should play again too (inferred).
 
 Since test 99 the engine draws the next card with its icon and text, a next line's banner 28 frames earlier, the count
 and the glow from the update before the scene, the glow's play-out, and the waiting card's exit after a missed sequence
-(`hud::lead_in`, `hud::Shown::end_combo`). It gives the starter a plain card's banner, and it does not play the 属性 row
-again after a missed sequence.
+(`hud::lead_in`, `hud::Shown::end_combo`). It gives the starter a plain card's banner, and, unlike the game, it does not
+play the 属性 row again after a missed sequence.
 
 **When the banners and type icons hide** (read from the code, 2026-12-10). A part played once stops on its last
 frame and stays shown. The 属性 and 相性 parts are clear on their last frame by their own fade, and side 0's type
@@ -668,13 +690,14 @@ turn showed no banner, only the subtitle "……".
   (object +0x74 = 0) those are 52 characters, among them （ ） ！ ： ・ 目 中 日 口 and 回
   ([font-format.md](font-format.md#drawing)). KYM line 151 ends in ！, so its one row is two runs.
 
-  With every update logged (test 94, 6 lines), the subtitle object's page 0 flag cleared on the update before the
-  new scene's frame 0, while the old scene still showed. The flag was set on scene frame 4 when the
-  page held one run, and on frame 5 when it held two or three. VRAM captures show KYM line 151 first on frame 5,
-  the frame its flag was set. A second test session polled memory without breakpoints (about 8 polls a second).
-  It saw the flag set on scene frame 2 for a line with one run and on frame 4 for one with three: 1–2 frames
-  sooner than with a pause at every update. Whether the pauses delay the font's work is not yet known. Test 92 had
-  counted 8–14 frames, from captures about 6 frames apart.
+  With every update logged (test 94, 6 lines), the subtitle object's page 0 flag cleared on the update before the new
+  scene's frame 0, while the old scene still showed. The flag was set on scene frame 4 when the page held one run, and
+  on frame 5 when it held two or three. VRAM captures show KYM line 151 first on frame 5, the frame its flag was set. A
+  second test session polled memory without breakpoints (about 8 polls a second). It saw the flag set on scene frame 2
+  for a line with one run and on frame 4 for one with three: 1–2 frames sooner than with a pause at every update. By the
+  code, the font's work is counted in updates ([font-format.md](font-format.md#the-fonts-pace)), so the pauses should
+  not delay it. Why the two sessions differ is not yet known. Test 92 had counted 8–14 frames, from captures about 6
+  frames apart.
 
   Test 99 logged more lines, and the frame depends on the text. Each of these lines gave the same frame every time
   (tests 94, 95 and 99). KYM's lines 150 and 151 and TUB's lines 49 and 52 were told apart by their own scenes (KYM 71
@@ -691,8 +714,10 @@ turn showed no banner, only the subtitle "……".
 
   0.23 frames a character plus 0.55 a run, rounded down, gives the logged frame for all six. That is a fit, not a rule
   read from the code. In the common scenes, where the log does not show which line played, one-run lines came on frames
-  2–5. One came on frame 20: the first card of round 2 in run c1. No other text was waiting then, and why it took so
-  long is not yet known.
+  2–5. One came on frame 20: the first card of round 2 in run c1.
+
+  Test 101 read the rule itself from the code ([font-format.md](font-format.md#the-fonts-pace)). It gives all of these
+  frames, the 20 too: at a round's start, the hand's 34 card texts are drawn before the subtitle.
 
   A page's rows are left-aligned in a block centred on x 240 and stack upwards from the line box's bottom
   (`FUN_0006d5f8`: block anchor 2, bottom anchor 1, rows left-aligned by default; read from the code, 2026-12-10;
@@ -757,18 +782,3 @@ turn showed no banner, only the subtitle "……".
   (test 91).
 
   The engine does not draw it; it has no free battles.
-
-## Not yet known
-
-- What fills the list that `FUN_0002d804` checks for each run, and at what pace, is not yet known (the check is
-  read from the code, test 95; see the subtitle above). So the subtitle's first frame is only measured. With every
-  update logged, it came on scene frames 2 to 15, later for a longer text or one with more runs (tests 94, 95 and 99),
-  and once on frame 20 (test 99). Polled without pauses, it came on frame 2 or 4 (test 94). The engine takes the frame
-  from a fit to the logged ones (`hud::subtitle_shows`, a shortcut).
-- Which of side 0's choices leave the hand's chosen slot (+0x40) at 3 is only partly known. Event 4 then plays
-  anim 0 frames 20–24 instead of the 30-frame decide, and state 0xE skips the close and the fly-in (read from the
-  code). A pick on an empty slot is one such choice: `FUN_0003f5e8` does not call `FUN_00069c34` for it (read from
-  the code). In test 96's log, after the time-out picked an empty slot, the hand's state 5 lasted 5 updates, then
-  came state 0xE for one update and then 0x10, with no state 10 or 0xB. Whether other choices (✕, △) also leave it
-  at 3 is not yet known. The engine draws the decide for every plain card and combo starter of side 0's, and no hand
-  on a turn with no card.

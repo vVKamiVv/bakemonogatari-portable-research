@@ -48,7 +48,7 @@ A line file is a u32 count, then 0x7E-byte records (`FUN_0004adb0`):
 | 0x74 | s16 | scene id in the speaker's scene table, or −1 |
 | 0x76 | s16 | common scene id, used when +0x74 < 0 |
 | 0x78 | s16 | movie: registry category 28, −1 none |
-| 0x7A | s16 | 0 or 1: 1 on 107 lines (HTG 9, MYO 14, KAN 65, BLK 13, MEM 6; counted in the files). `FUN_0004b52c` checks it in the class-3/4 combo handlers (`FUN_0003829c` and the three after it) and in the per-character rules of `FUN_0003a7e0`: for MYO (battle index 2) a counter at player +0xB0 rises; for MEM (7), with the bar at 1000 or more, `FUN_000c4c7c` runs. These paths add an id to a list at `DAT_0017dfd0` via `FUN_000c41d4` → `FUN_000c435c` (read from the code, 2026-12-16). `FUN_000c4c7c` increments save +0x6074 (capped at 999) and adds id 0x2D once it reaches 10. `FUN_0003a7e0` adds 0x1D (HTG) and 0x1F / 0x20 (MYO's counter). `FUN_0003b210` adds 0x22 (KAN) and 0x28 (BLK) when a round is won with such lines. The bar, gauge and scene player do not read +0x7A. KYM and TUB have no lines with +0x7A = 1 (counted in the files) |
+| 0x7A | s16 | 0 or 1: 1 on 107 lines (HTG 9, MYO 14, KAN 65, BLK 13, MEM 6; counted in the files). `FUN_0004b52c` checks it in the class-3/4 combo handlers (`FUN_0003829c` and the three after it) and in the per-character rules of `FUN_0003a7e0`: for MYO (battle index 2) a counter at player +0xB0 rises; for MEM (7), with the bar at 1000 or more, `FUN_000c4c7c` runs. These paths add an id to a list at `DAT_0017dfd0` via `FUN_000c41d4` → `FUN_000c435c` (read from the code, 2026-12-16). The ids that these lines add are titles ([below](#titles-for-a-characters-own-lines)). `FUN_000c4c7c` increments save +0x6074 (capped at 999) and adds id 0x2D once it reaches 10. `FUN_0003a7e0` adds 0x1D (HTG) and 0x1F / 0x20 (MYO's counter). `FUN_0003b210` adds 0x22 (KAN) and 0x28 (BLK) when a round is won with such lines. The bar, gauge and scene player do not read +0x7A. KYM and TUB have no lines with +0x7A = 1 (counted in the files) |
 | 0x7C | s16 | the line's length in frames. KYM's lines 0–5 equal their scenes' END frame + 1 (241, 125, 211, 241, 91, 91); every line of KYM (range 17–784) and TUB (range 17–499) has a positive value (read from the files, 2026-12-16). `FUN_00059bf4` sums +0x7C over the lines of a theater. The theater video export (`FUN_0001a848`) converts that sum into three file sizes in MB (`FUN_000ebaa4`, one per quality, × 1/1048576) and a running time (read from the code, 2026-12-16). The scene player does not cut a scene to +0x7C: in test 90, KYM scene 62 (END 185) injected in place of line 66 (+0x7C = 121) was still running at frame 135 (target 185) |
 
 The fields used in battle (power, gauge cost, combo group and step) are in
@@ -98,6 +98,28 @@ Most lines use common scenes: 4,107 of 4,255 lines. Common id 30 (scene CMN 131)
 143 lines use the speaker's own scenes. Common id 24 has 117 in word 0 and 118 in word 1, read earlier as side 1's
 scene; by the layout above 118 is stage 0's (NSP) own scene.
 
+## Titles for a character's own lines
+
+Field +0x7A of a line's record marks the lines a character is known for, such as HTG's insults or MYO's 噛みました (a slip of
+the tongue). They count towards some of the game's 称号 (titles), which the save keeps
+([save-format.md](save-format.md#unlocks-and-items)). When a title's condition is met, the code adds the title's id to
+the list at `DAT_0017dfd0`. That list holds the ids of everything newly earned, not only titles (read from the code,
+test 101). These titles depend on +0x7A:
+
+| Id | Title | Condition, by the game's own text |
+|---|---|---|
+| 0x1D | ツンドラ | a combo of 3 of HTG's insults |
+| 0x1F, 0x20 | 失礼、噛み×３ました / 失礼、噛み×５ました | as MYO, 3 or 5 slips of the tongue in one round |
+| 0x22 | レディとして当然の嗜みだ２ | win a battle as KAN with such lines only |
+| 0x28 | 俺は猫だにゃ | win as BLK with cat talk only |
+| 0x2D | 何かいいことでもあったのかい？ | 10 wins as MEM with a line that has that sentence |
+
+After the battle, a notice names each new title (`FUN_00096c14` → `FUN_000c4fb4`, `FUN_000c80b8`). From then on the
+title is listed in プレイレコード → 称号一覧 (page 0x14, `FUN_000b84fc`).
+
+For 0x22 the game's text speaks of winning a battle. The code adds 0x22 and 0x28 already at the end of a won round
+(`FUN_0003b210`). None of the six titles was seen live ([open-checks.md](open-checks.md#battle-rules)).
+
 ## Checked
 
 - **Tutorial, live:** Hanekawa's scene 52 ran with player+0x54…0x60 = voice 2427, lip-sync line 4, row 0, movie
@@ -115,6 +137,5 @@ scene; by the layout above 118 is stage 0's (NSP) own scene.
 ## Not yet known
 
 - How a battle picks the lines (decks, hands, the reply line): see [battle-flow.md](battle-flow.md).
-- Which screen shows the id list that +0x7A's lines add to (`FUN_000c435c`) is not yet known.
 - The theater video export's file sizes and running time are not yet checked live: create a theater in the game,
   choose 動画変換, and compare the shown numbers with the sum of +0x7C (`FUN_00059bf4`, `FUN_0001a848`).

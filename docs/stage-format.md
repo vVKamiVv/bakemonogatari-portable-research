@@ -214,9 +214,41 @@ stood in the loop that applies the layout (0x2C920 in `FUN_0002c888`), with 0x28
 the heap's code writes into its block headers, so the game took a layout from outside the file. That the crash comes
 from there is inferred. The engine takes the preset modulo the count, so it does not crash.
 
-A player should not meet this. The battles were made with a debugger, by writing HAV into the battle's setup. No story
-battle uses HAV ([battle-flow.md](battle-flow.md#models)), and the game's text file ID14267 has names for only 15
-stages. What HAV is for is not yet known.
+A player does not meet this crash. Test 100 made its battles on HAV with a debugger, by writing HAV into the battle's
+setup. No story battle uses HAV ([battle-flow.md](battle-flow.md#models)). The place lists of the free battle and of 妄想,
+the mode for making a conversation, have names for only 15 stages (ID14267). With every place owned in the save, 妄想
+offered those 15 and おまかせ (leave it to the game), never HAV (live, test 101).
+
+**What HAV is for:** it is Shinobu's room in しのビューアー, the Shinobu viewer (sequence 23; `FUN_000630bc` sets stage 15).
+Seen live in test 101: the scene object's stage (`*(0x1771F8)` + 0x1C) was 15 there.
+
+HAV is the stage HAI with three of its parts changed (4, 10 and 16) and 11 objects added, `HAV_OBJ_00SNB` to
+`HAV_OBJ_10MEM`. Each object is a keepsake of one character: a cap, a basketball, a bag with a chick, cat ears and so
+on. HAV's 11 layouts show them step by step:
+
+- Layout 0 shows no keepsake. Each layout after it adds some, up to layout 9, which shows all. Layout 10 shows none
+  again.
+- The viewer's points, save +0x7080 ([save-format.md](save-format.md#layout)), pick the layout. ID08243 holds the nine
+  limits, from 36,000 for layout 1 to 504,000 for layout 9. With 504,000 points written into memory, the game set layout
+  9 (`FUN_0005611c`) and showed every keepsake.
+- The points rise by 1 about every 5 seconds, and by 720 for each doughnut given to Shinobu. ○ also has another action,
+  which sometimes adds 100 (`FUN_000675c4`: never on layout 0, always on layout 9). The points stop at 1,000,000
+  (`FUN_00063018`).
+
+**Other stages in the viewer** (read from the code, test 101). At 10, 30 and 50 minutes past each hour the viewer may
+change to another stage (`FUN_00062870`). The chance depends on the layout (ID08243, `FUN_00067634`): 0 on layouts 0 and
+1, about 30 % on 2 and 3, about 50 % on 4 to 6 and about 80 % on 7 to 9. The new stage is a random one of those that
+pass three tests (ID08242, `FUN_000676a4`): it fits the hour, the layout is high enough, and its place is owned in the
+save ([save-format.md](save-format.md#unlocks-and-items)).
+
+| Time | Stages, each with the lowest layout that allows it |
+|---|---|
+| 6:00–11:59 | SRN (8) |
+| 12:00–15:59 | HOS (2), BRD (3), SRN (4) |
+| 16:00–17:59 | HOS (5), BRD (7) |
+| 18:00–6:59 | SRN (2), HOS (6), BRD (9) |
+
+The crash above should not happen in the viewer: none of Shinobu's scenes (SNB) has a `RANDOM_MOTION` (inferred).
 
 ## Checked in the running game
 
@@ -259,5 +291,4 @@ windows whole.
 
 ## Not yet known
 
-- What HAV is for ([above](#hav)).
 - Models and textures: [model-format.md](model-format.md); camera files: [camera-format.md](camera-format.md).

@@ -108,6 +108,11 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   `FUN_000e89dc` queues `{bank, id, a counter, volume 0x7F, pan 0x40}`. Every `SE_PLAY` id in the 12 scene
   files is below its bank's tone count: character banks up to 26 of KYM's 27 and 9 of TUB's 10, the common
   bank up to 49 of `es_s_btl`'s 50.
+- **A scene's sounds end with it.** The scene player remembers each tone that its scene started: 32 entries of {bank
+  argument, tone, handle} at player +0x7EC. When the scene ends, is cut or gives way to the next one, `FUN_0004ef5c`
+  stops these tones (`FUN_0004e840` → `FUN_00006c74`) and both sides' voices (`FUN_0004e988`; read from the code, test
+  101). Test 101 also measured this. HTG's special plays tone 13 of HTG's bank, which is 5.1 s long, and each missed
+  press cut it after 0.5 to 1.5 s.
 - **The battle code's own sound effects:** besides `SE_PLAY`, the battle code plays `es_s_btl` tones through
   `FUN_00006c4c(DAT_00174fb8, bank, id)`. Read from the code; the counts are from test 53's live match (240 s, a
   breakpoint on `FUN_00006c4c` logging the caller):
@@ -132,14 +137,14 @@ The [file registry](file-system.md#the-file-registry-eboot) (`FUN_00005fec`) fin
   [motion-format.md](motion-format.md#face-keys-and-other-motion-events)), and `FUN_0006fb78` plays tone 0x17 for a
   free battle's rock-paper-scissors pick (in a setup no EBOOT table has).
 - **The Shinobu viewer** (sequence 23, SEQ SHINO VIEWER, `FUN_00017ab4`): its setup names character 8 (SNB) for both
-  sides, so the recorder's loader (`FUN_00056ba8` → `FUN_00006a80`) puts `es_s_snb` in banks 2 and 3.
-  `FUN_0006306c` plays bank 2 tones there, while bank 2 is loaded: 4 when the clock's minute reaches 0
-  (`FUN_00062dd0`), 9 or 10 as △ toggles the automatic camera (カメラ自動切替), 8, 6 or 7 on ○ (7 when the
-  count at +0x114 is 0; `FUN_000634d4`), and 5 when □ changes the camera (カメラ切替: `FUN_00062870` returns 0,
-  `FUN_00062b08(obj, 1)`, `FUN_00062c08` with its sound flag). The automatic camera change every 300 updates calls
-  `FUN_00062b08(obj, 0)` and plays none. At the clock's minutes 10, 30 and 50 `FUN_00062870` returns 5 once, which
-  only looks for an event scene (`FUN_00067634`, `FUN_000676a4`) and plays no tone. Read from the code, 2026-12-10;
-  test 87 pressed □ twice and △ once in the viewer: bank 2 tone 5 each time, then tone 9.
+  sides, so the recorder's loader (`FUN_00056ba8` → `FUN_00006a80`) puts `es_s_snb` in banks 2 and 3. `FUN_0006306c`
+  plays bank 2 tones there, while bank 2 is loaded: 4 when the clock's minute reaches 0 (`FUN_00062dd0`), 9 or 10 as △
+  toggles the automatic camera (カメラ自動切替), 8, 6 or 7 on ○ (7 when the count at +0x114 is 0; `FUN_000634d4`), and 5 when □
+  changes the camera (カメラ切替: `FUN_00062870` returns 0, `FUN_00062b08(obj, 1)`, `FUN_00062c08` with its sound flag). The
+  automatic camera change every 300 updates calls `FUN_00062b08(obj, 0)` and plays none. At the clock's minutes 10, 30
+  and 50 `FUN_00062870` returns 5 once. The viewer then only looks for another stage to show (`FUN_00067634`,
+  `FUN_000676a4`; [stage-format.md](stage-format.md#hav)) and plays no tone. Read from the code, 2026-12-10; test 87
+  pressed □ twice and △ once in the viewer: bank 2 tone 5 each time, then tone 9.
 - **BGM:** `FUN_00033198(x, index)` starts category 29 entry `index` on stream 0, at volume save data +0x11D4 /
   100 ([Levels](#levels)). A battle asks for its music with `FUN_00032ce8(x, kind, character, fade out, fade in)`;
   `FUN_00033fbc` fades stream 0 out over the given frames, waits until it has stopped, then starts the track
@@ -276,11 +281,11 @@ linearly from its start to its end over its frames (`FUN_000112cc`), before the 
 (test 87: with a breakpoint on it for 8 s each stream's update ran once per scene frame, and leaving a battle from
 its pause menu faded two streams, one over 30 steps and one over 15, one step per scene frame).
 
-**Options lowered, live** (test 87). In the test PPSSPP's サウンド options the effect option at 80 and 60 set
-the effect channel to 26,214 and 19,660 (`FUN_000e8b08(2, l, r)`, from `FUN_00006cd4`), and the BGM option at 80
-and 60 handed −19 and −44 (0.1 dB) to the ADX library's level lookup (`FUN_00101220`, through `FUN_000f8e80`), as
-the table below reads. ✕ on a slider put the old level back (the effect channel returned to 32,768). The levels in
-the output were not recorded.
+**Options lowered, live** (test 87). In the test PPSSPP's サウンド options the effect option at 80 and 60 set the effect
+channel to 26,214 and 19,660 (`FUN_000e8b08(2, l, r)`, from `FUN_00006cd4`), and the BGM option at 80 and 60 handed −19
+and −44 (0.1 dB) to the ADX library's level lookup (`FUN_00101220`, through `FUN_000f8e80`), as the table below reads. ✕
+on a slider put the old level back (the effect channel returned to 32,768). Test 101 recorded the output with the effect
+option at 80. The tones played at 0.8 of their full level, as the table says (the last row under **Measured** below).
 
 **The ADX library's output** (the CRI ADX PSP renderer; read from the code, 2026-12-10). `FUN_00101220` clamps the
 0.1 dB value n to −999…0 and looks up a linear level, lin = trunc(256 · 10^(n / 200)), in the 1000-entry table at
@@ -327,6 +332,7 @@ the battle plays. The gain is the factor on each side that best fits the source 
 | `es_s_btl` tone 14 (word 8 = 1500); tones 19 and 1 (3200) | 0.183; 0.391, 0.398 | −14.8; −8.2, −8.0 | 100 %; 88 % and 84 % (test 50) |
 | `es_s_sys` tone 1 (4000), tone 3 (3200) | 0.488, 0.391 | −6.2, −8.2 | 100 % each (test 51) |
 | The nine other character banks (HTG, MYO, NAD, KAN, BLK, MEM, SNB, KRN, TUK), each tone queued by hand | word 8 / 8192 within 0.02: 0.122 (1000), 0.244 (2000), 0.366 (3000), 0.391 (3200), 0.488 (4000) | −18.3 to −6.2 | 71 of the 72 tones that explain at least 60 % (most 100 %); the one misfit was found at another tone's time (test 52) |
+| `es_s_snb` tones 0, 2, 3, 6, 9, 10, 11, 14 and 15, each played alone, with the effect option at 80 | word 8 / 8192 × 0.8; tone 6 (1500): 0.146 | −16.7 (tone 6) | 100 % each (test 101) |
 
 So at the default options:
 
@@ -341,6 +347,21 @@ So at the default options:
 
 The game's own output clips too: 960 stereo frames in 44 of its 196 seconds. The RMS of its sounding seconds is
 −13.5 dBFS; the 99th percentile of |sample| is 21,440.
+
+**Tones that a fit does not find.** Test 52 queued 117 tones by hand, 3 s apart, and its fit found only 72 of them. The
+reason is that the tones overlapped: a fit of one tone at a time cannot see a quiet tone under a louder one. Test 101
+showed this in two ways:
+
+- It rebuilt test 52's recording from the bank files, with the same order and spacing, and ran the same fit on it. The
+  fit found 59 of the 117 with the card choice's tone (`es_s_btl` tone 3) looped under them, and 77 without it. For six
+  banks, one of the two gave test 52's own count. KRN's tone 2 landed in the same wrong place as in test 52.
+- In the game, nine of SNB's tones, among them those that test 52 had missed, each fit at 100 % when they played alone.
+
+**The unknown sound of test 51.** At 108–115 s of test 51's recording there is a sound that fits no bank. HTG's special
+was queued at that point. That recording is gone, so test 101 recorded eight of HTG's specials with every tone logged.
+If each logged tone plays whole, the tones explain 60 % of the sound. If tone 13 is cut where the press is missed, they
+explain 95 % of the 61 seconds. So there is no sign of a sound that the log misses. That test 51's sound was also a
+special cut short is inferred.
 
 ## In the engine
 
@@ -398,6 +419,8 @@ and kept; a tone is decoded each time it plays. Shortcuts:
   is on the special's start; test 55); a race plays side 0's right presses but the 12th (0x17) and wrong face buttons
   (0x19), its countdown and won / lost (test 70; the game's 0x17, 0x19, 0x1F and 10 seen live in test 72);
 - `VOICE_STOP` and `SE_STOP` do nothing, as no scene uses them;
+- a scene's voices and tones play to their end, even when the scene is cut; the game stops them with the scene
+  ([above](#how-the-game-plays-sound));
 - no stage ambience;
 - in `--window` a sound starts when the window draws its frame, so up to a frame late.
 
@@ -421,7 +444,6 @@ for a single scene).
 
 - KYM's lines 43–52 and TUB's line 43 streaming `<CHR>_R_SPRO_001.adx` is read from the code, not fitted to a
   recording. Check: fit those files to a `DumpAudio` recording, as test 48 fitted 11 voice files.
-- Why some character tones queued by hand do not show in the recording (test 52: 45 of 117).
-- The options below 100 are read from the code ([Levels](#levels)) and the values the game hands on were logged
-  (test 87), but the output was not measured. Check: record a match at BGM, voice and effect options 60 and fit the
-  gains.
+- The BGM and voice options below 100 are read from the code ([Levels](#levels)) and the values the game hands on were
+  logged (test 87), but only the effect option was measured in the output (at 80, test 101). Check: record a match at
+  BGM and voice options 60 and fit the gains.

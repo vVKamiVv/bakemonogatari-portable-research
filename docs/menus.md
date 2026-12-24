@@ -37,18 +37,25 @@ from the factory table at 0x17537C (read). Each sequence names itself (the strin
 | 23 | SEQ SHINO VIEWER | `FUN_00017ab4` |
 | 24 | SEQ FIRST TUTORIAL | `FUN_00014c68` |
 
-The game's frame rate is a float at `DAT_001682f0` + 4, set to 30.0 (`FUN_00002f1c`); times in seconds are
-multiplied by it (`FUN_00005aec`; read). This matches the 30 scene frames a second seen live
-([scene-opcodes.md](scene-opcodes.md)). The title goes to sequence 2 (the logo) when it is left alone: its
-constructor sets a counter to that rate × 60 = 1,800, and the title's state 6 (the title page waiting for a choice)
-takes one from it each update; input does not reset it, so it fires on the 1,802nd update in state 6, about 60 s
-after the title page appears. Then state 12 calls the title page's vt+0x54 (not yet read), and state 13 fades to
-white over 0.2 s, closes the page and asks for sequence 2 (`FUN_0001ebec`, `FUN_0001f928`, `FUN_0001f6ec`,
-`FUN_0001f778`; read from the code, 2026-12-10). Test 93 saw this live, one capture per update. The count fell by
-30 a second, from 1,710 to 1,320, while START and six ↓ presses were made, so input does not reset it. At 0 the title
-spent 6 updates in state 12, faded to white over 6 updates, and switched to the logo on the next update. The logo
-ran about 12.9 s ([below](#the-logo-page-0)). Then the title loaded (about 1.5 s) and faded in from white over its
-movie; the movie ran 91.25 s, and the page showed when it ended.
+The game's frame rate is a float at `DAT_001682f0` + 4, set to 30.0 (`FUN_00002f1c`). Times in seconds are multiplied by
+it (`FUN_00005aec`; read). This matches the 30 scene frames a second seen live ([scene-opcodes.md](scene-opcodes.md)).
+
+**The title left alone.** After about 60 s without a choice, the title goes to sequence 2, the logo (`FUN_0001ebec`,
+`FUN_0001f928`, `FUN_0001f6ec`, `FUN_0001f778`; read from the code, 2026-12-10):
+
+- The title's constructor sets a counter to the frame rate × 60 = 1,800. State 6, the title page waiting for a choice,
+  takes one from it each update. Input does not reset it. So it fires on the 1,802nd update in state 6, about 60 s after
+  the title page appears.
+- State 12 waits until `FUN_0009566c`, called on the dialog manager, returns 0, as it does when no dialog is open. Then
+  it calls the title page's vt+0x54, the method at +0x54 of the page's vtable. This is a page's general "leave" call.
+  Here it only sets the page's +0x84 to 1, closed (0xA7720).
+- State 13 fades to white over 0.2 s, closes the page and asks for sequence 2.
+
+Test 93 saw this live, one capture per update. The count fell by 30 a second, from 1,710 to 1,320, while START and six ↓
+presses were made, so input does not reset it. At 0 the title spent 6 updates in state 12, faded to white over 6
+updates, and switched to the logo on the next update. The logo ran about 12.9 s ([below](#the-logo-page-0)). Then the
+title loaded (about 1.5 s) and faded in from white over its movie. The movie ran 91.25 s, and the page showed when it
+ended.
 
 はじめから asks for sequence 24; つづきから loads the save first and then asks for sequence 24 too (`FUN_0001f928`,
 `FUN_0001fa88`). Sequence 24's constructor (`FUN_00014c68`) goes straight on to sequence 4 when
@@ -73,11 +80,20 @@ length, in updates, is in parentheses:
 | The main menu's ストーリーモード → the story list | the column's chosen animation (about 10); a fade to black (6); black (about 23); a fade in from black (6); the list's intro (about 30) |
 | The story list's ✕ → the main menu | the list's leaving animation; a fade to black (6); black (about 35); a fade in from black (6); the main menu's intro |
 
-The black holds (about 17–35 updates) last until the next sequence starts its fade in. In SEQ MODE, `FUN_00015b64`
-starts the fade in (`FUN_0009724c(0.2, 1)`) only once the menu manager's vt+0x54 returns non-zero; sequence 11 waits
-on the same call in its state 1 (`FUN_00018c64`) before its state 2 (`FUN_00018d6c`) fades in (read from the code).
-What vt+0x54 waits for is not yet known. The engine has no such hold: it shows 2 black frames, and the next screen
-starts to fade in (`App::faded` and `Fade` in `engine/src/main.rs`).
+The black holds (about 17–35 updates) are loading time, so they have no fixed length. Each lasts until the next sequence
+starts its fade in, and the sequence waits for its page to load first:
+
+- SEQ MODE (`FUN_00015b64`) starts the fade in (`FUN_0009724c(0.2, 1)`) only once the menu manager's vt+0x54 returns
+  non-zero. Sequence 11 waits on the same call in its state 1 (`FUN_00018c64`), before its state 2 (`FUN_00018d6c`)
+  fades in (read from the code).
+- That call (0x94878) says whether the page has loaded. The menu manager keeps the page in a slot. The slot goes to
+  state 1 when the load starts, and to state 2 when the page's vt+0x1C reports the end (`FUN_00097ae0`; read from the
+  code, test 101).
+- The main menu (`FUN_0009c210`) waits for its four file pairs, the wallpaper and its texts. The story list
+  (`FUN_000a67c0`) waits for four file pairs and six texts.
+
+The engine has no such hold: it shows 2 black frames, and the next screen starts to fade in (`App::faded` and `Fade` in
+`engine/src/main.rs`).
 
 ## The menu manager and its pages
 
@@ -102,19 +118,24 @@ open them through the menu manager's vt+0x24, and the dialog manager opens pages
 | 3 | `FUN_00090348` | sequence 8 (カスタマイズ) | not yet known |
 | 4 | `FUN_0007b04c` | sequence 6 (character select) | ID14061–14067 |
 | 5 | `FUN_0007ed00` | sequence 7 | not yet known |
-| 6, 9 | `FUN_0007f748`, `FUN_000bece0` | sequence 15 (妄想) | page 9: ID14021–14025, 14033 |
+| 6, 9 | `FUN_0007f748`, `FUN_000bece0` | sequence 15 (妄想): 9 its menu, 6 its character select (live, test 101) | page 9: ID14021–14025, 14033 |
 | 7 | `FUN_000a07cc` | sequence 10 (net lobby) | ID14127, 14129 |
-| 0xC | `FUN_000a8570` | sequence 9 (word edit) | ID14153, 14155 |
+| 8 | `FUN_000c181c` | sequence 14 (回想), sub-state 1 (0x1DA3C): its menu, 回想を見る, データ削除 and 動画ファイル変換 (live, test 101) | ID14027, 14029, 14031, 14033 |
+| 0xA | `FUN_000bd610` | sequence 15, sub-state 4 (0x1B60C), once the characters and the place are chosen: the strip of 60 scene slots, 10 shown at a time (live, test 101) | ID14035, 14037 |
+| 0xB | `FUN_000bfa60` | sequence 15, sub-state 4, together with page 0xA: the list of lines, BGM or the custom soundtrack for a scene slot | ID14153, 14155 |
+| 0xC | `FUN_000a8570` | sequence 9 (the deck editor) | ID14153, 14155 |
 | 0xE | `FUN_00090da4` | sequence 13 (エクストラ) | ID14085–14091 |
 | 0xF, 0x10, 0x12 | see [After a story battle](#after-a-story-battle) | the battle's end | |
 | 0x11 | `FUN_00084824` | sequence 20 (custom soundtrack) | not yet known |
 | 0x13, 0x14 | `FUN_000b4e28`, `FUN_000b6af0` | sequences 18, 19 (プレイレコード) | page 0x13: ID14133, 14135 |
 | 0x15 | `FUN_000b926c` | sequence 16 (相関図) | ID14115–14123 |
 
-The files are the `addiu` / `ori` immediates in the code that follows each constructor, so a file in code shared
-between pages may be listed under the wrong one (counted in the code). Pages 8 (`FUN_000c181c`, ID14027–14033), 0xA
-(`FUN_000bd610`, ID14035, 14037), 0xB (`FUN_000bfa60`) and 0x17 (`FUN_000a25f8`) have no direct opener: what opens
-them is not yet known. Earlier versions of this file put ID14087–14091 on page 3; they belong to page 0xE.
+The files are the `addiu` / `ori` immediates in the code that follows each constructor, so a file in code shared between
+pages may be listed under the wrong one (counted in the code). Earlier versions of this file put ID14087–14091 on page
+3; they belong to page 0xE.
+
+Page 0x17 (`FUN_000a25f8`) is not in the table. It darkens the screen to alpha 0xC0 and draws "PAUSE" over it, at x 240,
+y 136 in size 16. No call that opens it was found in the code, so it is probably unused (test 101).
 
 A page plays an animation of its files with `FUN_00093750(from, to, holder, anim, mode)` and steps them once an
 update with `FUN_000934b0` (read):
@@ -280,7 +301,7 @@ at 30 Hz, one update every second vblank (read).
 
 Input (`FUN_00097800`, events through `FUN_0009424c`): ← adds one to the cursor and → takes one, both wrapping (the
 items run right to left). ○ opens シングルモード (sound 1), シアター, ライブラリー, プレイレコード or オプション, or
-leaves for 通信対戦モード, カスタマイズ or しのびューアー (sound 4). In a column, ○ chooses (sound 4) and ✕ closes
+leaves for 通信対戦モード, カスタマイズ or しのビューアー (sound 4). In a column, ○ chooses (sound 4) and ✕ closes
 it (sound 2). ✕ at the items (sound 2) asks タイトルに戻ります… (group 1 text 26, はい / いいえ), and はい goes back to
 the title. Each move plays sound 0. The sounds are `es_s_sys`. The chosen item or sub-item gives a result id from the
 table at 0x179990 (parent × 6 + cursor), and the sequence maps that id to a sequence through the table at 0x175880.
@@ -313,7 +334,7 @@ What each item and sub-item leads to, with its navigator voice id ([below](#navi
 | 5 プレイレコード (0x37) | the two rows | 16 → 18, 17 → 19 |
 | 6 オプション (0x2E) | 音量, 表示, オートセーブ, データインストール, 案内役 / 壁紙 | lists inside the page (tables 0x155130, 0x155350, 0x155420, 0x1554C0, 0x155560), see [the save](#what-the-menus-read-from-the-save) |
 | | カスタムサウンドトラック | 23 → 20 |
-| 7 しのびューアー (0x31) | | 8 → 23 |
+| 7 しのビューアー (0x31) | | 8 → 23 |
 
 The main menu plays voice 3 when its intro ends (`FUN_00099338`), 0x32 when the navigator is changed in オプション
 and 0x3D on the quit dialog's はい (`FUN_0009a08c`). プレイレコード's rows play no voice. The menus change the BGM at
@@ -325,9 +346,9 @@ then `FUN_00033fbc` starts the next track) is used by the battle: N = 30 at a ba
 
 ### The "new" marks
 
-The save's flags are a bitfield at save +0x6078: flag f is bit f & 15 of word f >> 4, so 16 bits of each word are
-used (`FUN_0002eeac`). `FUN_000c6e78(f)` tests flag f and `FUN_000c6eec(f)` flag 0x1221 + f, the "new" flag. Read
-from the code, 2026-12-10:
+The flags at save +0x6078 are the save's [items](save-format.md#unlocks-and-items). They are a bitfield: flag f is bit f
+& 15 of word f >> 4, so 16 bits of each word are used (`FUN_0002eeac`). `FUN_000c6e78(f)` tests flag f, "the item is
+owned". `FUN_000c6eec(f)` tests flag 0x1221 + f, "the item is new". Read from the code, 2026-12-10:
 
 | Test | True when |
 |---|---|
@@ -337,7 +358,7 @@ from the code, 2026-12-10:
 | `FUN_0009be4c` | any of the 12 demo groups (flags at 0x179E08) has its new flag |
 
 `FUN_0009fa94` shows a mark (anims 59–77) only when `FUN_0009bfd4(anim)` is true; `FUN_0009bed8` maps the anim:
-59–65 are the marks of items 0–6 (しのびューアー has none), 66–77 the column's rows (`FUN_000a05b8`). Item 0's mark
+59–65 are the marks of items 0–6 (しのビューアー has none), 66–77 the column's rows (`FUN_000a05b8`). Item 0's mark
 shows when a story or an extra is new, item 3's for 妄想, item 4's for a demo group; the other items have none. In
 the columns: シングルモード's row 0 (a story new) and row 2 (an extra new), シアター's row 1 (妄想), ライブラリー's row
 1 (a demo group new), and with ライブラリー's list open, each group's own mark (flags at 0x179F5C). The marks play as
@@ -393,7 +414,7 @@ Logged live in test 87 (`FUN_000ca10c` and the voice it plays, `FUN_000342fc(x, 
 navigator 0, KYM): the title's opening played id 2 by the title navigator 2 (category 32, entry 2); the main menu's
 intro id 3 (category 30, entries 5 and 4 on two visits, within 3–6); ○ on シングルモード 0xC (entries 13 and 12),
 ストーリーモード 0xF (16), フリー対戦モード 0x12 (18), カスタマイズ 0x1B (27), オプション 0x2E (46) and
-しのびューアー 0x31 (49); the story list's ○ on story 0 0x66 (102). The character select's ○ played 0x47 by the
+しのビューアー 0x31 (49); the story list's ○ on story 0 0x66 (102). The character select's ○ played 0x47 by the
 chosen character: KYM (navigator 0, category 30, entry 71) and HTG (navigator 1, category 31, entry 73). Every
 voice played on stream 2. The story's start dialog and カスタマイズ's first-visit notice played no voice.
 
@@ -451,13 +472,17 @@ characters counted are those of all the dialog's texts, the message and the rows
 | The list after a won story battle, opened over the result page | 32 | 17 | 15 |
 | The list after a lost story battle, opened over the result page | 36 | 18 | 16 |
 
-The box then opened over about 6 updates. After ✕ on the quit dialog, the close began 5 updates after the press (a
-press reaches the game's pages 2 updates after it is made, test 89), and the box was gone 13 updates after the press.
-The wait is state 1 in the table above, where the page waits for its texts to be made, so it grows with the
-characters; what sets the font's pace is not yet known ([font-format.md](font-format.md)). The engine shows nothing
-on the press's update and for one update more for every 3 characters, rounded up; then it opens with tone 3
-(`menu::dialog_shows`). That formula is a fit. It is exact for the first two rows and one short for the third. For the
-two lists it is about 4 short.
+After the wait the box opened over about 6 updates. After ✕ on the quit dialog, the close began 5 updates after the
+press (a press reaches the game's pages 2 updates after it is made, test 89), and the box was gone 13 updates after the
+press.
+
+The wait is state 1 of the page (the "Open" row above), which waits for the page's texts to be made. The font draws at
+most 5 characters an update ([font-format.md](font-format.md#the-fonts-pace)). That rule gives the first three rows
+exactly. The two lists take 5 updates more than it gives; why is not yet known.
+
+The engine does not use the rule but an older fit (`menu::dialog_shows`). It shows nothing on the press's update and for
+one update more for every 3 characters, rounded up. Then the box opens with tone 3. The fit is exact for the first two
+rows and 1 update short for the third. For the two lists it is about 4 short.
 
 The voice 0x3A plays at the end of the open table for a yes/no (+0x90) whose template's voice word is set
 (`FUN_0008cff4`).
@@ -512,7 +537,7 @@ a battle, with the cursor on setup +0x1C, the story just played), shows the butt
   エクストラセレクトへ戻る, 次のストーリーへ進む, 再戦する: 0 from the story list, 1 from the extra list, 2 and 3 from
   the list after a battle), with the bar's △ 語録編集 only. A choice is written to save +0xC0 (`FUN_0002ebfc(save,
   0, deck)`, 暦's chosen deck) and the sequence goes on to 11, 13 or 21 by `DAT_00175BC8`; △ goes to sequence 9, the
-  word editor (`FUN_0001998c`, `FUN_00019c5c`; read from the code, 2026-12-10). The engine does not have it yet.
+  deck editor (`FUN_0001998c`, `FUN_00019c5c`; read from the code, 2026-12-10). The engine does not have it yet.
 
 The page (`FUN_000a5af8`, vtable 0x1960B8, 6 items) has four widgets: ID14147 (anim 0 the green background, anims 1–5
 each story's animal: crab, snail, gorilla, snake, cat), ID14149 (the ストーリー header), ID14151 (anim 0 the bottom
@@ -669,11 +694,19 @@ In order, what showed:
   the result page.
 - A lost battle: 勝者 敵 (the CPU won); Now Loading; page 0xF with 不可; no movie; ○, then the list over the result
   page.
-- After 次へ or 再戦する: the list closes (8 updates); the fade to black (6 updates); black for about 24 updates (the
-  fade back in, state 0x21, shows nothing, as state 0x12 has closed the page; table above); the save notice over
-  black, which the dialog's whitening (0xC0FFFFFF) turns grey 192; black; sequence 21 after 次へ, or the same battle
-  again after 再戦する; then a fade in from white over 15 updates (0.5 s) as the battle's opening movie starts. 再戦する played
-  the battle's opening movie again. Which call makes the 0.5 s white fade is not yet known.
+- After 次へ or 再戦する: the list closes (8 updates); the fade to black (6 updates); black for about 24 updates; the save
+  notice over black; black; then sequence 21 after 次へ, or the same battle again after 再戦する. The fade back in (state 0x21
+  in the table above) shows nothing, because state 0x12 has closed the page. The dialog's whitening (0xC0FFFFFF) turns
+  the black behind the save notice grey 192.
+- After 再戦する, the picture then clears from white over 15 updates (0.5 s), and the battle's opening movie plays again.
+  The fade is the call `FUN_00005c58(0.5, …, 0)` in the battle's phase 2, the movie
+  ([battle-flow.md](battle-flow.md#between-rounds); `FUN_00045b28` step 1, 0x45BC0). In a free battle `FUN_00042ce0`
+  makes the call. When the fade is over, the screen is set to black at once, and the movie starts with a cut. So the
+  fade is not part of the movie (read from the code, test 101; test 93's log shows the 15 updates).
+- After 次へ, the screen was full white for about 2 updates, and "Now Loading" followed (test 93's log, which ends before
+  the movie). Sequence 5 starts anew there, and its first step sets the fade's level to 0 (`FUN_000129a4`). So the 0.5 s
+  fade later starts from a clear screen and should show nothing (read from the code). The story list's はい takes the same
+  path into a battle, so it should look the same (inferred).
 - Battle 3 won: 勝者; the after-movie (2, 3, 1); the chapter's end (2, 3, 2), movie 102; Now Loading; page 0xF; Now
   Loading; page 0x10 (総合結果: the four battles' stamps 可 優 優 優 in columns A–D, and the story's 良); an item
   notice over it; page 0x12's three cards (KAREN DAZE, TSUKIHI DAYO, 次回 第貳話 まよいマイマイ); black; the main
@@ -690,9 +723,9 @@ The engine shows its own 勝利 / 敗北 instead of the result pages, and none o
   2026-12-10) and tone 0x26–0x2A). The verdict shows a stamp from ID14141: anims 0x43–0x46 are 可, 良, 優 and 秀 for
   ranks 2–5, and anim 0x47 is 不可 for a loss (drawn from the file, test 91). Of the page's fixed files, only ID14141
   has animations past 0x42: it has 85, ID14137 has 4 and ID14139 has 6 (drawn from the files, test 91). Next come
-  the coins (ID14139 anims 1–5, `FUN_000a3320`): "+0" for a loss, and "+2", "+3", "+5" or "+10" for ranks 2–5. Each
+  the doughnuts (ID14139 anims 1–5, `FUN_000a3320`): "+0" for a loss, and "+2", "+3", "+5" or "+10" for ranks 2–5. Each
   rises 27 pixels over frames 0–75, from y 257 to y 230 in the file's own coordinates (drawn from the file, test
-  91). Those coin gains are added to save +0x707C (read from the code). ○ ends the page with tone 1, or
+  91). They are added to save +0x707C (read from the code). ○ ends the page with tone 1, or
   cuts a wait short (read from the code).
 - **The rank** (`FUN_0002f3f8`): 5 in the tutorial, 1 for a loss; else time points (under 150 frames 1000, then 100
   less per 150 frames, 900 or more 0), plus bonuses for the award bits (50, 50, 300, 400, 1000, 500) and the top
@@ -724,27 +757,17 @@ first battle is battle 0. An extra battle (+0x20 set) reads its setup from the o
 
 ## What the menus read from the save
 
-The save is the 0x7084-byte block at `DAT_00176320`; `FUN_00097354` (after a battle) and the title's new game
-(`FUN_0001f1b4`) write it whole through the save object `DAT_00168268`, and the title's つづきから reads it
-(`FUN_0001f3bc`). `SDGAME.BIN` on the memory stick is encrypted and not decoded here. Offsets the menus read (read
-from the code, 2026-12-10; defaults from `FUN_0002e944`, the new game's):
+The save is the 0x7084-byte block that `DAT_00176320` points to. [save-format.md](save-format.md) lists all its known
+fields, with their values in a new game (`FUN_0002e944`). The menus read these:
 
-| Offset | What | New game |
-|---|---|---|
-| +0x8 | tutorial done (sequence 24 skipped) | 0 |
-| +0x18 | a count; navigator voice 3 plays entry 8 when it is a multiple of 100 | 0 |
-| +0x20 + 4n | story n's progress | 0 |
-| +0x38 + 4n | story n's best rank (the story list's stamps) | 0 |
-| +0xC0 + 0x16C · c | character c's chosen deck (0–2; 暦 is c = 0), followed at +4 by 3 decks of 30 s32 cards (0x78 bytes each; `FUN_0002ec48`, `FUN_0002ed18`, [battle-flow.md](battle-flow.md#decks)) | 0, new-game decks |
-| +0x11D0, +0x11D4, +0x11D8 | SE, BGM and voice volume (/ 100) | 100 each |
-| +0x11DC, +0x11E0 | 字幕 and the gauges shown | 1, 1 |
-| +0x11E4 | オートセーブ | 1 |
-| +0x11E8 | データインストール in use | 0 |
-| +0x11EC | navigator (0–11, 12 おまかせ) | 0 |
-| +0x11F0 | wallpaper (0–11, 12 none) | 12 |
-| +0x11F4, +0x11F8 | custom soundtrack on, and its 37 words | 0 |
-| +0x6078 | the flags, 1,024 words of 16 bits ([the "new" marks](#the-new-marks)) | 0 |
-| +0x7078, +0x707C, +0x7080 | +0x707C gets the result page's 2 / 3 / 5 / 10 coins (page 0xF) | 0 |
+- the tutorial-done flag (+0x8);
+- the main menu's count (+0x18): navigator voice 3 plays entry 8 when it is a multiple of 100;
+- each story's progress and best rank (+0x20, +0x38);
+- the decks (+0xC0);
+- the options (+0x11D0 to +0x11F8);
+- the items and their ["new" marks](#the-new-marks) (+0x6078);
+- the doughnuts (+0x707C);
+- the play record (+0x128C), on プレイレコード's pages.
 
 The engine does not read or write saves yet.
 
@@ -766,24 +789,29 @@ the game loads the save first, and the engine has no saves). Left alone, the tit
 starts again with its movie ([above](#the-title-page-1)). On the logo page Enter or Z goes to the next logo.
 
 The main menu (`menu::MainMenu`) plays the game's tables from the EBOOT: ←/→ choose, Z is ○, V is ✕, Esc ends the
-program. シングルモード opens its column; ストーリーモード opens the story list, and フリー対戦モード goes to the engine's
-start screen (port-only: character select is not there yet). The other items are refused (`not in the engine yet` is
-printed). ✕ at the items asks タイトルに戻ります… in the yes/no dialog, and はい goes back to the title. The story
-list: ←/→ choose, Z is ○, V is ✕, X is △ (refused: 暦語録選択 is not there yet). ○ asks "…を開始します。
-よろしいですか？", and はい plays the story's first battle (`--battle n:0`; the game runs sequence 21 there). Once a
-story's match is over, Z opens the list after a story battle over its last frame (`After`, `menu::Dialog::list`,
-[above](#after-a-story-battle)): ↑/↓ choose, Z is ○, V is ✕ (on the first two rows the list opens again on row 0,
-on the last two it asks as ○ does). 次へ plays the story's next battle (`--battle n:b+1`) and 再戦する the same battle
-again; 語録選択して… does the same (port-only: the deck editor is not there yet). The last two rows ask first, then open the
-story list on that story or the main menu. After a win in the tutorial or in a chapter's battle 3 (its last), the game
-shows no list: it shows its result pages, then the main menu (`FUN_00047df8`, read from the code; seen after chapter
-1's battle 3 in test 93). Since test 93 the engine shows no list there either: after Z on its 勝利 and any after-movies,
-it fades to black over 6 updates and opens the main menu (`After::new` in `engine/src/main.rs`). Esc during a story's
-match goes back to the story list (port-only). The engine's 勝利 / 敗北 stands in for the game's result screens. Before
-the next screen opens, the list fades to black over 6 updates, as `FUN_00097270(0.2, 1)` does, and then shows the
-fully black frame for one update, as the game did in test 93; the fade with no list does the same. The engine does not
-yet do the game's fade back in, save and second fade (states 0x21–0x23), nor the 0.5 s fade from white into the next
-battle's movie.
+program. シングルモード opens its column. ストーリーモード opens the story list, and フリー対戦モード goes to the engine's start screen
+(port-only: character select is not there yet). The other items are refused (`not in the engine yet` is printed). ✕ at
+the items asks タイトルに戻ります… in the yes/no dialog, and はい goes back to the title.
+
+The story list: ←/→ choose, Z is ○, V is ✕, X is △ (refused: 暦語録選択 is not there yet). ○ asks "…を開始します。よろしいですか？", and はい
+plays the story's first battle (`--battle n:0`; the game runs sequence 21 there).
+
+Once a story's match is over, Z opens the list after a story battle over its last frame (`After`, `menu::Dialog::list`,
+[above](#after-a-story-battle)): ↑/↓ choose, Z is ○, V is ✕ (on the first two rows the list opens again on row 0, on the
+last two it asks as ○ does). 次へ plays the story's next battle (`--battle n:b+1`) and 再戦する the same battle again. 語録選択して…
+does the same (port-only: the deck editor is not there yet). The last two rows ask first, then open the story list on
+that story or the main menu. Esc during a story's match goes back to the story list (port-only). The engine's 勝利 / 敗北
+stands in for the game's result screens.
+
+After a win in the tutorial or in a chapter's battle 3 (its last), the game shows no list: it shows its result pages,
+then the main menu (`FUN_00047df8`, read from the code; seen after chapter 1's battle 3 in test 93). Since test 93 the
+engine shows no list there either: after Z on its 勝利 and any after-movies, it fades to black over 6 updates and opens
+the main menu (`After::new` in `engine/src/main.rs`).
+
+Before the next screen opens, the list fades to black over 6 updates, as `FUN_00097270(0.2, 1)` does. It then shows the
+fully black frame for one update, as the game did in test 93. The fade with no list does the same. The engine does not
+yet do the game's fade back in, save and second fade (states 0x21–0x23), nor the white before the next battle (0.5 s
+after 再戦する, about 2 updates after 次へ).
 
 Between the menus the window fades as the game does, without the game's "Now Loading" and its black holds (test 93,
 [Sequences](#sequences); `Fade` and `App::faded` in `engine/src/main.rs`). The title, the main menu and the story list
