@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Decompile every entry of a function-pointer table (e.g. the scene opcode handlers),
 // creating functions at targets Ghidra did not recognise. One block per table index.
 // Usage (headless postScript): DecompHandlers.java <out.c> <table address hex> <count>

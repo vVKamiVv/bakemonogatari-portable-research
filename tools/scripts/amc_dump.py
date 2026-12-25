@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Print the shots of an #AMC camera file, or one shot's camera at a frame.
 
   amc_dump.py CAMERA.amc                list shots (length, keys per track)

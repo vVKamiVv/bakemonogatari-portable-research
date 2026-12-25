@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """List the animations of an #AMA sprite file, or render one animation frame to a PNG.
 
   ama_dump.py FILE.ama                       node tree, segment lengths, textures used per animation

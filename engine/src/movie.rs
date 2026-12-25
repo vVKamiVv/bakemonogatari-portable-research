@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The story's movies: `.pmf` files in `exrom.cpk`. A PSMF file is a header ("PSMF", the stream's offset and size as
 //! big-endian u32 at +8 and +0xC), then an MPEG-2 program stream whose one video stream (0xE0) is H.264; its sound is
 //! the `.adx` beside it (docs/menus.md#story-movies). Decoded with OpenH264.

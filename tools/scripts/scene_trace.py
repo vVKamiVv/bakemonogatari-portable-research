@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Log (and optionally change or swap) scene commands as the running game executes them (PPSSPP debugger).
 
   scene_trace.py PORT OPS [--seconds S] [--log FILE.jsonl] [--set OP[@START]:ARG=VALUE ...]

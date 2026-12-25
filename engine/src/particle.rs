@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Particle effects: `.ame` files (docs/particles.md) simulated and turned into world-space triangles. The game
 //! updates an effect in FUN_000dc424 and draws it in FUN_000d9908.
 //! shortcut: what none of the 12 files uses is left out: drawable type 0x204, modifiers other than 0x301 and 0x305

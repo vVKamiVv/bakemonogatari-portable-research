@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Scene viewer: a battle stage, characters playing motions, and the camera, drawn with the game's own data.
 //! Set a view up by hand, or play one of the game's scenes with --scene.
 //!

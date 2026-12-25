@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Start the packaged program as a double-click does, without touching the user's desktop: no options, the
 program's folder as the current folder, an environment rebuilt from the registry as Explorer's is (not this
 shell's), a console of its own (without a window: see CreateProcessW), the window shown normally. Unlike a double-click, it runs on a desktop of its own

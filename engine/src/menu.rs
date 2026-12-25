@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The game's menu pages. The menu manager (`FUN_00094bb8`) opens numbered pages (`FUN_00097c50`); a page plays
 //! animations of its sprite files with `FUN_00093750` and steps them once a frame with `FUN_000934b0`. So far the
 //! title page (page 1, `FUN_000a720c`, sprite file ID14157), opened by the title sequence (sequence 3,

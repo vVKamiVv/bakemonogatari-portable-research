@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The battle screen (docs/battle-screen.md): the bar, both gauges, the bar-tip icon and side 0's hand, as sprite
 //! animations of the game's own HUD files at the frames the HUD widgets set. Side 0 is the player's side.
 //! The name plates never show in the game (FUN_000698c0 hides them) and rock-paper-scissors belongs to free battles,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Scene interpreter: plays one scene of a `SCENE_<CHR>.amb` file frame by frame, as the game's executor
 //! FUN_0004f674 does (docs/scene-opcodes.md). It runs the commands that place and animate the characters,
 //! move the camera, switch stage presets and faces, and lip-sync side 0's voice. What needs a character's bones, the

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Dump the GTOC (group table) of a CRI CPK as JSON: groups, file links, attrs.
 
 Usage: python gtoc_dump.py rom.cpk out.json

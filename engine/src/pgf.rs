@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! PSP PGF fonts (docs/font-format.md): the game's text font `rom/font/ESC_HGPMB.pgf`. A header, metric tables,
 //! a bit-packed character map and glyph pointers, then each glyph's metrics and its 4-bit bitmap, run-length coded.
 

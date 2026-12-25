@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The result pages after a story match (the battle's phase 7, state table 0x1923D0): the match's own (page 0xF,
 //! `FUN_000a2bac`), a won story's total (page 0x10, `FUN_000a3728`) and what comes next (page 0x12,
 //! `FUN_000a1f20`). Read from the code.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Map file IDs to original paths.
 
 The game's name-list files (u32 count, then u32 len + path) run parallel to

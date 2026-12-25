@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Print the running scene player's state and both characters' motion state (PPSSPP debugger).
 
   scene_state.py PORT [N [INTERVAL]]     read N times, INTERVAL seconds apart

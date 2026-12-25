@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Readers for the game's files. Formats: docs/model-format.md, motion-format.md, camera-format.md,
 //! stage-format.md. Python reference decoders: tools/scripts/amo_export.py, amc_dump.py, stage_dump.py.
 use glam::{Mat3, Mat4, Quat, Vec3};

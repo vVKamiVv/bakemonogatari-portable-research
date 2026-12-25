@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Print the scenes of SCENE_<chr>.amb files as readable command lists.
 
 Scene = u32 count + count x 0x30-byte commands:

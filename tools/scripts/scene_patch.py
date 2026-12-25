@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Change one argument of matching scene commands, in place (same file size).
 
 Usage: python scene_patch.py <in.amb> <out.amb> --op 0x27 --arg 0 --value 90 [--scene N] [--cmd K]

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Print a stage's database files: parts, preset ranges, cameras, scene presets and the 40 layouts.
 
   stage_dump.py ROM_DIR [STAGE ...]      (STAGE = number 0-15 or name such as CLS; default: all)

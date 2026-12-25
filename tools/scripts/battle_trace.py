@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Log a running battle: which talk line goes into which scene slot, which slot plays, and the players' state.
 
 Usage: battle_trace.py [--port 51171] [--seconds 120] [--press circle | --auto] [--every 2.5] [--no-tutorial] [--draws]

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """List the sub-entries of #AMB container files.
 
 Layout (observed): 0x00 "#AMB", 0x04 u32 0x20, 0x0C u32 version(3),

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Scene sprites: `#AMA` animations sampled into screen quads (docs/sprite-format.md). Python reference:
 //! tools/scripts/ama_dump.py. The game's sampler and drawing: FUN_000f5c28, FUN_000f3588, FUN_000f6ba0,
 //! FUN_000f7c34, FUN_000f74a0.

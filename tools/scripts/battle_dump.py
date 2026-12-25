@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Print the game's battle setups and the decks they deal from (docs/battle-flow.md).
 
 Usage: battle_dump.py BAKEDATA [CH:BT | other:N]

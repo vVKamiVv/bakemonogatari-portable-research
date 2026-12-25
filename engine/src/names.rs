@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The files' original paths, matched as `tools/scripts/name_map.py` does ([file-system.md](../../docs/file-system.md)):
 //! the game's name-list files (u32 count, then u32 length + path) run parallel to u32 ID arrays in the decrypted
 //! EBOOT. A list's array is the run of words where every ID's file type agrees with its path's extension and a

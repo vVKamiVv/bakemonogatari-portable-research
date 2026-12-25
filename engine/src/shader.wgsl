@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Vertex colour x texture, optional alpha test and linear fog (material flags, docs/model-format.md).
 // Lighting is done on the CPU (the vertex colour); the characters' shade map is the second pass here.
 struct Globals {

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Write the notices of the Rust crates built into kamimashita_engine.exe (Windows): each crate's name, version,
 license and authors, then the text of its license files (LICENSE*, COPYING*, NOTICE*, as the crate ships them).
 Crates reached only as build or dev dependencies, and proc-macros, are left out: they are not in the program.

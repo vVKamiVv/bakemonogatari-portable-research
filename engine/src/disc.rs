@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The game read straight from the user's ISO: the ISO 9660 file system, the CRI CPK archive `rom/rom.cpk` (its
 //! `@UTF` tables, ITOC and GTOC) and CRILAYLA-compressed files ([file-system.md](../../docs/file-system.md)).
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Export an #AMO model (and its #AMT textures) to OBJ + MTL + PNG, in its bind pose or posed by a motion.
 
   amo_export.py MODEL OUT_DIR [--amt TEXTURES] [--entry N] [--motion AMM [--frame F]]

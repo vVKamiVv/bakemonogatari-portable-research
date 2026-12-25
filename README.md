@@ -1,7 +1,7 @@
-# Bakemonogatari Portable — engine research
+# Kamimashita Engine
 
-Notes and tools for understanding how the PSP game *Bakemonogatari Portable* (2012) works. The long-term goal is a
-new engine, the **Kamimashita Engine**, that plays the game directly on a PC, without an emulator.
+A new engine for the PSP game *Bakemonogatari Portable* (2012). The long-term goal is to play the game directly on a PC,
+without an emulator. The notes and tools for understanding how the game works are here too.
 
 > **Work in progress.** This is research, not a finished port, and there is no download yet. The engine can already
 > play the story's battles in a window, with sound. It opens on the game's own title, main menu and story list. A
@@ -142,7 +142,7 @@ folder first. Otherwise Ghidra stops with "The data file must be inside the data
 
 ## License
 
-The code and documentation here are under the [MIT License](LICENSE). *Bakemonogatari Portable* and
+The code and documentation here are under the [Mozilla Public License 2.0](LICENSE). *Bakemonogatari Portable* and
 its data belong to their owners and are not part of this repository.
 
 The engine's Rust dependencies are under their own licenses (`engine/Cargo.toml`). The movies are decoded with the

@@ -15,8 +15,8 @@
   "approach": "Engine reimplementation in Rust, written from the decompiled EBOOT and checked live in PPSSPP; reads the game's files from the user's ISO",
   "maintainers": [{ "name": "vVKamiVv", "link": "https://github.com/vVKamiVv" }],
   "links": [
-    { "label": "Engine", "url": "https://github.com/vVKamiVv/bakemonogatari-portable-research/blob/main/docs/engine.md" },
-    { "label": "Release plan", "url": "https://github.com/vVKamiVv/bakemonogatari-portable-research/blob/main/docs/release.md" }
+    { "label": "Engine", "url": "https://github.com/vVKamiVv/kamimashita-engine/blob/main/docs/engine.md" },
+    { "label": "Release plan", "url": "https://github.com/vVKamiVv/kamimashita-engine/blob/main/docs/release.md" }
   ],
   "notes": "Research, not a playable port yet. The engine renders the game's battle scenes with their sound and plays a battle in a window, from the game's title, main menu and story list, with the game's movies around story battles. The EBOOT.BIN it needs is the decrypted one PPSSPP dumps."
 }

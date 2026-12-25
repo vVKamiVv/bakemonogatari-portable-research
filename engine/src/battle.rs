@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Battle rules (docs/battle-flow.md#the-rules): type matchups, the bar, the gauges and winning.
 //! Pure state, no I/O. The tutorial's ±999 stop is not modelled.
 

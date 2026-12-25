@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Decompile every function to <outdir>/all.c and map EBOOT file offsets to addresses.
 // Usage (headless postScript): DumpAll.java <outdir> [hex file offsets...]
 //@category Bake

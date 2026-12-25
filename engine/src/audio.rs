@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Sound: CRI ADX streams (voices, BGM, stage ambience), the sound-effect banks (`es_s_<bank>.phd` + `.pbd`,
 //! PS-ADPCM samples), a mixer and a WAV writer (docs/audio-format.md).
 

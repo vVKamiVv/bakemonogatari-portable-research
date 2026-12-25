@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Hardlink extracted CPK files into sorted/<group>/<type>/ using only data-backed facts.
 
 - group: the CPK's own GTOC group (Fdata.Child is a row in the ID-sorted ITOC).

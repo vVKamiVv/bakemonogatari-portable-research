@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Build the Windows download of the Kamimashita Engine: dist/kamimashita-engine-<version>-windows.zip holding
 kamimashita_engine.exe (built here with cargo, release), README.txt (engine/README.txt), LICENSE and
 LICENSE-OpenH264.txt (the notice of the movie decoder built into the program) and THIRD-PARTY.txt (the other

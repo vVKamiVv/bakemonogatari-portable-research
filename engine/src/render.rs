@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! wgpu renderer: world-space triangle lists with a texture and material flags (docs/model-format.md), drawn
 //! into an offscreen RGBA8 target (read back to PNG) or a window surface. Colours stay linear like the PSP's.
 use crate::formats::Vertex;
