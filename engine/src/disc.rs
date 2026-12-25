@@ -20,6 +20,10 @@ impl Iso {
 
     pub fn read(&self, at: u64, len: usize) -> std::io::Result<Vec<u8>> {
         let mut f = self.0.lock().unwrap();
+        // Sizes come from the file itself, so a broken ISO could ask for gigabytes: refuse before reserving them.
+        if at.saturating_add(len as u64) > f.metadata()?.len() {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
         f.seek(SeekFrom::Start(at))?;
         let mut b = vec![0; len];
         f.read_exact(&mut b)?;
@@ -368,6 +372,14 @@ pub fn ext(id: u32, head: &[u8]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_past_the_end_reserves_nothing() {
+        let file = Iso::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
+        assert_eq!(file.read(0, 9).unwrap(), b"[package]");
+        assert!(file.read(0, usize::MAX).is_err());
+        assert!(file.read(u64::MAX, 1).is_err());
+    }
 
     /// A @UTF table with a column of one value for all rows and a signed per-row column.
     #[test]
