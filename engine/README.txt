@@ -8,17 +8,9 @@ it reads your own copy of the game.
 What you need
 -------------
 
-1. Your ISO of the game (NPJH50605).
+1. The ISO of your own copy of the game (NPJH50605). An ISO is a copy of the whole disc in one file.
 
-2. The game's decrypted EBOOT. PPSSPP writes it for you:
-   - Open PPSSPP's settings file, memstick/PSP/SYSTEM/ppsspp.ini (or Documents/PPSSPP/PSP/SYSTEM/ppsspp.ini),
-     and in its [General] section set
-         DumpFileTypes = 1
-   - Start the game once in PPSSPP and close it. PPSSPP writes
-         memstick/PSP/SYSTEM/DUMP/NPJH50605_EBOOT.BIN
-   - Set DumpFileTypes back to 0 if you like.
-
-3. Put the ISO (any name ending in .iso) and NPJH50605_EBOOT.BIN in the folder of kamimashita_engine.exe.
+2. Put the ISO (any name ending in .iso) in the folder that holds kamimashita_engine.exe. You need no other file.
 
 
 Playing

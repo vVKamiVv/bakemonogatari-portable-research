@@ -7,31 +7,31 @@ screen from the game's own files. It can also play single scenes (`SCENE_<CHR>.a
 movies' H.264 with the `openh264` crate (0.9.10, BSD-2-Clause), which builds Cisco's OpenH264 from source into the
 program. H.264 may be covered by patents in some countries.
 
-It reads the game straight from the ISO and the decrypted EBOOT PPSSPP dumps
-([release.md](release.md#the-decrypted-eboot)); nothing has to be extracted first. With both beside the program (any
-`.iso` and `NPJH50605_EBOOT.BIN`) no option is needed, and the program opens the game's title (`--menu`); the examples
-below name them.
+It reads the game straight from the ISO, a copy of the whole game disc in one file; nothing has to be extracted first.
+It also decrypts the ISO's EBOOT, the game's program file, itself ([release.md](release.md#the-eboot)). With an `.iso`
+beside the program no option is needed, and the program opens the game's title (`--menu`). The examples below name the
+ISO.
 
 Play Hanekawa's tutorial line (talk line 49: scene 52 with its lip-sync; Hanekawa is side 0 with role 1, as in
 the game) and write every frame:
 
 ```
 cd engine
-cargo run --release -- --iso bake.iso --eboot NPJH50605_EBOOT.BIN --stage CLS \
+cargo run --release -- --iso bake.iso --stage CLS \
     --char TUB --char KYM --line TUB:49 --role 1 --out frames
 ```
 
 Or set a view up by hand:
 
 ```
-cargo run --release -- --iso bake.iso --eboot NPJH50605_EBOOT.BIN --stage CLS --preset 14 \
+cargo run --release -- --iso bake.iso --stage CLS --preset 14 \
     --char TUB:TUB_KIH_04_SML_000_2 --char KYM:KYM_KIH_00_NML_000 --camera TUB_EX:3 --frames 60 --out frames
 ```
 
 | Option | Meaning |
 |---|---|
-| `--iso FILE` | the game's ISO: `rom/rom.cpk` (the files, read through its TOC and ITOC, CRILAYLA undone; `disc.rs`), `rom/exrom.cpk` (the story's movies and their sound, read through its ITOC) and the font. Default: the first `.iso` beside the program, else in the current folder |
-| `--eboot FILE` | the decrypted EBOOT: PPSSPP's dump `NPJH50605_EBOOT.BIN` or the patch tool's `EBOOT_dec.BIN` (the file registry and tables, and the ID arrays the files' names are matched to at start, as `name_map.py` does, in about a second; `names.rs`). Default: `NPJH50605_EBOOT.BIN` beside the program, else in the current folder |
+| `--iso FILE` | the game's ISO. The engine reads `rom/rom.cpk` (the files, read through its TOC and ITOC, CRILAYLA undone; `disc.rs`), `rom/exrom.cpk` (the story's movies and their sound, read through its ITOC), the font and the EBOOT, which it decrypts (`eboot.rs`). The EBOOT holds the file registry, the tables and the ID arrays. At start the files' names are matched to these arrays, as `name_map.py` does, in about a second (`names.rs`). Default: the first `.iso` beside the program, else in the current folder |
+| `--eboot FILE` | for research, not needed to play: a file to use in place of the ISO's EBOOT. It can be encrypted, as on the disc, or decrypted (PPSSPP's dump `NPJH50605_EBOOT.BIN` or the patch tool's `EBOOT_dec.BIN`) |
 | `--stage S` | stage number or name (NSP, CLS, …; [stage-format.md](stage-format.md)) |
 | `--preset N` | scene preset: layout, clear colour, fog and, without `--camera`, the stage camera |
 | `--layout N` | use another layout than the preset's |
@@ -68,6 +68,9 @@ options. `tools/scripts/start_test.py` reads it to start the program as a double
   GTOC; for `exrom.cpk`, which has no TOC, the ITOC's `DataL` / `DataH` sizes) and CRILAYLA
   ([file-system.md](file-system.md)); `src/names.rs` matches the files' names from the EBOOT's
   ID arrays as `tools/scripts/name_map.py` does. `Data` keeps each file it has read, decompressed.
+- `src/eboot.rs`: decrypts the ISO's EBOOT in memory. It refuses a file that is not a PSP program file, one with another
+  tag (the header's number for the keys it needs), one cut short and one with a damaged header
+  ([release.md](release.md#the-eboot)).
 - `src/formats.rs`: readers for `#AMB`, `#AMO` (nodes, meshes, skin), `#AMT`, `#AMM`, `#AMC`, `#BSK`, the
   stage and database tables (`scene_table` takes each row's scene for a stage; `placement_matrix` places a stage part,
   in the world or attached to the camera; `StagePart::frame` gives its motion's frame), and the EBOOT's file registry.
@@ -241,6 +244,9 @@ options. `tools/scripts/start_test.py` reads it to start the program as a double
 **Damaged files.** A few limits, all port-only, keep a damaged file from filling the memory or running without end. The
 game's own files stay below them (counted in the files, test 99):
 
+- The engine refuses a read past the ISO's end before it reserves any memory for it (`Iso::read`; unit test
+  `a_read_past_the_end_reserves_nothing`). With only the first 1 MB or 50 MB of the ISO, the engine stops at start with
+  the message "the ISO is damaged or incomplete; dump the disc again" (2026-12-25).
 - A scene lasts at most 18,000 frames, 10 minutes (`LONGEST` in `scene.rs`). The longest voice or music file lasts
   10,138 frames.
 - A window that was not drawn for a long time, for example while the PC slept, skips most of the frames it missed once
@@ -263,7 +269,7 @@ game's own files stay below them (counted in the files, test 99):
   most 90 nodes, and 8 segments in their first 400 frames.
 - The particles' limits are in [particles.md](particles.md#in-the-engine).
 
-`cargo test --release` passes 94 unit tests and leaves out 1 (`disc_matches_extraction`, which needs the game's files;
+`cargo test --release` passes 96 unit tests and leaves out 1 (`disc_matches_extraction`, which needs the game's files;
 2026-12-25).
 
 ### Scene commands

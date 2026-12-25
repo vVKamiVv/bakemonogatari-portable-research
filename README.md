@@ -11,17 +11,18 @@ without an emulator. The notes and tools for understanding how the game works ar
 > other menus. What the first release has to do: [docs/release.md](docs/release.md). What works so far:
 > [Status](#status).
 
-**No game data is in this repository.** You need your own dump of the game. The engine needs two files: the game's
-ISO, and a decrypted copy of the EBOOT, the game's program file. PPSSPP, a PSP emulator, can write that copy
-([how](docs/release.md#the-decrypted-eboot)). The scripts here need your own copy of the game too.
+**No game data is in this repository.** You need your own copy of the game as an ISO, one file that holds the whole
+game disc. The engine needs no other file. At every start it reads the game from the ISO and decrypts the EBOOT, the
+game's program file, by itself ([how](docs/release.md#the-eboot)). So far this has been tested with one ISO, of the
+release NPJH50605. The research scripts here need your own copy of the game too.
 
 ## Status
 
 "Decoded" means that it is known how the game stores or does something. An "update" is one step of the game, 1/30 of a
 second. A "level" is one step of a colour's brightness, from 0 to 255. "Compared" means compared with the game running
-in PPSSPP. Nothing has been compared with the game on a real PSP yet. Two small details of the engine follow
-measurements that others made on a real PSP and published. One is how the numbers in a sound effect are rounded. The
-other is how far past the screen's edge a triangle of the picture may reach before the PSP leaves it out.
+in PPSSPP, a PSP emulator. Nothing has been compared with the game on a real PSP yet. Two small details of the engine
+follow measurements that others made on a real PSP and published. One is how the numbers in a sound effect are rounded.
+The other is how far past the screen's edge a triangle of the picture may reach before the PSP leaves it out.
 
 | Area | State |
 |---|---|
@@ -33,7 +34,7 @@ other is how far past the screen's edge a triangle of the picture may reach befo
 | Stages (`STAGE_*.amb` + `stage_*.bin`) | Decoded: the 16 stages, their parts, and how a scene sets the view and the fog ([stage-format.md](docs/stage-format.md)). The engine plays the parts' animations with their sounds. It scrolls textures, such as a moving sky. It also turns the stage where a scene asks for it, and turns some parts to face the camera. Scenes on seven of the stages were compared with the game, and the engine's picture is close to it ([testing.md](docs/testing.md#scenes-compared-in-test-100)). The scrolling, the turning and two of the animations, a swing and a moving street, were compared there too. The other nine stages and the animations' sounds have not been compared. Two differences are known, both on the stage with the street (CTY): the street can stand at another point than in the game, and the windows of far houses are whole where the game shows them hatched ([stage-format.md](docs/stage-format.md#checked-in-the-running-game)) |
 | Models (`#AMO`) and textures (`#AMT`) | Decoded: shapes, materials, textures, and the faces and hands that can be swapped ([model-format.md](docs/model-format.md)). Exported characters and the classroom look as they do in the game. Some surfaces show from the front only. The engine hides their backs as the game does; the effect of this alone was compared on the classroom stage only |
 | Motions and CPU skinning | Decoded: how a character's bones move, and how the body follows them. With the game paused, all 4,049 points of Hanekawa's body matched the game's to within 0.000005 ([motion-format.md](docs/motion-format.md#checked)). A few motions also play a sound or swap a part of the model; the engine does not do this yet |
-| Kamimashita Engine (`engine/`) | The new engine, written in Rust ([engine.md](docs/engine.md)). It draws the stages, the moving characters, the scenes' cameras, 2D pictures, particle effects and the battle screen. It plays battles in a window, from the game's title, main menu and story list. In a match, ←/→ move over the hand's cards; Z plays a card, X starts a combo and C starts a special. More keys answer the button prompts ([all keys](engine/README.txt)). In battles and menus, a key acts 2/30 s after it is pressed, as in the game. The engine can also write a battle, a single scene, a movie or the menus to image files, with a sound file for all but the menus. For testing, it can play a match or the menus from a list of button presses and save one picture for each update. The same list then gives the same pictures every time. Limits keep a damaged game file from filling the memory or running without end. Whole matches ran in the window with key presses sent by a script. One won match was also played from a list of button presses, on to its result page. 94 unit tests (small automatic checks of the code) pass ([testing.md](docs/testing.md)) |
+| Kamimashita Engine (`engine/`) | The new engine, written in Rust ([engine.md](docs/engine.md)). It draws the stages, the moving characters, the scenes' cameras, 2D pictures, particle effects and the battle screen. It plays battles in a window, from the game's title, main menu and story list. In a match, ←/→ move over the hand's cards; Z plays a card, X starts a combo and C starts a special. More keys answer the button prompts ([all keys](engine/README.txt)). In battles and menus, a key acts 2/30 s after it is pressed, as in the game. The engine can also write a battle, a single scene, a movie or the menus to image files, with a sound file for all but the menus. For testing, it can play a match or the menus from a list of button presses and save one picture for each update. The same list then gives the same pictures every time. Limits keep a damaged game file from filling the memory or running without end. Whole matches ran in the window with key presses sent by a script. One won match was also played from a list of button presses, on to its result page. 96 unit tests (small automatic checks of the code) pass ([engine.md](docs/engine.md#structure)) |
 | Scene interpreter (`engine/src/scene.rs`) | Plays all 35 commands that the game's scenes use: where the characters stand and look, how they move, what the camera shows and which sounds play. The pictures of 46 scenes were compared with the game, about 25 to 30 for each scene, without the battle screen. In 45 of the scenes, a typical picture is 1 to 6 levels off on average. In the other one it is 8, because its streaks of light appear at random places ([testing.md](docs/testing.md#scenes-compared-in-test-100)). A new scene starts as in the game: both characters stand in their usual places, and a character without a new motion keeps its last pose. In a battle the engine follows the game's own timing ([engine.md](docs/engine.md#a-matchs-timing)). A scene lasts until its voices or its movie are over, or for a set length. Then comes the game's wait, for example 3 updates before the next line of the same turn. The picture keeps moving during the wait. Of 12 lines compared with a log of the game, 10 ended on the same update as in the game and 2 ended one update early. Some scenes pick a motion, a shot or a view of the stage at random. The engine uses its own random numbers for this, so its pick can differ from the game's |
 | Character lighting | Decoded and in the engine: the colour that a stage's light gives the characters, the light along their edges, and the shadow that their hair throws on the face ([lighting.md](docs/lighting.md)). Hanekawa's colours match the game within a few levels. In the 46 compared scenes, on seven of the 16 stages, the characters look close to the game's. One difference is known: in one scene, the hair's shadow on Araragi's face is a little smaller and smoother than in the game. The cause is not yet known ([lighting.md](docs/lighting.md#hair-shadows)) |
 | Cameras (`.amc`) | Decoded: where the camera stands and looks, its tilt and its zoom. In parts of three scenes, the engine's camera was compared with the one logged in the game. It matched to within 0.0008 on every update compared ([camera-format.md](docs/camera-format.md#the-view)). Cameras placed on a character's bone, for a close-up of an eye for example, are in the engine too. In five scenes such a camera was compared at the moment it starts, and it matched to within 0.0001. In a sixth scene the camera moves to the bone and then follows it; there it matched to within 0.004 ([scene-opcodes.md](docs/scene-opcodes.md#camera)) |
@@ -84,8 +85,8 @@ other is how far past the screen's edge a triangle of the picture may reach befo
   game.
 - [docs/open-checks.md](docs/open-checks.md): the full list of what is not yet checked, how to check each item, and the
   open research questions.
-- [docs/release.md](docs/release.md): the first playable release: its scope, the files it needs (the ISO and PPSSPP's
-  decrypted EBOOT dump) and its status.
+- [docs/release.md](docs/release.md): the first playable release: its scope, the one file it needs
+  (the game's ISO) and its status.
 
 ## Tools
 
@@ -115,8 +116,8 @@ other is how far past the screen's edge a triangle of the picture may reach befo
 
 ## Reproducing
 
-The engine does not need these steps: it reads the ISO and the decrypted EBOOT directly. How to build it with Rust and
-run it is in [docs/engine.md](docs/engine.md), and its keys are in [engine/README.txt](engine/README.txt).
+The engine does not need these steps: it reads the ISO directly. How to build it with Rust and run it is in
+[docs/engine.md](docs/engine.md), and its keys are in [engine/README.txt](engine/README.txt).
 
 The steps below are for the research scripts. They take the game's files out of the ISO and sort them into folders by
 their original names.

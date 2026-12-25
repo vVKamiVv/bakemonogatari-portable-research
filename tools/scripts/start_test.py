@@ -6,7 +6,7 @@ shell's), a console of its own (without a window: see CreateProcessW), the windo
 desktop; a thread left on the user's desktop stops the engine if the foreground window there changes to one of
 its windows or a console or terminal. Done when the engine writes "first frame" to the KAMIMASHITA_STATUS file;
 then Esc ends it.
-usage: python tools/scripts/start_test.py EXE OUT   (EXE: the unzipped program, the game files beside it)"""
+usage: python tools/scripts/start_test.py EXE OUT   (EXE: the unzipped program, the ISO beside it)"""
 import atexit, ctypes, ctypes.wintypes as W, os, sys, threading, time, winreg
 from PIL import Image
 

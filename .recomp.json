@@ -18,5 +18,5 @@
     { "label": "Engine", "url": "https://github.com/vVKamiVv/kamimashita-engine/blob/main/docs/engine.md" },
     { "label": "Release plan", "url": "https://github.com/vVKamiVv/kamimashita-engine/blob/main/docs/release.md" }
   ],
-  "notes": "Research, not a playable port yet. The engine renders the game's battle scenes with their sound and plays a battle in a window, from the game's title, main menu and story list, with the game's movies around story battles. The EBOOT.BIN it needs is the decrypted one PPSSPP dumps."
+  "notes": "Research, not a playable port yet. The engine renders the game's battle scenes with their sound and plays a battle in a window, from the game's title, main menu and story list, with the game's movies around story battles. It needs only the game's ISO, and decrypts the EBOOT.BIN in it itself."
 }

@@ -8,10 +8,10 @@
 //!               [--frames N] [--start F] [--out DIR] [--scale S] [--window]
 //!               [--layout N] [--eye x,y,z --target x,y,z --fov RAD]   (override the preset / camera)
 //!
-//! --iso is the game's ISO and --eboot its decrypted EBOOT (PPSSPP's dump NPJH50605_EBOOT.BIN, or the patch tool's
-//! EBOOT_dec.BIN); by default, the first .iso and NPJH50605_EBOOT.BIN found beside the program, else in the
-//! current folder (docs/release.md). Characters default to the battle formation (x = -5 and +5,
-//! turned 45 degrees towards each other, as read from the running game) playing their standing motion.
+//! --iso is the game's ISO; by default, the first .iso found beside the program, else in the current folder. The
+//! engine decrypts the ISO's EBOOT itself (docs/release.md). --eboot uses another EBOOT, decrypted or not.
+//! Characters default to the battle formation (x = -5 and +5, turned 45 degrees towards each other, as read from
+//! the running game) playing their standing motion.
 //! Without --camera the preset's stage camera is used. --scene plays scene N of SCENE_<CHR>.amb as side 0
 //! with role R (the first --char is side 0, the second side 1); --start is then the first frame written.
 //! --lip is the talk script's lip-sync line for the scene's voice (side 0's clipper file ID, mouth row 0 by
@@ -40,6 +40,7 @@
 mod audio;
 mod battle;
 mod disc;
+mod eboot;
 mod formats;
 mod hud;
 mod menu;
@@ -120,26 +121,32 @@ struct Data {
 type Bank = (Vec<u8>, Vec<u8>);
 
 impl Data {
-    /// The game from the user's ISO and the decrypted EBOOT (docs/release.md). The files' names are matched from
-    /// the EBOOT's name lists each time (`names::build`).
-    fn load(iso: &str, eboot: &str) -> Data {
+    /// The game from the user's ISO. `eboot` is a file to use in place of the ISO's EBOOT (docs/release.md). The
+    /// files' names are matched from the EBOOT's name lists each time (`names::build`).
+    fn load(iso: &str, eboot: Option<&str>) -> Data {
+        const DAMAGED: &str = "the ISO is damaged or incomplete; dump the disc again";
         let disc = disc::Iso::open(iso).unwrap_or_else(|e| panic!("the game's ISO {iso}: {e}"));
         let at = |path| {
             disc.find(path)
                 .unwrap_or_else(|| panic!("{path} is not on {iso}"))
         };
-        let rom = disc::Cpk::open(&disc, at("PSP_GAME/USRDIR/rom/rom.cpk").0).expect("rom.cpk");
+        let rom = disc::Cpk::open(&disc, at("PSP_GAME/USRDIR/rom/rom.cpk").0).expect(DAMAGED);
         let exrom =
-            disc::Cpk::open(&disc, at("PSP_GAME/USRDIR/rom/exrom.cpk").0).expect("exrom.cpk");
+            disc::Cpk::open(&disc, at("PSP_GAME/USRDIR/rom/exrom.cpk").0).expect(DAMAGED);
         let (font_at, font_size) = at("PSP_GAME/USRDIR/rom/font/ESC_HGPMB.pgf");
         let font = disc.read(font_at, font_size as usize).expect("the font");
-        let eboot =
-            std::fs::read(eboot).unwrap_or_else(|e| panic!("the decrypted EBOOT {eboot}: {e}"));
-        // the disc's own EBOOT.BIN is encrypted ("~PSP"); only the decrypted one is an ELF
-        assert!(
-            eboot.starts_with(b"\x7FELF"),
-            "the EBOOT given is not decrypted: use PPSSPP's dump NPJH50605_EBOOT.BIN"
-        );
+        let eboot = match eboot {
+            Some(file) => std::fs::read(file).unwrap_or_else(|e| panic!("the EBOOT {file}: {e}")),
+            None => {
+                let (start, size) = at("PSP_GAME/SYSDIR/EBOOT.BIN");
+                disc.read(start, size as usize).expect("the ISO's EBOOT.BIN")
+            }
+        };
+        let eboot = if eboot.starts_with(b"\x7FELF") {
+            eboot
+        } else {
+            eboot::decrypt(&eboot).unwrap_or_else(|e| panic!("the game's EBOOT can't be read: {e}"))
+        };
         let mut ext = HashMap::new();
         let mut lists = std::collections::BTreeMap::new();
         for id in rom.ids() {
@@ -1023,7 +1030,7 @@ fn vertices(
 
 struct Args {
     iso: String,
-    eboot: String,
+    eboot: Option<String>,
     stage: usize,
     preset: usize,
     chars: Vec<String>,
@@ -1069,7 +1076,7 @@ struct Args {
 fn args() -> Args {
     let mut a = Args {
         iso: String::new(),
-        eboot: String::new(),
+        eboot: None,
         stage: 1,
         preset: 0,
         chars: vec![],
@@ -1118,7 +1125,7 @@ fn args() -> Args {
         let mut v = || it.next().unwrap_or_else(|| panic!("{k} needs a value"));
         match k.as_str() {
             "--iso" => a.iso = v(),
-            "--eboot" => a.eboot = v(),
+            "--eboot" => a.eboot = Some(v()),
             "--stage" => {
                 let s = v();
                 a.stage = s.parse().unwrap_or_else(|_| {
@@ -1158,7 +1165,7 @@ fn args() -> Args {
             _ => panic!("unknown argument {k} (see the comment at the top of src/main.rs)"),
         }
     }
-    // the game's files beside the program, else in the current folder
+    // The ISO is looked for beside the program, then in the current folder.
     let near = |want: &dyn Fn(&str) -> bool| -> String {
         let exe = std::env::current_exe()
             .ok()
@@ -1174,16 +1181,9 @@ fn args() -> Args {
     if a.iso.is_empty() {
         a.iso = near(&|n| n.ends_with(".iso"));
     }
-    if a.eboot.is_empty() {
-        a.eboot = near(&|n| n == "npjh50605_eboot.bin");
-    }
     assert!(
         !a.iso.is_empty(),
         "the game's ISO is needed: --iso FILE, or put it beside the program"
-    );
-    assert!(
-        !a.eboot.is_empty(),
-        "the decrypted EBOOT is needed: --eboot FILE, or put PPSSPP's NPJH50605_EBOOT.BIN beside the program"
     );
     assert!(a.role < 2, "--role is 0 or 1");
     a.raw_cam = a.raw_cam.map(|_| raw);
@@ -2174,7 +2174,7 @@ fn main() {
     }
     let mut a = args();
     // kept for the whole run: the window's battle threads read it
-    let data: &'static Data = Box::leak(Box::new(Data::load(&a.iso, &a.eboot)));
+    let data: &'static Data = Box::leak(Box::new(Data::load(&a.iso, a.eboot.as_deref())));
     a.menu |= std::env::args().len() == 1;
     if a.menu {
         if a.out_given {
@@ -5066,13 +5066,16 @@ mod tests {
     use super::*;
 
     /// The game read from the ISO equals the patch tool's extraction: every file of rom.cpk byte for byte with the
-    /// same extension, and the same names as tools/scripts/name_map.py. Needs the game: run with
-    /// BAKE_ISO, BAKE_EBOOT and BAKE_DATA (the patch tool's BakeData folder) set, `cargo test --release -- --ignored`.
+    /// same extension, and the same names as tools/scripts/name_map.py. The EBOOT that the engine decrypts equals
+    /// PPSSPP's dump (BAKE_EBOOT), which goes on past the ELF's end. Needs the game: run with BAKE_ISO,
+    /// BAKE_EBOOT and BAKE_DATA (the patch tool's BakeData folder) set, `cargo test --release -- --ignored`.
     #[test]
     #[ignore]
     fn disc_matches_extraction() {
         let env = |k| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
-        let data = Data::load(&env("BAKE_ISO"), &env("BAKE_EBOOT"));
+        let data = Data::load(&env("BAKE_ISO"), None);
+        let dump = std::fs::read(env("BAKE_EBOOT")).unwrap();
+        assert!(data.registry.0.len() > 2_000_000 && dump.starts_with(&data.registry.0));
         let dir = PathBuf::from(env("BAKE_DATA"));
         let mut n = 0;
         for e in std::fs::read_dir(dir.join("extract_CPK/rom"))

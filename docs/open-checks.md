@@ -62,11 +62,26 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   it again on the build that opens on the title: the title movie's first frame after 2.1 s, Esc, exit code 0. Not
   covered: the console window a real double-click opens (on the test machine Windows hands it to Windows Terminal,
   test 47), and whether the program's window then takes focus. This needs a person at the desktop. Check:
-  double-click the unzipped program with the two files beside it.
+  double-click the unzipped program with the ISO beside it.
 - **A window that never showed its first scene.** In test 99, one run of `--battle 0:0 --window` stopped before its
   first scene: nothing was printed after the sound's line, and Esc did nothing. It did not come back in 34 more
   starts. The test script hid and showed the window at that moment, so a lost first repaint is likely, but not proven.
   Check: if it comes back, look at the redraw requested when the window opens (`request_redraw` after `resumed`).
+
+## The player's ISO
+
+- **Other dumps of the game.** The engine's decryption of the EBOOT, the game's program file, was tested with one dump
+  of the game (NPJH50605, test 104). Whether another release or dump has the same EBOOT is not yet known. The engine
+  refuses an EBOOT with another tag (the header's number for the keys it needs) and says so. Check: compare the EBOOT
+  of another dump with the one of test 104.
+- **A damaged EBOOT.** The engine checks the SHA-1 checksum of the EBOOT's header and that the decrypted result starts
+  as an ELF, the format of the program inside. Damage further inside goes unnoticed (`src/eboot.rs`, read). Check: make
+  the engine also check the encrypted ELF against the checksum that KIRK, the PSP's crypto chip, uses for it. Then
+  change one byte in the middle of the file and see that the engine refuses it.
+- **An ISO that lacks only its last part.** The engine says that the ISO is damaged when it can't open `rom.cpk` or
+  `exrom.cpk`. `exrom.cpk` is the last large file and has its table at its start, so an ISO cut inside it should start
+  normally, and a movie would fail later (read from the code, not run). Check: cut the ISO's last 300 MB off, start the
+  engine and play a story battle's movie.
 
 ## Battle rules
 
