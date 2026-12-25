@@ -84,10 +84,22 @@ voices, output mode 0, 44,100 Hz.
 
 A `PPVA` record is `{offset in the .pbd, sample rate, size, −1}`. An offset of −1 marks an empty record.
 
-**Samples** are PS-ADPCM (VAG), mono. 16-byte frames: byte 0 = filter << 4 | shift, byte 1 = flags (bit 0: last
-frame), then 28 samples as 4-bit values, low nibble first. The filters are (0, 0), (60, 0), (115, −52),
-(98, −55), (122, −60), in 64ths. The engine rounds the prediction as (h1 · k1 + h2 · k2 + 32) >> 6; ffmpeg's
-decode differs from it by up to 60 (rounding). Which rounding the PSP's SPU uses is not yet known.
+**Samples** are PS-ADPCM (VAG), mono. A sample here is one whole sound, made of 16-byte frames: byte 0 = filter << 4 |
+shift, byte 1 = flags (bit 0: last frame), then 28 values of 4 bits, low nibble first. The filters (k1, k2) are (0, 0),
+(60, 0), (115, −52), (98, −55) and (122, −60), in 64ths. The prediction for a value is (h1 · k1 + h2 · k2) >> 6, where
+h1 is the decoded value before it and h2 the one before that. The two products are added first, and the sum is then
+rounded down.
+
+This rounding is measured on a real PSP. The public test
+[pspautotests, `sascore/vag`](https://github.com/hrydgard/pspautotests/blob/master/tests/audio/sascore/vag.expected)
+lists values that a PSP decoded. Test 103 compared 114 of them with four ways to round. Rounding the sum down gave all
+114. Rounding the sum to nearest gave 3 wrong, rounding it toward zero 4, and rounding each product down on its own 2.
+
+The engine rounds down since test 103. Before, it rounded to nearest. That changed 75 % of the values decoded from the
+13 banks, by at most 96 (a value lies between −32,768 and 32,767).
+
+The banks hold 227 samples, which use only these five filters. Each ends with a frame of flag 1 and then one of flag 7.
+No other frame has a flag, so no sample loops (counted in the files, test 103).
 
 ## The file registry's sound categories
 

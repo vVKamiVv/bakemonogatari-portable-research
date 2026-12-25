@@ -155,8 +155,26 @@ MYO scene 101, the tips of two benches in the lower corners.
 The engine drops these triangles since test 100 (`in_range` in `render.rs`), and MYO 101 then matches. In its lower
 right corner the mean difference is 2.5 levels of 255 with the rule and 53.7 without it. Few other pictures change. Of
 64 stage pictures (16 stages, 4 presets each), the rule changed SGT presets 7 and 10 by 1.1 % and 1.8 % of their pixels,
-and CTY presets 0 and 10 by less than 0.1 %. The rule was seen in PPSSPP's software renderer; it was not checked on a
-PSP.
+and CTY presets 0 and 10 by less than 0.1 %.
+
+Two public sources confirm the rule for a real PSP (looked up in test 103):
+
+- **The range** is measured on a PSP, in the test [pspautotests,
+  `clipping/guardband`](https://github.com/hrydgard/pspautotests/blob/master/tests/gpu/clipping/guardband.expected). A
+  triangle with a corner one pixel outside the range is not drawn, on any of the four sides. A triangle with its corners
+  exactly on the range's edge is drawn. The engine counts the edge as inside too, since test 103.
+- **The near plane** is described in PPSSPP's
+  [notes on the GE](https://www.ppsspp.org/docs/psp-hardware/gpu/ge-vertex-pipeline/). The cut comes first, so a corner
+  that is cut away does not drop the triangle, even when it lies outside the range. No measured result for this part was
+  looked at.
+
+One detail differs in the engine. When the near plane cuts off one corner of a triangle, a shape with four corners is
+left. The GE splits it into two triangles (PPSSPP's notes) and checks each on its own, so it can draw one and drop the
+other (PPSSPP's source, `Clipper.cpp`). The engine drops both when a corner of either lies outside.
+
+Test 103 looked for such triangles in 176 stage pictures (16 stages, presets 0–10 each). It found 20, in 11 pictures.
+Drawing the half that the GE keeps changed no pixel. Scenes were not looked at
+([open-checks.md](open-checks.md#scenes-and-sprites)).
 
 PPSSPP 1.20.4's software renderer leaves out more triangles than that, by an error of its own. The engine does not copy
 the error ([testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input), the debugger pitfalls).

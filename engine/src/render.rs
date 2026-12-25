@@ -26,10 +26,12 @@ pub struct Item<'a> {
 }
 
 /// Whether the GE draws a triangle, given in clip space: it drops one with a corner outside its 4096 x 4096 drawing
-/// range, whose middle is the screen's, after cutting it at the near plane. The dropping was seen in PPSSPP (MYO 101,
-/// test 100); it was not checked on a PSP.
+/// range, whose middle is the screen's, after cutting it at the near plane. A corner on the range's edge is inside, as
+/// measured on real PSPs (`docs/stage-format.md`, "The GE's drawing range").
+/// shortcut: the GE splits a triangle with one corner cut off into two and drops each on its own, this drops both;
+/// split it here if a scene ever misses a half (no stage picture does: `docs/testing.md`, test 103)
 fn in_range(tri: [Vec4; 3]) -> bool {
-    let inside = |p: Vec4| p.x.abs() * 240.0 < 2048.0 * p.w && p.y.abs() * 136.0 < 2048.0 * p.w;
+    let inside = |p: Vec4| p.x.abs() * 240.0 <= 2048.0 * p.w && p.y.abs() * 136.0 <= 2048.0 * p.w;
     (0..3).all(|k| {
         let (p, q) = (tri[k], tri[(k + 1) % 3]);
         let cut = (p.z < 0.0) != (q.z < 0.0);
@@ -629,6 +631,8 @@ mod tests {
         // 2048 / 240 = 8.53 half screens to the side is the end of the range
         assert!(in_range([near[0], near[1], at(8.5, 0.5, 1.0)]));
         assert!(!in_range([near[0], near[1], at(8.6, 0.5, 1.0)]));
+        // Exactly on the edge: x / w * 240 is 2048.
+        assert!(in_range([near[0], near[1], at(2048.0, 120.0, 240.0)]));
         // a corner behind the near plane counts where the edge crosses it, here at x 5 and 5.5 (w 1), then at 10 (w 1)
         assert!(in_range([near[0], near[1], at(10.0, -1.0, 0.0)]));
         assert!(!in_range([near[0], near[1], at(20.0, -1.0, 0.0)]));

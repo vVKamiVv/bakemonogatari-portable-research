@@ -35,9 +35,6 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   line 43 play `<CHR>_R_SPRO_001.adx`, 44.1 kHz stereo soundtracks of CMN scene 136
   ([talk-lines.md](talk-lines.md#checked), [audio-format.md](audio-format.md#how-the-game-plays-sound)). Not fitted to a
   recording. Check: fit those lines' files to a `DumpAudio` recording, as test 48 fitted 11 voice files.
-- **The PS-ADPCM rounding.** The engine rounds a tone's prediction as (h1 · k1 + h2 · k2 + 32) >> 6; ffmpeg's
-  decode differs from it by up to 60. Which rounding the PSP's SPU uses is not yet known
-  ([audio-format.md](audio-format.md)). Check: not yet planned.
 - **The BGM around movies and menus.** The main menu and most pages play BGM 1 (`bgm01_efx`, category 29 entry 1;
   `FUN_0009744c(0)` → `FUN_00033c28`), a match's end plays 0x1A after a win or 0x1B after a loss (`FUN_00041534`), and a
   movie's sound replaces the BGM stream (stream 0 of `DAT_00176540`); all read from the code, and the engine plays them
@@ -206,15 +203,18 @@ Test 92 settled the subtitle's row layout and page timing; the engine follows bo
 Test 100 captured 46 scenes in the test PPSSPP, once per update, and compared them with the engine
 ([testing.md](testing.md#scenes-compared-in-test-100)). What it left open:
 
-- **Triangles outside the GE's drawing range, on a PSP.** The GE is the PSP's graphics chip. It leaves out a triangle
-  with a corner outside its drawing range of 4096 × 4096 pixels, and so does the engine
-  ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries)). This was seen in PPSSPP's software renderer
-  only. The part of the rule at the near plane follows from how the GE works and was not seen in a picture. SGT presets
-  7 and 10 change most with the rule. Apart from this rule, PPSSPP 1.20.4's software renderer leaves out very large
-  triangles by an error of its own, which the engine does not copy
-  ([testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input)). Check: compare three pictures with a
-  video of a real PSP: MYO scene 101's lower corners, a scene with one of those two presets, and the yellow flash of SNB
-  scene 103 (frames 48–52).
+- **Triangles at the limits of the drawing range.** The GE, the PSP's graphics chip, leaves out a triangle with a corner
+  outside its drawing range of 4096 × 4096 pixels, and so does the engine. Public sources confirm this for a real PSP
+  ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries), test 103). Two points are left:
+  - *Triangles cut at the near plane.* When the near plane cuts off one corner of a triangle, the GE splits the rest
+    into two triangles and can draw only one of them. The engine then draws neither. In 176 stage pictures this changes
+    no pixel; scenes were not looked at. Check: count such triangles over test 100's scenes.
+  - *Very large triangles.* A real PSP drew a triangle with a doubled area (twice its area) of 9.4 million square
+    pixels. The yellow flash of SNB scene 103 (frames 48–52) reaches 10.9 million
+    ([particles.md](particles.md#in-the-engine)). The engine draws it. That a PSP draws it at that size too is inferred.
+    PPSSPP 1.20.4's software renderer leaves out triangles that large by an error of its own
+    ([testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input)). Check: compare the flash with a video
+    of a real PSP.
 - **The shape of KYM's hair shadow.** In KYM scene 60 the game's shadow patches on the face are a little larger and have
   coarser edges than the engine's. The PSP's 16-bit depth buffer is at most a part of the cause
   ([lighting.md](lighting.md#hair-shadows), test 100). The order in which two characters' shadows are drawn where they
@@ -265,8 +265,10 @@ Test 100 captured 46 scenes in the test PPSSPP, once per update, and compared th
 
 ## Menus
 
-- **A plain save on a real PSP.** The test PPSSPP writes and loads a save without the PSP system's encryption (test 101,
-  [save-format.md](save-format.md#files)). No real PSP was tried. Check: load such a file on a PSP.
+- **PPSSPP's saves on a real PSP.** A plain save is one without the PSP system's encryption. A real PSP refuses a plain
+  save that it wrote itself (measured by others). That it also refuses PPSSPP's plain save, whose `PARAM.SFO` differs,
+  is inferred. Whether it loads PPSSPP's encrypted save of this game is not yet known (test 103,
+  [save-format.md](save-format.md#files)). Check: load a plain and an encrypted save from PPSSPP on a PSP.
 - **The title's cursor with a save.** With a save on the memory stick the game's title opens its choices on
   つづきから (test 84); the engine has no saves and opens on はじめから. Check: once saves are read.
 - **The logo page in the engine.** The engine has it since test 99 ([menus.md](menus.md#the-logo-page-0)). The title's

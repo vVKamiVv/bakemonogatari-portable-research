@@ -44,8 +44,36 @@ encryption, header or checksum of its own. The system's encryption makes the fil
   test was not kept.
 - *Encrypted saves.* An encrypted save still loads with `EncryptSave = False`.
 
-So no keys are needed to read a save, or to write one for PPSSPP. Whether a real PSP loads a plain file was not tested
+So no keys are needed to read a save, or to write one for PPSSPP.
+
+**A real PSP refuses a plain save.** To load, the game asks the PSP's system for an encrypted save. Its request has a
+key, and 0 in `secureVersion`, the field that chooses the kind of encryption (read from the code). Others measured on
+real PSPs how the system answers such requests (looked up in test 103). One source is saveprobe, a test program whose
+log from a PSP with firmware 6.60 is in
+[psprecomp's pull request 3](https://github.com/Sifayne/psprecomp/pull/3).
+
+- **A plain save that the PSP wrote itself** is refused with error 0x80110309 (saveprobe, step 73). A save's
+  `PARAM.SFO`, the file that describes it, lists the encrypted files, and here the data file is not in that list. The
+  test used the system's automatic load (AUTOLOAD). The game uses the load with a list of saves (LISTLOAD, read from
+  the code). That LISTLOAD gives the same answer is inferred.
+- **A save with another kind of encryption than the request asks for** is refused as damaged, with error 0x80110306
+  (saveprobe, steps 68–71, and [pspautotests,
+  `savedata/secureversion`](https://github.com/hrydgard/pspautotests/blob/master/tests/utility/savedata/secureversion.expected)).
+  The kind is in the first byte of `SAVEDATA_PARAMS`, a field of `PARAM.SFO`.
+
+PPSSPP's plain save is neither of the two. Its `PARAM.SFO` does list the data file, but the first byte of
+`SAVEDATA_PARAMS` is 0. In PPSSPP's encrypted save of this game that byte is 0x41 (both read from test 101's files). No
+save in the tests looked at has 0 there. That a real PSP refuses such a save too, as damaged, is inferred
 ([open-checks.md](open-checks.md#menus)).
+
+**From PPSSPP to a real PSP.** There are two possible ways. Neither was tried with this game.
+
+- *An encrypted save.* PPSSPP writes one with `EncryptSave = True`. Whether a PSP loads it is not yet known. Users
+  reported that a PSP refused PPSSPP's saves of some other games (PPSSPP's issues
+  [5118](https://github.com/hrydgard/ppsspp/issues/5118) and [15747](https://github.com/hrydgard/ppsspp/issues/15747)).
+- *A plain save with a plugin.* On custom firmware, [Savegame Deemer](https://gamebrew.org/wiki/Savegame_Deemer_PSP)
+  loads plain copies from a folder of its own, `/PSP/SAVEPLAIN/`. In issue 15747 this worked with a plain PPSSPP save of
+  one game, and the plugin did not work with another game.
 
 ## When the game saves
 
@@ -236,4 +264,4 @@ The engine does not read or write saves yet. What needs them is listed in [engin
 - What +0x04, +0x0C, +0x10 and +0x5DFA are for, and the layout of `SDEDIT.BIN`.
 - Whether the inferred use of +0x1C is right.
 - What each item from 0x11AD to 0x1220 is.
-- Whether a real PSP loads a plain save.
+- Whether a real PSP loads an encrypted save that PPSSPP wrote ([Files](#files)).

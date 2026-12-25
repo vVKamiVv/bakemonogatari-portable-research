@@ -82,7 +82,8 @@ pub fn adx(d: &[u8]) -> Option<Pcm> {
 }
 
 /// PS-ADPCM (VAG): 16-byte frames, byte 0 = filter << 4 | shift, byte 1 flags (bit 0: last frame), then 28
-/// 4-bit samples, low nibble first.
+/// 4-bit samples, low nibble first. The prediction is rounded down: rounding to nearest, as before
+/// test 103, gave samples that a real PSP doesn't (`docs/audio-format.md`, Samples).
 pub fn vag(d: &[u8], rate: u32) -> Pcm {
     const F: [(i32, i32); 5] = [(0, 0), (60, 0), (115, -52), (98, -55), (122, -60)];
     let mut out = Vec::with_capacity(d.len() / 16 * 28);
@@ -92,7 +93,7 @@ pub fn vag(d: &[u8], rate: u32) -> Pcm {
         for k in 0..28 {
             let nib = (f[2 + k / 2] >> (4 * (k % 2))) & 15;
             let x = ((nib as i32) << 28 >> 16) >> shift;
-            let s = (x + ((h1 * k1 + h2 * k2 + 32) >> 6)).clamp(-32768, 32767);
+            let s = (x + ((h1 * k1 + h2 * k2) >> 6)).clamp(-32768, 32767);
             (h2, h1) = (h1, s);
             out.push(s as i16);
         }
@@ -555,5 +556,15 @@ mod tests {
         let p = vag(&d, 22050);
         assert_eq!(p.samples.len(), 28);
         assert_eq!(&p.samples[..2], &[1, 0]);
+    }
+
+    #[test]
+    fn vag_rounds_the_prediction_down() {
+        for (last, next) in [(0x10, 0), (0xF0, -1)] {
+            let mut d = vec![0u8; 32];
+            (d[0], d[15]) = (0x0C, last); // Filter 0: the frame ends on 1 or -1.
+            d[16] = 0x1C; // Filter 1 without deltas: 60 / 64 of the sample before.
+            assert_eq!(vag(&d, 22050).samples[28], next);
+        }
     }
 }

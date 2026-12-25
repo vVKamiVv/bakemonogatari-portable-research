@@ -171,8 +171,9 @@ options. `tools/scripts/start_test.py` reads it to start the program as a double
   in screen space with their textures clamped or repeated as each key's clamp word says (0 repeats, 2026-12-10) and
   their flash (the GE fog colour): priorities below 4 (layers −2, −1) before the stage and characters, the others
   after them, in order of priority. Output goes to an offscreen target or a window.
-  - A triangle with a corner outside the GE's drawing range is left out, as in the game
-    ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries); test 100).
+  - A triangle with a corner outside the GE's drawing range is left out, as on a PSP. One difference is known: when the
+    near plane cuts off one corner of a triangle, the engine can leave out a part that a PSP draws
+    ([stage-format.md](stage-format.md#layouts-stage_stageamb-40-entries); tests 100 and 103).
   - Port-only: in a picture taller than the PSP's 272 rows, a sprite's texture is read no closer than half a PSP pixel
     to the edges of its quad (`inside` in `render.rs`). Without this, the BANPRESTO and Dimps logos had a thin grey line
     along two edges, and the main menu's skyline had one at its top.
@@ -262,7 +263,7 @@ game's own files stay below them (counted in the files, test 99):
   most 90 nodes, and 8 segments in their first 400 frames.
 - The particles' limits are in [particles.md](particles.md#in-the-engine).
 
-`cargo test --release` passes 93 unit tests and leaves out 1 (`disc_matches_extraction`, which needs the game's files;
+`cargo test --release` passes 94 unit tests and leaves out 1 (`disc_matches_extraction`, which needs the game's files;
 2026-12-25).
 
 ### Scene commands
