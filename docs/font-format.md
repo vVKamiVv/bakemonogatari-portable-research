@@ -76,20 +76,28 @@ For example, こ is 16 × 16 with an advance of 1013 / 64 = 15.8 pixels, and 大
   Which header fields the font library puts in those two info fields is taken from the library's info layout,
   not read in the game's code; the live info confirms it: RAM 0x08A03E88 held 1339 in word +0 and 22 in halfword
   +0x52, the header's 0xF4 and 0xFE (test 86). The engine reads the scale from the font's header this way.
-- **Centred texts** (anchors 2 / 2, `FUN_00021628`; read from the code): the menus' descriptions, the story list's
-  and the dialog's texts. Rows are left-aligned in a block n · (size + 2) high for n rows, as wide as its widest
-  row and centred on the anchor; row k's top is k · (size + 2 + 8s) below the block's. `FUN_00024088` steps a row
-  by its height, the text's gap (2.0, set by `FUN_00022050`) and 8 × its scale, when the text's +0x6C is set and
-  +0x70 clear, as they are by default (read from the code, 2026-12-10). A row's width is the sum of
-  its glyphs' advances × s. The button bar's labels take the same width, with no pad; the bar's + 2 is the gap to
-  the icon ([menus.md](menus.md#the-button-bar)). The engine places them so since test 81 (`text_block` in
-  `main.rs`); test 84 compared the main menu, story list and dialogs with game captures.
+- **Centred texts** (anchors 2 / 2, `FUN_00021628`; read from the code): the menus' descriptions, the story list's and
+  the dialog's texts. Rows are left-aligned in a block n · (size + 2) high for n rows, as wide as its widest row and
+  centred on the anchor; row k's top is k · (size + 2 + 8s) below the block's. `FUN_00024088` steps a row by its height,
+  the text's gap (2.0, set by `FUN_00022050`) and 8 × its scale, when the text's +0x6C is set and +0x70 clear, as they
+  are by default (read from the code, 2026-12-10). A row's width is the sum of its glyphs' advances × s. The button
+  bar's labels take the same width, with no pad; the bar's + 2 is the gap to the icon
+  ([menus.md](menus.md#the-button-bar)). The engine places them so since test 81 (`text_block` in `main.rs`); test 84
+  compared the main menu, story list and dialogs with game captures.
+
+  Test 102 measured four texts in the game to a quarter of a pixel: the main menu's description, its button bar, the
+  list after a battle and the doughnut count. The engine had drawn its rows about 2 pixels too high. The gap of 2 lies
+  above each row, so the first row's line box starts 2 pixels below the block's top. The engine now follows this and
+  puts each baseline on a whole pixel (`Hud::text`). All four texts then lie within 0.25 pixels of the game's in height
+  and 0.75 pixels in x.
 - **Outline**: the text drawn in black one screen pixel left, right, up and down of it, blended under the white
   text (read from the code). The engine draws it so since test 81 (`Hud::text`). Compared by eye at 6× zoom (test
   92: KYM line 211 over a bright window in the game against the engine's tutorial frame 140, TUB line 45), both draw
   a dark ring one pixel wide around white glyphs. The outline's darkness (pixel level) was not measured. The texts of
   the main menu, the story list, the dialogs and the button bar have no outline, in the game and in the engine
-  ([menus.md](menus.md#the-menu-manager-and-its-pages)).
+  ([menus.md](menus.md#the-menu-manager-and-its-pages)). The hand's card texts have none either (seen in the game's
+  frames, test 102). Until test 102 the engine drew one there, which darkened the card under a fading text. The award
+  lines on the result page 0xF do have one (`FUN_000a3558` sets its colour, black; read from the code).
 - **Subtitle** ([battle-screen.md](battle-screen.md)): a block centred on x 240. The line box's bottom is at y 268, so
   the last row's baseline is at 268 − 20 + 18.0 × 0.83 = 263. The text is white with the black outline above. The text
   is not typed out: it shows in pages of two rows, each page whole (the page timing is in
@@ -203,12 +211,13 @@ characters itself.
   character's image is 20 pixels wide, so it is drawn at 13 / 20 = 0.65 ([drawing](#drawing); read from the code,
   2026-12-10), which a game frame fits (test 32).
 
-`Font::column` in `engine/src/pgf.rs` sets a column this way. A hand card's text is set in one column whatever its
-line breaks: `FUN_00074740` sets the text object's +0x450, and in that mode `FUN_00022320` drops every line break
-(and `<…>` tags when +0x3B4 is set), and from 14 characters keeps the first 13 and adds "…" (23 for horizontal
-text) (read from the code, 2026-12-09). The engine drops line breaks and cuts at 13 + "…" (`hud::card_column`; `<…>`
-tags are not stripped, and none is known in a card's text). Live (test 92), the 15-character card
-その手の期待はするだけ無駄だぞ showed its first 13 characters and "…". The card どうもしない　続けて kept its
+`Font::column` in `engine/src/pgf.rs` sets a column this way. Since test 102 `Hud::text` puts the left edge of the
+column's cells and its top on whole pixels (measured on one card's text in the game). A hand card's text is set in one
+column whatever its line breaks: `FUN_00074740` sets the text object's +0x450, and in that mode `FUN_00022320` drops
+every line break (and `<…>` tags when +0x3B4 is set), and from 14 characters keeps the first 13 and adds "…" (23 for
+horizontal text) (read from the code, 2026-12-09). The engine drops line breaks and cuts at 13 + "…"
+(`hud::card_column`; `<…>` tags are not stripped, and none is known in a card's text). Live (test 92), the 15-character
+card その手の期待はするだけ無駄だぞ showed its first 13 characters and "…". The card どうもしない　続けて kept its
 full-width space as a gap (U+3000, glyph 107, read from the font file in test 92). A card with a line break and
 under 14 characters has not been compared with a game frame. Of the 11 battle characters' card lines, only SNB
 line 50 is such a card: 12 characters, in two rows of "………………" (read from the line files, test 96).

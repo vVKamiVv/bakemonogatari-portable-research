@@ -29,8 +29,9 @@
 //!   kamimashita_engine [--iso FILE] [--eboot FILE] --menu [--seed N] [--out DIR --frames N [--keys 120:start,200:circle]]
 //!
 //! --menu opens the title, as a run without options does. With --out its screens go to DIR/frame_NNNNN.png without a
-//! window, one frame a game update, until a match starts; --keys presses a button at an update (start, circle,
-//! cross, triangle, up, down, left, right). Prints each sound with its update.
+//! window, one frame a game update; --keys presses a button at an update (start, circle, cross, triangle, square,
+//! up, down, left, right, l, r). Prints each sound with its update. --start N skips the pictures before update N.
+//! --battle with --window and --out does the same with the window's match, played with --keys.
 //!
 //! Tests: --sound-tap FILE writes what the window handed the sound device (before the volume) to a WAV and
 //! prints how the device kept up. With the environment variable KAMIMASHITA_STATUS set to a file, the program
@@ -46,6 +47,7 @@ mod names;
 mod particle;
 mod pgf;
 mod render;
+mod result;
 mod scene;
 mod sprite;
 
@@ -314,7 +316,7 @@ impl Data {
     /// them all and races one prompt every 3 frames, port-only); the tutorial's lessons are not played. Side 1 starts, as in every story and other battle
     /// (FUN_000353a4). `show` gets the (side, talk line) of every scene shown, in order, with the bar and gauges after
     /// the card it follows, its card's banner, what side 0 is asked to press during it, and its frames when an
-    /// interrupt or a CPU's decided press cuts it.
+    /// interrupt or a CPU's decided press cuts it. Returns the setup, the rounds won and side 0's award bits.
     #[allow(clippy::type_complexity)]
     fn battle(
         &self,
@@ -322,7 +324,7 @@ impl Data {
         seed: u32,
         me: &mut dyn battle::Me,
         show: &mut dyn FnMut(usize, usize, hud::Meters, Option<hud::Banner>, Option<battle::Input>, Option<(u32, bool)>),
-    ) -> (battle::Setup, [usize; 2]) {
+    ) -> (battle::Setup, [usize; 2], u32) {
         let meters = |b: &battle::Battle| hud::Meters {
             bar: b.bar,
             gauge: b.gauge,
@@ -397,6 +399,7 @@ impl Data {
         let mut won = [0; 2];
         // player +0x28 (Battle::used) lasts the match
         let mut used = [false; 2];
+        let mut awards = 0;
         while won.iter().all(|&w| w < 2) {
             // the CPU's AI record follows the score: [its rounds, its opponent's]
             let ai = battle::ai_record(&self.file(14282), s.chapter, s.battle, [won[1], won[0]])
@@ -413,6 +416,8 @@ impl Data {
             ];
             hands.iter_mut().for_each(|h| h.refill(&mut rng));
             let mut side = 1;
+            // side 0's longest combo this round, and whether its last turn was a finished special (result::awards)
+            let (mut combo_most, mut finished) = (0, false);
             // the CPU's interrupt, decided during side 0's turn (battle::interrupt): a special starts side 1's next
             // turn, a cut-in card (the hand slot) is played as it (choice 3 is kept through the swap)
             let (mut special_next, mut cut_next) = (false, None);
@@ -504,9 +509,9 @@ impl Data {
                         })
                     })
                     .collect();
-                // side 0's choice, when it has a card or a full gauge
+                // side 0's choice: its turn waits for one with no card left too (test 102)
                 let pick =
-                    (side == 0 && (full || h.slots.iter().any(|s| s.is_some()))).then(|| {
+                    (side == 0).then(|| {
                         let hand = [0, 1, 2].map(|i| {
                             h.slots[i].map(|p| {
                                 let l = line_of(0, h.deck[p]);
@@ -516,6 +521,7 @@ impl Data {
                                     factor: battle::factor(l.kind, b.last[1]),
                                     strength: battle::strength(l, s.chr[1]),
                                     text: text_of(0, l),
+                                    cut_in: l.cut_in != 0 && gauge >= l.cost as i32,
                                 }
                             })
                         });
@@ -527,6 +533,7 @@ impl Data {
                         );
                         c
                     });
+                finished = false;
                 // outside the tutorial a CPU starts its special only as an interrupt (FUN_0003e3a4, mode 4)
                 if (full && pick == Some(battle::Choice::Special)) || (side == 1 && special_next) {
                     // the start line, then a scene per press, side 0's asking for its press; line 3 after press 3
@@ -571,6 +578,7 @@ impl Data {
                         }
                         hit.into()
                     });
+                    finished = side == 0 && landed == 3;
                     // a lost race: the CPU's special plays next (FUN_0003c970, state 0xF), then side 0 attacks
                     special_next = lost;
                     // line 3 after press 3; after a missed press the attacker's line 4 (slots 27/28, FUN_000394d4:
@@ -679,6 +687,9 @@ impl Data {
                             cut_next.map(|_| (battle::CUT, true)),
                         );
                         cut_in = false;
+                        if side == 0 {
+                            combo_most = combo_most.max(done.len() + 1);
+                        }
                         let (Some(p), Some(buttons)) = (next, buttons) else {
                             break;
                         };
@@ -770,22 +781,33 @@ impl Data {
                 } else {
                     // no card: the turn plays NO_CARD_LINE and the bar stays; FUN_0003c98c sets +0x324 = −1, so the
                     // next card against this side wins its matchup (Battle::last)
-                    // shortcut: side 0 with no card left plays it at once; the game opens the hand until ○ or the
-                    // time-out
-                    // shortcut: the game also starts the CPU defender's interrupt decision on side 0's turn with no
-                    // card (FUN_0003829c -> FUN_0003c654, read from the code, not seen live); the engine draws none of
-                    // its random numbers and never interrupts there, so later rolls of the seed differ from the game.
-                    // That set-up also sets the CPU's +0x328 to −1 (FUN_0003d6b8, read at test 98's review), while
-                    // Battle::seen keeps side 0's last card: only the draws of a later missed press's answer differ
+                    // the CPU decides on side 0's turn with no card as on a card, but with no last line (its +0x328 is
+                    // −1) nothing forbids its cut-in (FUN_0003e3a4; its special seen live, test 102: state 0xF on the
+                    // line's frame 46, the special's line after frame 49)
+                    let cut = match side {
+                        0 => interrupt(&b, &lines[0][battle::NO_CARD_LINE], false, &mut rng, &hands[1]),
+                        _ => None,
+                    };
                     hands[side].refill(&mut rng);
-                    b.last[side] = None;
+                    (b.last[side], b.seen[side ^ 1]) = (None, None);
                     println!("{} plays no card", name[side]);
-                    show(side, battle::NO_CARD_LINE, meters(&b), None, None, None);
+                    let cut_at = cut.map(|c| match c {
+                        battle::Cut::CutIn(_) => (battle::CUT, true),
+                        battle::Cut::Special => (battle::SPECIAL_CUT, false),
+                    });
+                    show(side, battle::NO_CARD_LINE, meters(&b), None, None, cut_at);
+                    special_next = cut == Some(battle::Cut::Special);
+                    if let Some(battle::Cut::CutIn(c)) = cut {
+                        cut_next = Some(c);
+                    }
                 }
                 side ^= 1;
             }
             let w = b.winner().unwrap();
             won[w] += 1;
+            if w == 0 {
+                awards |= result::awards(combo_most, finished);
+            }
             used = b.used;
             println!("side {w} ({}) wins the round", name[w]);
             // slot 14: the loser's line, and the round card over it (hud::ROUND_END). The game draws its random
@@ -801,7 +823,7 @@ impl Data {
             won[w],
             won[w ^ 1]
         );
-        (s, won.map(|w| w as usize))
+        (s, won.map(|w| w as usize), awards)
     }
 
     /// The text of battle character `chr`'s talk line `line` (line +0x08: a string of its text file, from 1), line
@@ -2020,11 +2042,14 @@ impl Hud {
             (TEXT_SET + n, w, h, p)
         });
         let y = if vertical {
-            at[1]
+            at[1].floor()
         } else {
-            at[1] - size + font.ascender as f32 / 64.0 * s
+            // the baseline falls on a whole pixel (measured on four texts against the game, test 102)
+            (at[1] - size + font.ascender as f32 / 64.0 * s).floor()
         };
-        let (x0, y0) = (at[0] - ax * s, y - ay * s);
+        // a column's glyphs too: their cells' left edge (measured on a card's text, test 102)
+        let x = if vertical { (at[0] - size / 2.0).floor() + size / 2.0 } else { at[0] };
+        let (x0, y0) = (x - ax * s, y - ay * s);
         let (w, h) = (w as f32 * s, h as f32 * s);
         let passes = [(-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)];
         for (dx, dy, c) in passes.into_iter().skip(if outline { 0 } else { 4 }) {
@@ -2087,7 +2112,7 @@ impl Hud {
             if it.file == hud::CARD_TEXT {
                 let col = hud::card_column(cards.get(it.anim).copied().unwrap_or(""));
                 let n = out.len();
-                self.text(data, r, &col, true, true, CARD_TEXT_SIZE, it.at, &mut out);
+                self.text(data, r, &col, true, false, CARD_TEXT_SIZE, it.at, &mut out);
                 // the item's frame is the text's opacity (hud::Item)
                 for d in &mut out[n..] {
                     for v in &mut d.0 {
@@ -2152,7 +2177,7 @@ fn main() {
     a.menu |= std::env::args().len() == 1;
     if a.menu {
         if a.out_given {
-            window::write_menu(a, data);
+            window::write(a, data, None);
         } else {
             window::run(a, data, None);
         }
@@ -2163,6 +2188,9 @@ fn main() {
         return;
     }
     if let Some(b) = a.battle.clone() {
+        if a.window && a.out_given {
+            return window::write(a, data, Some(&b));
+        }
         if a.window {
             let live = window::start(&a, data, &b);
             window::run(a, data, Some(live));
@@ -2170,7 +2198,7 @@ fn main() {
         }
         let mut shown = vec![];
         let mut me = battle::Auto(std::mem::take(&mut a.picks));
-        let (setup, _) = data.battle(&b, a.seed, &mut me, &mut |side, line, m, banner, input, cut| {
+        let (setup, ..) = data.battle(&b, a.seed, &mut me, &mut |side, line, m, banner, input, cut| {
             shown.push((side, line, m, banner, input, cut))
         });
         if a.out_given {
@@ -2321,9 +2349,9 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
     let mut rng = battle::Rng(a.seed);
     let mut speaker = shown.first().map_or(0, |l| l.0);
     let (mut sc, mut n) = (battle_scene(a, data, s, speaker, &mut r), 0);
-    // the BGM from the first frame; registry category 29 is the stream list (FUN_00033198)
+    // the BGM; registry category 29 is the stream list (FUN_00033198)
     let bgm = battle::bgm(s).map(|i| scene::Sound::File(data.registry.get(29, i)));
-    let mut heard: Vec<(u32, scene::Sound)> = bgm.map(|b| (0, b)).into_iter().collect();
+    let mut heard: Vec<(u32, scene::Sound)> = vec![];
     // the BGM playing (its index in `heard`), and the ones a round's end has faded out
     let (mut playing, mut fades) = (0, vec![]);
     let mut hud = Hud::default();
@@ -2341,9 +2369,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         let next_card = data.next_card_text(s, banner.as_ref());
         let starts = line == ROUND_START_LINE;
         let ends_round = battle::ends_round(s.chr[side], line);
-        let special = side == 0 && matches!(input, Some(battle::Input::Press(_)));
         screen.set(meters, starts, banner.as_ref());
-        screen.special(special);
         screen.cut_at(cut.filter(|c| c.1).map(|c| c.0));
         if line == battle::NO_CARD_LINE {
             screen.no_card(side);
@@ -2363,7 +2389,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
         let race = input.clone().and_then(|p| hud::Prompt::landed(p).race_over());
         // a timed press decided by a key ends its scene 2 frames later (test 73)
         let ends = input.clone().and_then(|p| hud::Prompt::landed(p).ends());
-        let lead = if starts { hud::lead(round - 1) as u32 } else { 0 };
+        let lead = if starts { hud::LEAD as u32 } else { 0 };
         // an interrupt cuts the scene; else it plays on until the next one's frame 0
         let early = race.or(ends).map(|e| e as u32).or(cut.map(|c| c.0));
         let whole = lead + early.unwrap_or(over + gap);
@@ -2384,13 +2410,14 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
             let text = data.line_text(s.chr[n.0], n.1).0;
             n.3.map(|b| (b, text, data.next_card_text(s, Some(&b))))
         });
+        let buttons = next.and_then(|n| hud::Prompt::before(&n.4));
         let base = n;
-        // FUN_00044614 state 2: the BGM fades out as the loser's line starts; each round starts it again (FUN_00043398
-        // step 0xF), about as the HUD comes back. shortcut: round 1's plays from the title on
+        // FUN_00044614 state 2: the BGM fades out as the loser's line starts; each round starts it (FUN_00043398 step
+        // 0xF), about as the HUD comes back
         if let Some(b) = bgm {
             if ends_round {
                 fades.push((playing, base));
-            } else if starts && round > 1 {
+            } else if starts {
                 playing = heard.len();
                 heard.push((base + lead + 3, b));
             }
@@ -2407,8 +2434,29 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
             if let Some((_, b)) = combo_ends.filter(|c| c.0 == i) {
                 screen.end_combo(&b);
             }
-            // a special's cost and its used-up mark, or a counter's mark, on the update before their line
+            if let Some(n) = next.filter(|_| early.is_none()) {
+                if i == lead + over + battle::SETTLE {
+                    screen.line_over((side, line));
+                }
+                if i == lead + over + battle::TURN {
+                    let loser = battle::ends_round(s.chr[n.0], n.1).then_some(n.0);
+                    screen.turn_over((side, line), s.chr[1], loser);
+                }
+            }
+            // side 0's turn: it may choose from `HAND` on, until its choice, `CHOICE` or `SPECIAL` updates before its line
+            if let Some(n) = next.filter(|n| early.is_none() && n.0 == 0 && gap > battle::TURN + battle::CHOICE)
+                && !battle::ends_round(s.chr[0], n.1)
+            {
+                let special = n.1 == battle::special_line(0, false);
+                if i == lead + over + battle::HAND {
+                    screen.choosing(true);
+                } else if i + if special { battle::SPECIAL } else { battle::CHOICE } == whole {
+                    screen.choosing(false);
+                }
+            }
+            // a special's cost, icon and used-up mark, or a counter's mark, on the update before their line
             if let Some(n) = next.filter(|_| i + 1 == whole) {
+                screen.coming(n.0, n.1);
                 if gain.is_some() {
                     screen.gauges(n.2.gauge);
                 }
@@ -2418,7 +2466,7 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
             }
             screen.step();
             screen_tones.extend(screen.tones().into_iter().map(|id| (base + i, id)));
-            if starts && hud::flat(round - 1, i as f32) {
+            if starts && hud::flat(i as f32) {
                 return vec![clear.clone()];
             }
             // a card's text is its line's (the hand's decide shows it)
@@ -2437,8 +2485,15 @@ fn render_battle(a: &mut Args, data: &Data, s: &battle::Setup, shown: &[BattleSc
                 round: starts.then_some((round - 1, i as f32)),
                 ended: ends_round.then_some((round - 1, side ^ 1, i as f32)),
                 banner: card,
-                prompt: input.clone().map(|p| (hud::Prompt::landed(p), i as f32)),
-                carried: carried.clone().map(|(p, f)| (p, f + i as f32)),
+                prompt: match &buttons {
+                    Some(p) if i + 1 == whole => Some((p.clone(), -1.0)),
+                    _ => input.clone().map(|p| (hud::Prompt::landed(p), i as f32)),
+                },
+                // on the update before the next scene its prompt is the current one, so this scene's is carried
+                carried: match &buttons {
+                    Some(_) if i + 1 == whole => input.clone().map(|p| (hud::Prompt::landed(p), i as f32)),
+                    _ => carried.clone().map(|(p, f)| (p, f + i as f32)),
+                },
                 fx: screen.fx(),
                 t,
             };
@@ -2542,10 +2597,12 @@ mod window {
     use winit::keyboard::{KeyCode, PhysicalKey};
     use winit::window::{Window, WindowId};
 
-    /// The update `write_menu` is on; u32::MAX in the window, which runs on real time.
+    /// The update `write` is on; u32::MAX in the window, which runs on real time.
     static UPDATE: AtomicU32 = AtomicU32::new(u32::MAX);
+    /// --start: the first update `write` draws a picture of.
+    static FROM: AtomicU32 = AtomicU32::new(0);
 
-    /// The menus' clock. `write_menu` moves it one update a frame: a little over 1/30 s, so none is rounded down.
+    /// The window's clock. `write` moves it one update a frame: a little over 1/30 s, so none is rounded down.
     fn now() -> Instant {
         static START: LazyLock<Instant> = LazyLock::new(Instant::now);
         match UPDATE.load(Relaxed) {
@@ -2557,7 +2614,12 @@ mod window {
     /// The game's updates since `t`, 30 a second: its frame rate, the float at `DAT_001682f0` + 4, is 30.0
     /// (`FUN_00002f1c`).
     fn updates(t: Instant) -> u32 {
-        (now().duration_since(t).as_secs_f32() * 30.0) as u32
+        (since(t) * 30.0) as u32
+    }
+
+    /// The seconds since `t` on that clock.
+    fn since(t: Instant) -> f32 {
+        now().duration_since(t).as_secs_f32()
     }
 
     /// Side 0's turn: its hand, the slots that can start a combo, and whether the gauge is full.
@@ -2576,8 +2638,8 @@ mod window {
         /// side 0's turn starts: the bar and gauges as they stand (the last card's gauge has risen)
         Meters(hud::Meters),
         Ask(Ask),
-        /// the match is over: rounds won by each side
-        End([usize; 2]),
+        /// the match is over: rounds won by each side and side 0's award bits
+        End([usize; 2], u32),
     }
 
     /// Side 0 played from the window: the battle thread waits here for the player's choices and presses.
@@ -2608,6 +2670,9 @@ mod window {
         std::panic::resume_unwind(Box::new(()))
     }
 
+    /// An empty hand slot's text (live, test 102).
+    const NO_CARD: &str = "……";
+
     /// A battle in the window: the scenes the battle thread sends play one after another; then side 0's turn waits
     /// for the keys. ←/→ move the cursor, Z plays the card (○), X starts a combo with it (□), C a special (△). The
     /// button prompts take Z ○, X □, C △, V ✕, A L, S R, A and S held together L + R.
@@ -2630,10 +2695,14 @@ mod window {
         line: (usize, usize),
         next: Option<Ev>,
         chosen: Option<Instant>,
+        /// side 0's hand as △ or an empty slot left it, which goes over `hud::SHORT` updates
+        short: Option<(hud::Hand, String)>,
         /// whether the line's subtitle has gone (`battle::TURN`)
         text_over: bool,
         /// from `hud::lead_in` on: the next line's card, its text and its next one's, and the frame it starts on
         coming: Option<(Option<hud::Banner>, [String; 2], i32)>,
+        /// that line's button sequence, which shows from the update before it (`hud::Prompt::before`)
+        buttons: Option<hud::Prompt>,
         ask: Option<Ask>,
         cursor: usize,
         /// when side 0's turn started, which starts its time limit (FUN_0003c538, FUN_0007484c), or None once the
@@ -2661,7 +2730,7 @@ mod window {
         /// the winner of the round while its loser's line plays, and whether the BGM is out since then
         ended: Option<usize>,
         quiet: bool,
-        /// the stage's clear colour, which shows alone around a later round's title
+        /// the stage's clear colour, which shows alone around a round's title
         clear: Option<SpriteDraw>,
         /// side 0's button prompt in the playing scene, whether its result went to the battle thread, how many of
         /// its tones have played, and A and S held (L and R)
@@ -2675,6 +2744,9 @@ mod window {
         /// the match's result once it is over, and when it came; whether its jingle has started
         over: Option<([usize; 2], Instant)>,
         jingle: bool,
+        /// the updates side 0 took to choose, and the match's award bits, for the result page
+        thought: u32,
+        awards: u32,
     }
 
     impl Live {
@@ -2683,7 +2755,7 @@ mod window {
             // side 0's time limit: once it has run out, the front card plays as ○ does (hud::TIME_LIMIT). The game
             // checks it only in the hand's states 0xC and 0xD (FUN_0003f0b8), so not during a turn.
             // Taken once; an empty front slot plays no card (battle::NO_CARD_LINE), as in the game (test 96).
-            let up = self.asked.is_some_and(|a| a.elapsed().as_secs_f32() * 30.0 >= hud::TIME_LIMIT);
+            let up = self.asked.is_some_and(|a| since(a) * 30.0 >= hud::TIME_LIMIT);
             if self.ask.is_some() && up && !self.turning() {
                 println!("time up: the front card plays (○)");
                 self.asked = None;
@@ -2692,8 +2764,8 @@ mod window {
             // a round's start line plays after its title
             // shortcut: the scene's frame-0 sounds play as the title starts (--out holds them back); CMN scene 135,
             // the start line's in every setup tried, has none there
-            let lead = if self.starts { hud::lead(self.rounds - 1) as i32 } else { 0 };
-            let mut f = (self.start.elapsed().as_secs_f32() * 30.0) as i32 - lead;
+            let lead = if self.starts { hud::LEAD as i32 } else { 0 };
+            let mut f = (since(self.start) * 30.0) as i32 - lead;
             // the BGM starts again, as --out mixes it
             self.quiet &= !(self.starts && f >= 3);
             // the prompt's result goes to the battle thread as soon as it is decided, at the latest at the line's end
@@ -2720,7 +2792,14 @@ mod window {
             let done = race_over.map_or(self.done, |e| e as i32);
             if f + 1 >= done && self.ask.is_none() && self.next.is_none() {
                 // nothing yet: the battle thread is still playing the CPU's turn, or the match is over
-                self.next = self.ev.try_recv().ok();
+                // `write`'s clock stands still, so it waits for the thread, but not while the thread itself waits
+                // for a prompt's result
+                let open = self.prompt.is_some() && !self.sent;
+                self.next = match UPDATE.load(Relaxed) {
+                    _ if open => None,
+                    u32::MAX => self.ev.try_recv().ok(),
+                    _ => self.ev.recv_timeout(Duration::from_secs(5)).ok(),
+                };
             }
             // when the next event is due: a scene after the game's wait, a card of side 0's not before its choice's
             let mut turn = self.ask.is_some();
@@ -2733,7 +2812,14 @@ mod window {
                     if gap > battle::TURN && f >= done + battle::SETTLE as i32 {
                         self.screen.gauges(gain(self.screen.gauge(), m.gauge, *side, *line));
                     }
-                    let ago = self.chosen.map(|c| (c.elapsed().as_secs_f32() * 30.0) as i32);
+                    if f >= done + battle::SETTLE as i32 {
+                        self.screen.line_over(self.line);
+                    }
+                    if f >= done + battle::TURN as i32 {
+                        let loser = battle::ends_round(self.setup.chr[*side], *line).then_some(*side);
+                        self.screen.turn_over(self.line, self.setup.chr[1], loser);
+                    }
+                    let ago = self.chosen.map(|c| (since(c) * 30.0) as i32);
                     let wait = if (36..=38).contains(line) { battle::SPECIAL } else { battle::CHOICE };
                     // shortcut: a key within 2 updates of the hand's opening blanks the hand until its decide starts
                     (done + gap as i32).max(ago.map_or(0, |a| f - a + wait as i32))
@@ -2753,7 +2839,7 @@ mod window {
             {
                 self.screen.end_combo(&b);
             }
-            if let Some(Ev::Show(side, line, m, banner, ..)) = &self.next
+            if let Some(Ev::Show(side, line, m, banner, input, _)) = &self.next
                 && self.coming.is_none()
                 && f + banner.map_or(1, |b| hud::lead_in(&b) as i32) >= due
             {
@@ -2761,6 +2847,7 @@ mod window {
                 let text = data.line_text(self.setup.chr[*side], *line).0;
                 let next_card = data.next_card_text(&self.setup, banner.as_ref());
                 self.coming = Some((*banner, [text, next_card], due + lead));
+                self.buttons = hud::Prompt::before(input);
                 self.text_over = true;
                 if !at_once && self.ended.is_none() && due - done > battle::TURN as i32 {
                     self.screen.gauges(m.gauge);
@@ -2768,21 +2855,26 @@ mod window {
                 if battle::marks_used(*line) {
                     self.screen.mark(*side);
                 }
+                self.screen.coming(*side, *line);
             }
             if f >= due {
                 match self.next.take() {
                     Some(Ev::Show(side, line, meters, banner, input, cut)) => {
                         (self.sent, self.played) = (false, 0);
-                        (self.line, self.chosen, self.text_over, self.coming) = ((side, line), None, false, None);
+                        (self.line, self.text_over, self.coming) = ((side, line), false, None);
+                        // a special's start line, or a turn's with no card, comes before its hand has left
+                        let soon = [battle::special_line(0, false), battle::NO_CARD_LINE].contains(&line);
+                        self.chosen = self.chosen.filter(|_| self.short.is_some() && soon);
                         let starts = line == ROUND_START_LINE;
-                        let special = side == 0 && matches!(input, Some(battle::Input::Press(_)));
                         self.screen.set(meters, starts, banner.as_ref());
-                        self.screen.special(special);
                         self.screen.cut_at(cut.filter(|c| c.1).map(|c| c.0));
                         if line == battle::NO_CARD_LINE {
                             self.screen.no_card(side);
                         }
                         self.rounds += starts as usize;
+                        if starts {
+                            self.cursor = 0;
+                        }
                         (self.starts, self.banner) = (starts, banner);
                         self.ended = battle::ends_round(self.setup.chr[side], line).then_some(side ^ 1);
                         self.quiet |= self.ended.is_some();
@@ -2796,7 +2888,7 @@ mod window {
                         (self.done, self.cut) = (cut.map_or(over, |c| c.0) as i32, cut.is_some());
                         self.carried = self.prompt.take().map(|p| (p, f as f32));
                         self.prompt = input.map(|i| hud::Prompt::new(i.starting_at(over + battle::SETTLE)));
-                        (self.start, f, self.stepped) = (Instant::now(), 0, 0);
+                        (self.start, f, self.stepped) = (now(), 0, 0);
                         const KEYS: [&str; 7] = [
                             "△ (C)",
                             "○ (Z)",
@@ -2828,18 +2920,19 @@ mod window {
                     // a card with no reply: its gauge rises as its scene ends (no tone when nothing changed)
                     Some(Ev::Meters(m)) => self.screen.set(m, false, None),
                     Some(Ev::Ask(ask)) => {
-                        self.cursor = (0..3).find(|&i| ask.0[i].is_some()).unwrap_or(0);
-                        (self.asked, self.turn) = (Some(Instant::now()), None);
+                        (self.asked, self.turn) = (Some(now()), None);
                         self.choosing = Some(true);
+                        self.screen.choosing(true);
                         self.ask = Some(ask);
                         self.prompt();
                     }
-                    Some(Ev::End(won)) => {
+                    Some(Ev::End(won, awards)) => {
+                        self.awards = awards;
                         println!(
-                            "match over {}-{}: Z goes on (the start screen, or a story's list)",
+                            "match over {}-{}: Z goes on (the start screen, or a story's result pages)",
                             won[0], won[1]
                         );
-                        self.over = Some((won, Instant::now()));
+                        self.over = Some((won, now()));
                     }
                     None => {}
                 }
@@ -2847,28 +2940,42 @@ mod window {
             sc.first + f.max(0)
         }
 
-        /// The battle screen's sprites now: the meters, and the hand while side 0 chooses.
-        fn hud(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
-            let hand = self.ask.as_ref().map(|(hand, _, _)| hud::Hand {
+        /// Side 0's hand while it chooses.
+        fn hand(&self) -> Option<hud::Hand> {
+            let (hand, combos, _) = self.ask.as_ref()?;
+            Some(hud::Hand {
                 kinds: hand.clone().map(|c| c.map(|c| c.kind)),
                 front: self.cursor,
                 turn: self
                     .turn
-                    .map(|(old, right, at)| (old, right, at.elapsed().as_secs_f32() * 30.0)),
-                open: self.asked.map_or(hud::TIME_LIMIT, |a| a.elapsed().as_secs_f32() * 30.0),
-            });
-            // while side 0 chooses, the front card's text ("" for an empty slot) and, during a turn, the old front
+                    .map(|(old, right, at)| (old, right, since(at) * 30.0)),
+                open: self.asked.map_or(hud::TIME_LIMIT, |a| since(a) * 30.0),
+                marks: [0, 1, 2].map(|i| {
+                    let cut_in = hand[i].as_ref().is_some_and(|c| c.cut_in);
+                    hud::mark(combos.contains(&i), cut_in)
+                }),
+                short: None,
+            })
+        }
+
+        /// The battle screen's sprites now: the meters, and the hand while side 0 chooses.
+        fn hud(&mut self, data: &Data, r: &mut render::Renderer) -> Vec<SpriteDraw> {
+            let gone = self.chosen.map(|c| since(c) * 30.0).filter(|&u| u < hud::SHORT);
+            let left = self.short.as_ref().zip(gone);
+            let hand = self.hand().or(left.map(|((h, _), u)| hud::Hand { short: Some(u), turn: None, ..*h }));
+            // while side 0 chooses, the front card's text (NO_CARD for an empty slot) and, during a turn, the old front
             // card's; after the choice, the played card's, which is its line's (the hand's decide shows it), and a
             // combo's next card's
             let text = |i: usize| {
                 let card = self.ask.as_ref().and_then(|a| a.0[i].as_ref());
-                card.map_or("", |c| c.text.as_str())
+                card.map_or(NO_CARD, |c| c.text.as_str())
             };
             let cards = match &self.ask {
                 Some(_) => [text(self.cursor), self.turn.map_or("", |t| text(t.0))],
+                None if left.is_some() => [left.map_or("", |((_, text), _)| text.as_str()), ""],
                 None => [self.subtitle.0.as_str(), self.next_card.as_str()],
             };
-            let line_t = self.start.elapsed().as_secs_f32() * 30.0;
+            let line_t = since(self.start) * 30.0;
             let (banner, cards) = match &self.coming {
                 Some((Some(b), [text, after], due)) => (Some((*b, line_t - *due as f32)), [text.as_str(), after]),
                 _ => (self.banner.map(|b| (b, line_t)), cards),
@@ -2879,9 +2986,15 @@ mod window {
                 self.screen.step();
             }
             self.stepped = self.stepped.max(now);
-            if let (true, Some(c)) = (self.starts && hud::flat(self.rounds - 1, line_t), &self.clear) {
+            if let (true, Some(c)) = (self.starts && hud::flat(line_t), &self.clear) {
                 return vec![c.clone()];
             }
+            // on the update before the next line its prompt is the current one, so this line's is carried
+            let current = self.prompt.clone().map(|p| (p, line_t));
+            let (prompt, carried) = match (&self.buttons, &self.coming) {
+                (Some(p), Some(c)) if line_t >= c.2 as f32 - 1.0 => (Some((p.clone(), line_t - c.2 as f32)), current),
+                _ => (current, self.carried.clone().map(|(p, f)| (p, f + line_t))),
+            };
             let v = hud::View {
                 meters: self.screen.meters,
                 under: self.screen.under,
@@ -2893,10 +3006,10 @@ mod window {
                     .then_some((self.rounds.saturating_sub(1), line_t)),
                 ended: self.ended.map(|w| (self.rounds.saturating_sub(1), w, line_t)),
                 banner,
-                prompt: self.prompt.clone().map(|p| (p, line_t)),
-                carried: self.carried.clone().map(|(p, f)| (p, f + line_t)),
+                prompt,
+                carried,
                 fx: self.screen.fx(),
-                t: self.shown.elapsed().as_secs_f32() * 30.0,
+                t: since(self.shown) * 30.0,
             };
             let shown = match self.text_over {
                 true => "",
@@ -2906,7 +3019,7 @@ mod window {
                 return self.hud.draws(data, r, &v, shown, cards);
             };
             // port-only: the match's result over the last scene, once the round card has gone; the battle screen
-            // stays hidden. shortcut: the game plays the winner's line and its result pages here (phase 6)
+            // stays hidden. shortcut: the game plays the winner's line here; `After` has the result pages
             let mut out = vec![];
             let result = if won[0] > won[1] { "勝利" } else { "敗北" };
             self.hud
@@ -2919,9 +3032,18 @@ mod window {
             out
         }
 
+        /// The finished match's numbers for the story battle `at`.
+        fn score(&self, at: (usize, usize)) -> Option<result::Score> {
+            let won = self.over?.0;
+            let won = won[0] > won[1];
+            let (time, awards) = (self.thought, self.awards);
+            let rank = result::rank(won, self.setup.tutorial, time, awards);
+            Some(result::Score { at, won, time, awards, rank })
+        }
+
         /// The battle screen's tones since the last call and the prompt's tones due by now that have not played yet.
         fn tones(&mut self) -> Vec<i32> {
-            let t = self.start.elapsed().as_secs_f32() * 30.0;
+            let t = since(self.start) * 30.0;
             let due: Vec<i32> = self.prompt.as_ref().map_or(vec![], |p| {
                 let s = p.sounds().into_iter().skip(self.played);
                 s.take_while(|s| s.0 <= t).map(|s| s.1).collect()
@@ -2954,7 +3076,7 @@ mod window {
                     KeyCode::KeyS => 5,
                     _ => return,
                 };
-                let t = self.start.elapsed().as_secs_f32() * 30.0;
+                let t = since(self.start) * 30.0;
                 if let Some(p) = &mut self.prompt {
                     p.key(key, t);
                 }
@@ -2969,21 +3091,17 @@ mod window {
             let c = match k {
                 KeyCode::ArrowLeft | KeyCode::ArrowRight => {
                     let step = if k == KeyCode::ArrowLeft { 2 } else { 1 };
-                    // the next slot with a card, skipping empty ones
-                    // shortcut: the game moves one place, onto an empty slot too (its text "……", FUN_00078278), so
-                    // a turn past an empty slot draws the new text on the wrong card for 4 updates; rare (a short deck)
-                    let next = (1..=3)
-                        .map(|n| (self.cursor + n * step) % 3)
-                        .find(|&i| hand[i].is_some());
+                    // one place, onto an empty slot too (FUN_00078278); the front slot stays as it is from turn to turn
+                    // (live, test 102)
                     let old = self.cursor;
-                    self.cursor = next.unwrap_or(self.cursor);
-                    if self.cursor != old {
-                        self.turn = Some((old, k == KeyCode::ArrowRight, Instant::now()));
-                    }
+                    self.cursor = (old + step) % 3;
+                    self.turn = Some((old, k == KeyCode::ArrowRight, now()));
                     self.hand_tones.push(0);
                     return self.prompt();
                 }
                 KeyCode::KeyZ => Choice::Card(self.cursor),
+                // □ on an empty slot plays no card, as ○ does (FUN_0003f5e8 takes the empty slot's path first)
+                KeyCode::KeyX if hand[self.cursor].is_none() => Choice::Card(self.cursor),
                 KeyCode::KeyX => Choice::Combo(self.cursor),
                 KeyCode::KeyC => Choice::Special,
                 _ => return,
@@ -2993,7 +3111,7 @@ mod window {
 
         /// Whether side 0's hand is turning (the 4 updates after ← or →).
         fn turning(&self) -> bool {
-            self.turn.is_some_and(|t| t.2.elapsed().as_secs_f32() * 30.0 < 4.0)
+            self.turn.is_some_and(|t| since(t.2) * 30.0 < 4.0)
         }
 
         /// Plays side 0's choice, if its hand allows it.
@@ -3011,8 +3129,17 @@ mod window {
                 Choice::Combo(_) => self.hand_tones.push(23),
                 Choice::Special => {}
             }
+            // the hand leaves by its short exit after △ and an empty slot (its +0x40 is 3; live, test 102)
+            let card = hand[self.cursor].as_ref();
+            let short = c == Choice::Special || card.is_none();
+            let text = card.map_or(NO_CARD, |c| &c.text).to_string();
+            self.short = self.hand().filter(|_| short).map(|h| (h, text));
             let _ = self.pick.send(c);
-            (self.ask, self.choosing, self.chosen) = (None, Some(false), Some(Instant::now()));
+            // battle +0x80 counts the updates in state 1 (`FUN_00035c94`); the time-out has taken `asked`
+            // shortcut: a turn of the hand can stretch it past the limit by up to 4 updates, which are not counted
+            self.thought += self.asked.map_or(hud::TIME_LIMIT, |a| (since(a) * 30.0).min(hud::TIME_LIMIT)) as u32;
+            (self.ask, self.choosing, self.chosen) = (None, Some(false), Some(now()));
+            self.screen.choosing(false);
         }
 
         fn prompt(&self) {
@@ -3020,7 +3147,11 @@ mod window {
                 return;
             };
             let special = if *full { ", C special (△)" } else { "" };
-            println!("your turn: ←/→ card, Z play (○), X combo (□){special}");
+            let at = match UPDATE.load(Relaxed) {
+                u32::MAX => String::new(),
+                n => format!(" (update {n})"),
+            };
+            println!("your turn{at}: ←/→ card, Z play (○), X combo (□){special}");
             for (i, c) in hand.iter().enumerate() {
                 let Some(c) = c else { continue };
                 println!(
@@ -3341,7 +3472,7 @@ mod window {
 
     /// A text drawn as the menus' centred texts (anchors 2 / 2, `FUN_00021628`): its rows left-aligned in a block
     /// centred on `centre`, the block n × (`size` + 2) high and as wide as its widest row; row k's top is
-    /// k × (`size` + 2 + 8s) below the block's (s = size / 24).
+    /// k × (`size` + 2 + 8s) below the block's (s = size / 24), with the 2 above its line box (measured, test 102).
     fn text_block(
         hud: &mut Hud,
         data: &Data,
@@ -3357,7 +3488,7 @@ mod window {
         let pitch = size + 2.0 + 8.0 * size / 24.0;
         let top = centre[1] - rows.len().max(1) as f32 * (size + 2.0) / 2.0;
         for (k, row) in rows.iter().enumerate() {
-            let at = [left + widths[k] / 2.0, top + size + pitch * k as f32];
+            let at = [left + widths[k] / 2.0, top + 2.0 + size + pitch * k as f32];
             hud.text(data, r, row, false, false, size, at, out);
         }
     }
@@ -3615,12 +3746,21 @@ mod window {
     }
 
     /// After a story match: the list of what next (a 4-row dialog, `FUN_00046dd0`), and the yes/no before leaving
-    /// the story (`FUN_00047ac4`), over the battle's last frame; stepped 30 times a second as the title. ✕ is V.
-    /// shortcut: the game shows its own result screens first; the engine's 勝利 / 敗北 stands in for them
+    /// the story (`FUN_00047ac4`), over the result page; stepped 30 times a second as the title. ✕ is V.
     struct After {
         /// the battle played, as (chapter, battle), and whether side 0 won
         at: (usize, usize),
         won: bool,
+        /// the result page showing, which stays under the list; the black over it in sixths, and whether it goes
+        page: result::Page,
+        dark: u32,
+        leaving: bool,
+        /// the updates from the end of the fade to the page's first (3 seen on page 0xF, test 102; the three pages
+        /// start by the same code: FUN_000464e8, FUN_000469b4, FUN_000473b4)
+        hold: u32,
+        /// the story's rank and its battles', and the doughnuts shown
+        ranks: (usize, [usize; 4]),
+        doughnuts: u32,
         /// system text groups 1 (the rows, the confirms) and 0 (はい, いいえ, the bar's labels)
         texts: Vec<String>,
         labels: Vec<String>,
@@ -3637,10 +3777,19 @@ mod window {
     }
 
     impl After {
-        fn new(data: &Data, at: (usize, usize), won: bool) -> After {
-            let mut a = After {
-                at,
-                won,
+        /// `progress` already has the match in it.
+        fn new(data: &Data, score: result::Score, progress: &menu::Progress) -> After {
+            let c = score.at.0;
+            println!("result page: {score:?}");
+            After {
+                at: score.at,
+                won: score.won,
+                page: After::open(data, result::Kind::Match, score),
+                dark: 6,
+                leaving: false,
+                hold: 3,
+                ranks: (progress.story_rank(c), progress.ranks[c]),
+                doughnuts: progress.doughnuts.saturating_sub(result::doughnuts(&score)),
                 texts: strings(&data.file(14266)),
                 labels: strings(&data.file(14267)),
                 dialog: None,
@@ -3651,15 +3800,117 @@ mod window {
                 steps: 0,
                 fade: None,
                 next: None,
-            };
-            // no list there: the engine fades to black and opens the main menu (the game shows its result pages first)
-            if ends_story(at, won) {
-                println!("after battle: won");
-                a.fade = Some((Next::Main, 0));
-            } else {
-                a.list(data);
             }
-            a
+        }
+
+        fn open(data: &Data, kind: result::Kind, score: result::Score) -> result::Page {
+            result::Page::new(kind, score, |id| sprite::Ama(data.file(id)).anims())
+        }
+
+        /// ○ on the page or its list.
+        fn confirm(&mut self) {
+            match &mut self.dialog {
+                Some((d, _)) => d.confirm(),
+                None if self.dark == 0 && self.hold == 0 => self.page.press(),
+                None => {}
+            }
+        }
+
+        /// One update of the page, which starts once it has faded in. A closed one leaves over 0.2 s of black for the
+        /// story's own (after a chapter's battle 3) and page 0x12 (after a won story), else the list opens over it.
+        /// shortcut: the game shows "Now Loading" between the pages; the engine's are loaded at once
+        fn step_page(&mut self, data: &Data, hud: &Hud) {
+            if self.leaving {
+                self.dark += 1;
+                if self.dark == 7 {
+                    let kind = match self.page.kind {
+                        result::Kind::Match if self.at.0 > 0 => result::Kind::Story(self.ranks.0, self.ranks.1),
+                        _ => result::Kind::Next,
+                    };
+                    self.page = After::open(data, kind, self.page.score);
+                    (self.dark, self.leaving, self.hold) = (6, false, 3);
+                    println!("result page: {kind:?}");
+                }
+                return;
+            }
+            self.dark = self.dark.saturating_sub(1);
+            if self.dark > 0 || self.page.closed {
+                return;
+            }
+            if self.hold > 0 {
+                self.hold -= 1;
+                return;
+            }
+            let page = &mut self.page;
+            let files = page.files.clone();
+            page.step(|w, i| hud.files[&files[w]].0.len(i));
+            if std::mem::take(&mut page.paid) {
+                self.doughnuts = (self.doughnuts + result::doughnuts(&page.score)).min(9999);
+            }
+            if page.closed {
+                self.close_page(data);
+            }
+        }
+
+        fn close_page(&mut self, data: &Data) {
+            match self.page.kind {
+                result::Kind::Next => self.fade = Some((Next::Main, 0)),
+                _ if ends_story(self.at, self.won) => self.leaving = true,
+                _ => self.list(data),
+            }
+        }
+
+        /// The page: its files' shown anims, the awards on their anchors (`FUN_000a3558`: size 12, a column), the
+        /// button bar and over it the doughnuts and their count (`FUN_000a4db4`: size 14, × and four digits).
+        fn draw_page(&self, hud: &mut Hud, data: &Data, r: &mut render::Renderer, out: &mut Vec<SpriteDraw>) {
+            let page = &self.page;
+            let bar = page.bar() && !page.closed;
+            for (w, &id) in page.files.iter().enumerate() {
+                if id == result::DOUGHNUTS {
+                    if bar {
+                        bar_draws(hud, data, r, &self.labels, &[(0, 0)], out);
+                    }
+                }
+                let (ama, sizes) = &hud.files[&id];
+                for (i, a) in page.anims[w].iter().enumerate().filter(|(_, a)| a.shown()) {
+                    sprite_draws(ama, sizes, HUD_SET + id as usize, i, a.t, HUD_LAYER, [0.0; 2], out);
+                }
+            }
+            if let result::Kind::Match = page.kind {
+                for (text, anim, node) in page.awards() {
+                    let a = &page.anims[2][anim];
+                    let ama = &hud.files[&page.files[2]].0;
+                    let (Some(at), alpha) = (ama.node_pos(anim, a.t, node), ama.node_alpha(anim, a.t, node)) else {
+                        continue;
+                    };
+                    if a.play == menu::Play::Hidden {
+                        continue;
+                    }
+                    let (n, text) = (out.len(), self.texts.get(text).map_or("", |s| s.as_str()));
+                    hud.text(data, r, text, true, true, 12.0, at, out);
+                    for v in out[n..].iter_mut().flat_map(|d| d.0.iter_mut()) {
+                        v.col[3] *= alpha.unwrap_or(1.0);
+                    }
+                }
+                let ama = &hud.files[&result::DOUGHNUTS].0;
+                let [times, count] = [1, 2].map(|n| ama.node_pos(0, page.anims[3][0].t, n).unwrap_or_default());
+                let mut put = |hud: &mut Hud, text: &str, [x, y]: [f32; 2]| {
+                    let w = text_width(hud, data, text, 14.0);
+                    // the game places it by its top left corner, a row's gap of 2 above its line box
+                    hud.text(data, r, text, false, false, 14.0, [x + w / 2.0, y + 2.0 + 14.0], out);
+                    w
+                };
+                put(hud, self.texts.get(330).map_or("×", |s| s.as_str()), times);
+                let mut x = count[0];
+                for d in format!("{:04}", self.doughnuts).chars() {
+                    x += put(hud, d.encode_utf8(&mut [0; 4]), [x, count[1]]);
+                }
+            } else if bar {
+                bar_draws(hud, data, r, &self.labels, &[(0, 0)], out);
+            }
+            if self.dark > 0 {
+                out.push(screen_fill([0.0, 0.0, 0.0, (255 * self.dark.min(6) / 6) as f32 / 255.0]));
+            }
         }
 
         /// The list (group 1): won 0xB0 次へ, 0xB1 語録選択して次へ; lost 0xB4 再戦する, 0xB5 語録選択して再戦する;
@@ -3678,8 +3929,12 @@ mod window {
         fn draws(&mut self, hud: &mut Hud, data: &Data, r: &mut render::Renderer, out: &mut Vec<SpriteDraw>) {
             hud.load(data, r, menu::DIALOG_FILE);
             let now = updates(self.start);
-            let boxes = &hud.files[&menu::DIALOG_FILE].0;
             for _ in self.steps..now {
+                for &id in &self.page.files {
+                    hud.load(data, r, id);
+                }
+                self.step_page(data, hud);
+                let boxes = &hud.files[&menu::DIALOG_FILE].0;
                 step_dialog(&mut self.dialog, boxes, &mut self.tones, &mut self.voices);
                 // FUN_00097270(0.2, 1): to black in 1 / (0.2 · 30) a step, then the next sequence
                 // shortcut: the game fades back in over the battle, saves, and fades out again first (no saves here)
@@ -3709,6 +3964,10 @@ mod window {
                 (Some(false), Some(_)) => self.list(data),
                 (None, _) => {}
             }
+            for &id in &self.page.files {
+                hud.load(data, r, id);
+            }
+            self.draw_page(hud, data, r, out);
             if let Some((d, texts)) = &self.dialog
                 && d.shown()
             {
@@ -3747,7 +4006,7 @@ mod window {
                 pick: pick_rx,
                 landed: landed_rx,
             };
-            let (_, won) = data.battle(
+            let (_, won, awards) = data.battle(
                 &owned,
                 seed,
                 &mut me,
@@ -3755,7 +4014,7 @@ mod window {
                     let _ = ev_tx.send(Ev::Show(side, line, m, banner, input, cut));
                 },
             );
-            let _ = ev_tx.send(Ev::End(won));
+            let _ = ev_tx.send(Ev::End(won, awards));
         });
         Live {
             setup: battle::setup(&data.registry.0, arg),
@@ -3763,15 +4022,17 @@ mod window {
             pick,
             rng: battle::Rng(seed),
             speaker: 1,
-            start: Instant::now(),
+            start: now(),
             done: 0,
             // the first round's title waits for nothing
             cut: true,
             line: (0, 0),
             next: None,
             chosen: None,
+            short: None,
             text_over: false,
             coming: None,
+            buttons: None,
             ask: None,
             cursor: 0,
             asked: None,
@@ -3780,7 +4041,7 @@ mod window {
             choosing: None,
             hud: Hud::default(),
             screen: hud::Shown::default(),
-            shown: Instant::now(),
+            shown: now(),
             stepped: 0,
             subtitle: (String::new(), -1),
             next_card: String::new(),
@@ -3788,7 +4049,7 @@ mod window {
             starts: false,
             banner: None,
             ended: None,
-            quiet: false,
+            quiet: true,
             clear: None,
             prompt: None,
             carried: None,
@@ -3798,6 +4059,8 @@ mod window {
             held: [false; 2],
             over: None,
             jingle: false,
+            thought: 0,
+            awards: 0,
         }
     }
 
@@ -3872,13 +4135,13 @@ mod window {
         }
     }
 
-    /// What comes after the movies queued: the title page, a story battle (chapter, battle), or the list after a
-    /// story battle (its chapter and battle, and whether side 0 won).
+    /// What comes after the movies queued: the title page, a story battle (chapter, battle), or the result pages of
+    /// one.
     #[derive(Clone, Copy)]
     enum Then {
         Title,
         Battle(usize, usize),
-        After((usize, usize), bool),
+        After(result::Score),
     }
 
     /// The window and its surface.
@@ -3924,9 +4187,9 @@ mod window {
         then: Option<Then>,
         /// the screen fading, over everything
         fade: Option<Fade>,
-        /// the sound device; silent with --background, none in `write_menu`
+        /// the sound device; silent with --background, none in `write`
         sound: Option<audio::Output>,
-        /// the window and its surface: none in `write_menu`
+        /// the window and its surface: none in `write`
         state: Option<(
             Option<Shown>,
             render::Renderer,
@@ -3949,15 +4212,15 @@ mod window {
             Scene::build(&self.args, self.data, r)
         }
 
-        /// Stops the sounds, and starts a match's BGM from its first frame, looped, as --out mixes it.
+        /// Stops the sounds, and starts a match's BGM, looped, unless its round has yet to start it (Live::quiet).
         /// shortcut: the game fades what is left on the stream over 30 frames first (`FUN_00033fbc`)
         fn bgm(&mut self) {
             if let Some(o) = &self.sound {
                 o.stop();
             }
             self.music = None;
-            let bgm = self.live.as_ref().and_then(|l| battle::bgm(&l.setup));
-            self.play_music(bgm);
+            let live = self.live.as_ref().filter(|l| !l.quiet);
+            self.play_music(live.and_then(|l| battle::bgm(&l.setup)));
         }
 
         /// Plays navigator voice `id` (`FUN_000ca10c`) in place of the one playing.
@@ -3973,6 +4236,11 @@ mod window {
                 u32::MAX => println!("voice {id:#x}: ID{file:05}"),
                 n => println!("update {n}: voice {id:#x}: ID{file:05}"),
             }
+            self.say(file);
+        }
+
+        /// Plays a voice's file in place of the one playing.
+        fn say(&mut self, file: u32) {
             if let Some(p) = self.data.sound(&scene::Sound::File(file)) {
                 let secs = p.samples.len() as f64 / p.channels as f64 / p.rate as f64;
                 self.voice_end = now() + Duration::try_from_secs_f64(secs).unwrap_or_default();
@@ -4040,7 +4308,7 @@ mod window {
                 Then::Title => [[0, 0, 0]].into(),
                 Then::Battle(c, b) => [[c + 1, b, 0]].into(),
                 // column 2 has a movie only in battle 3's row
-                Then::After((c, b), true) => [[c + 1, b, 1], [c + 1, b, 2]].into(),
+                Then::After(result::Score { at: (c, b), won: true, .. }) => [[c + 1, b, 1], [c + 1, b, 2]].into(),
                 Then::After(..) => [].into(),
             };
             self.then = Some(then);
@@ -4071,7 +4339,7 @@ mod window {
                     self.story_back = Some((c, b));
                     self.reload();
                 }
-                Some(Then::After(at, won)) => self.after = Some(After::new(self.data, at, won)),
+                Some(Then::After(score)) => self.after = Some(After::new(self.data, score, &self.progress)),
                 None => {}
             }
         }
@@ -4174,7 +4442,7 @@ mod window {
                         }
                         KeyCode::KeyZ => s.confirm(self.data),
                         KeyCode::KeyV => s.page.cancel(),
-                        KeyCode::KeyX => println!("not in the engine yet: 暦語録選択"),
+                        KeyCode::KeyX | KeyCode::KeyC => println!("not in the engine yet: 暦語録選択"),
                         KeyCode::Escape => self.exit = true,
                         _ => {}
                     }
@@ -4190,26 +4458,25 @@ mod window {
                     if let (true, Some((d, _))) = (down, &mut a.dialog) {
                         match k {
                             KeyCode::ArrowUp | KeyCode::ArrowDown => d.move_cursor(k == KeyCode::ArrowDown),
-                            KeyCode::KeyZ => d.confirm(),
                             KeyCode::KeyV => d.cancel(),
                             _ => {}
                         }
                     }
+                    if down && k == KeyCode::KeyZ {
+                        a.confirm();
+                    }
                     return;
                 }
                 // Esc leaves the match; once it is over, Z goes back to the start screen, or after a story's match
-                // opens the list of what next
+                // opens the result pages
                 // Z counts after a second of the result, so a Z still mashed for the last prompt does not skip it
                 let done = l
                     .over
-                    .is_some_and(|(_, t)| t.elapsed().as_secs_f32() >= 1.0);
-                if let (true, true, KeyCode::KeyZ, Some(at), Some((won, _))) =
-                    (down, done, k, self.story_back, l.over)
-                {
-                    if won[0] > won[1] {
-                        self.progress.won(at);
-                    }
-                    return self.queue(Then::After(at, won[0] > won[1]));
+                    .is_some_and(|(_, t)| since(t) >= 1.0);
+                let score = self.story_back.and_then(|at| l.score(at));
+                if let (true, true, KeyCode::KeyZ, Some(score)) = (down, done, k, score) {
+                    self.progress.add(&score);
+                    return self.queue(Then::After(score));
                 }
                 let leave = down && (k == KeyCode::Escape || (done && k == KeyCode::KeyZ));
                 if !leave {
@@ -4219,10 +4486,8 @@ mod window {
                     return;
                 }
                 // a won story match opens the next story also when left with Esc (port-only path)
-                if let (Some(at), Some((won, _))) = (self.story_back, l.over)
-                    && won[0] > won[1]
-                {
-                    self.progress.won(at);
+                if let Some(score) = score {
+                    self.progress.add(&score);
                 }
                 // the battle thread ends at its next wait (left)
                 self.live = None;
@@ -4367,8 +4632,8 @@ mod window {
                     }
                 }
             }
-            // the list after a story match has decided: the story's next battle (or the same again), the story list
-            // or the main menu
+            // the list or the last page after a story match has decided: the story's next battle (or the same again),
+            // the story list or the main menu
             if let Some(next) = self.after.as_ref().and_then(|a| a.next) {
                 self.after = None;
                 self.live = None;
@@ -4434,6 +4699,12 @@ mod window {
             for (id, navigator) in said {
                 self.voice(id, navigator);
             }
+            for id in self.after.as_mut().map_or(vec![], |a| std::mem::take(&mut a.page.voices)) {
+                self.voice(id, 0);
+            }
+            for id in self.after.as_mut().map_or(vec![], |a| std::mem::take(&mut a.page.streams)) {
+                self.say(self.data.registry.get(0, id));
+            }
             // a page starts on the fade in's last step (test 93)
             let fading = self.fade.as_ref().is_some_and(|f| f.steps() < 6);
             let speaking = now() < self.voice_end;
@@ -4457,7 +4728,10 @@ mod window {
             };
             scene.advance_to(self.data, f);
             // shortcut: a sound starts when the window draws its frame, so up to a frame late
-            let tones = self.live.as_mut().map_or(vec![], |l| l.tones());
+            let mut tones = self.live.as_mut().map_or(vec![], |l| l.tones());
+            if let Some(a) = &mut self.after {
+                tones.append(&mut a.page.tones);
+            }
             let tones = tones
                 .into_iter()
                 .map(|id| scene::Sound::Se { chr: None, id });
@@ -4473,6 +4747,7 @@ mod window {
             }
             if let Some(a) = &mut self.after {
                 sys.append(&mut a.tones);
+                sys.append(&mut a.page.sys);
             }
             let sys = sys.into_iter().map(scene::Sound::Sys);
             // the scene behind a movie still runs: its sounds are dropped, only the movie's own plays
@@ -4531,6 +4806,9 @@ mod window {
             }
             let view = scene.frame(f, &posed, &sprites);
             let (Some((win, _)), Some(frame)) = (win, frame) else {
+                if UPDATE.load(Relaxed) < FROM.load(Relaxed) {
+                    return;
+                }
                 let (w, h) = out_size(self.args.scale);
                 let path = format!("{}/frame_{:05}.png", self.args.out, UPDATE.load(Relaxed));
                 image::save_buffer(&path, &r.draw_to_image(&view, w, h), w, h, image::ColorType::Rgba8).unwrap();
@@ -4685,13 +4963,16 @@ mod window {
         }
     }
 
-    /// --keys: each press's update and the key that stands for its button in the menus.
+    /// --keys: each press's update and the key that stands for its button.
     pub fn parse_keys(s: &str) -> Vec<(u32, KeyCode)> {
         let key = |button| match button {
             "start" => KeyCode::Enter,
             "circle" => KeyCode::KeyZ,
             "cross" => KeyCode::KeyV,
-            "triangle" => KeyCode::KeyX,
+            "triangle" => KeyCode::KeyC,
+            "square" => KeyCode::KeyX,
+            "l" => KeyCode::KeyA,
+            "r" => KeyCode::KeyS,
             "up" => KeyCode::ArrowUp,
             "down" => KeyCode::ArrowDown,
             "left" => KeyCode::ArrowLeft,
@@ -4710,23 +4991,29 @@ mod window {
         assert_eq!(parse_keys("120:start,200:circle"), want);
     }
 
-    /// --menu with --out: the window's screens to `out`/frame_NNNNN.png, one a game update, with --keys' presses,
-    /// each let go on the next update.
-    /// shortcut: ends where a match starts (--battle with --out renders those)
-    pub fn write_menu(mut args: Args, data: &'static Data) {
-        let frames = args.frames.expect("--menu with --out needs --frames");
+    /// --out with --menu, or with --battle and --window: the window's screens to `out`/frame_NNNNN.png, one a game
+    /// update, with --keys' presses, each let go on the next update.
+    pub fn write(mut args: Args, data: &'static Data, battle: Option<&str>) {
+        let frames = args.frames.expect("the window's screens with --out need --frames");
         let keys = std::mem::take(&mut args.keys);
+        FROM.store(std::mem::take(&mut args.start) as u32, Relaxed);
         // the same frames and voices each run
         args.seeded = true;
         std::fs::create_dir_all(&args.out).unwrap();
         UPDATE.store(0, Relaxed);
-        let mut app = App::new(args, data, None);
+        let live = battle.map(|b| start(&args, data, b));
+        let mut app = App::new(args, data, live);
+        // a story's battle goes on to its result pages, as one chosen in the story list
+        app.story_back = battle
+            .and_then(|b| b.split_once(':'))
+            .and_then(|(c, b)| Some((c.parse().ok()?, b.parse().ok()?)))
+            .filter(|&(c, b)| c < menu::STORIES && b < 4);
         let (device, queue) = gpu();
         let mut r = render::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
         let scene = app.scene(&mut r);
         app.state = Some((None, r, scene, now()));
         let mut n = 0;
-        while n < frames && app.live.is_none() {
+        while n < frames && !app.exit {
             UPDATE.store(n, Relaxed);
             for &(at, k) in &keys {
                 if n == at || n == at + 1 {

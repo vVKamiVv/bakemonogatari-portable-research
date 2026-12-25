@@ -861,6 +861,8 @@ pub struct Card {
     pub factor: f32,
     pub strength: i32,
     pub text: String,
+    /// whether it can cut in on the other side's card and the gauge pays for it (FUN_0004b3b0)
+    pub cut_in: bool,
 }
 
 impl Card {
@@ -933,7 +935,8 @@ impl Me for Auto {
         let best = (0..3)
             .filter(|&i| f(i).is_some())
             .max_by(|&i, &j| f(i).partial_cmp(&f(j)).unwrap().then(j.cmp(&i)));
-        Choice::Card(best.expect("Me::choose is asked only with a card to play or a full gauge"))
+        // with no card left its turn plays none, as ○ on an empty slot does
+        Choice::Card(best.unwrap_or(0))
     }
 }
 
@@ -1422,6 +1425,7 @@ mod tests {
                 factor,
                 strength: 0,
                 text: String::new(),
+                cut_in: false,
             })
         };
         // the choice's tone (FUN_0003f5e8): strength 300 or more 15, else the matchup's 2 / 19 / 1
@@ -1435,6 +1439,14 @@ mod tests {
                 tone(1.0, -300)
             ],
             [Some(2), Some(19), Some(1), Some(15), Some(15)]
+        );
+        assert_eq!(
+            Auto(parse_picks("s")).choose(&[None, None, None], &[], true),
+            Choice::Special
+        );
+        assert_eq!(
+            Auto(Default::default()).choose(&[None, None, None], &[], false),
+            Choice::Card(0)
         );
         let hand = [card(1.0), card(1.2), card(1.2)];
         let mut me = Auto(parse_picks("3"));

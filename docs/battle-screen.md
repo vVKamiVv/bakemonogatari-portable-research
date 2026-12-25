@@ -58,11 +58,18 @@ is played, `FUN_00036830` sets a wait of 30 frames (battle +0x60). When it runs 
 the bar's value (+0x4C) by the push (+0x54) over 30 frames (+0x5C). Each frame `FUN_00037114` sets the bar to start +
 push × ((30 − frames left) × 100 / 30) / 100, in integers, and hands it to the widget. The widget (`FUN_0006f4e0`,
 `FUN_0006eef4`) blends from what it shows to that value, a fifth more each frame, starting again whenever the value
-changes. So the shown bar starts moving 30 frames after the card and settles about 34 frames later. When battle +100 is
-set, the strip shakes by ±2 pixels for 10 frames (read). In a tutorial (setup +0x28 set, `FUN_00036bbc`), `FUN_00037114`
-holds the moving bar at ±999, so the bar cannot end a tutorial. The engine plays the tutorial as a normal battle and
-does not hold it. `FUN_0003a2bc` also plays the push's tones, and the engine plays them when the bar starts moving
-(tests 53 and 85; [audio-format.md](audio-format.md#how-the-game-plays-sound)).
+changes. So the shown bar starts moving 30 frames after the card and settles about 34 frames later.
+
+In a tutorial (setup +0x28 set, `FUN_00036bbc`), `FUN_00037114` holds the moving bar at ±999, so the bar cannot end a
+tutorial. The engine plays the tutorial as a normal battle and does not hold it. `FUN_0003a2bc` also plays the push's
+tones, and the engine plays them when the bar starts moving (tests 53 and 85;
+[audio-format.md](audio-format.md#how-the-game-plays-sound)).
+
+**The shake** (every update logged in test 102; the rule read from the code). A push of 300 or more, for either side,
+sets battle +100 (`FUN_0003a2bc`). Each of the move's 30 updates then sets the bar widget's +0x34 to 10 (`FUN_00037114`
+→ `FUN_0006f500`), and the widget counts it down. While it is above 0, `FUN_0006eef4` moves the strip, the fill and the
+bar-tip icon together, by a new random −2 to 2 pixels on each axis every update. So the shake ends 9 updates after the
+move. The engine does the same (`hud::Shown::shaking`), but with its own random numbers, not the game's.
 
 **Bar-tip icon** (the player side's icon file): its anim 0 is an invisible node whose frame is the bar's frame, so
 it moves along the bar ((60, 15) at frame 0, (240, 15) at 100, (420, 15) at 200). Anims 1–14 are drawn at that node
@@ -84,8 +91,33 @@ it moves along the bar ((60, 15) at frame 0, (240, 15) at 100, (420, 15) at 200)
 States 1, 2, 3, 8 and 10 go back to idle when the bar's move ends (`FUN_0006eef4` → `FUN_0006e5c0`); state 7 lasts
 until the special ends, and 4 and 5 until the next round starts (`FUN_00043398` case 3 → `FUN_0006e478`). The player's
 gauge becoming full (`FUN_0006e754`, `FUN_0006e3a4`) hides anims 6–14 until the next state change and plays anim 11
-once over frames 0–20. The engine follows this since 2026-12-09 (`hud::icon_anims`, without the widget's shake offset;
-a CPU special's push does not set state 3); not compared with a game frame.
+once over frames 0–20.
+
+**When the states change** (test 102, every update logged):
+
+- A push's state starts on scene frame 29 and goes back to idle on frame 63 (20 pushes, in states 1, 2, 3, 8 and 10).
+  One push could not move the bar, which was already at its end. It kept its state until the round was over.
+- State 7 starts on the update before frame 0 of the special's start line. After a missed press it ends on the update
+  before frame 0 of line 4, the scene for the miss (`FUN_0003ceec`, battle state 0xB). After a counter's race that the
+  player lost, it ends when the race's last line is over (`FUN_0003d088`; read from the code, not logged).
+- States 4 and 5 start on the update the battle enters state 20 (all 7 round ends logged: state 5 five times, and state
+  4 after both rounds of a match that side 0 won). That is 1 update after state 0xF, so 3 updates after the round's last
+  scene is finished ([battle-flow.md](battle-flow.md#the-round)). The bar reaching ±1000 does not start them: in five of
+  these round ends the icon first went back to idle, for 29 to 91 updates.
+- Frame 0 of the loser's line comes 15 updates after the icon's change in 5 of the 7 round ends logged, and 14 in the
+  other two. In the engine it is always 14 (seen in a match that the window's code won on the fixed clock), because the
+  line starts 17 updates after the last scene is finished, where the game takes 17 or 18.
+
+**The first frame drawn.** The HUD manager updates the gauges, then the bar-tip icon, then the bar (`FUN_0006ae24`). The
+battle sets a push's state before that, so its anims show their frame 1 first. The return to idle comes from the bar's
+own update, after the icon's, so idle should show its frame 0 first (read from the code).
+
+The engine follows all of this since test 102 (`hud::icon_anims`, `hud::Shown::coming`, `hud::Shown::turn_over`), with
+one difference: a CPU special's push does not set state 3.
+
+**Checked** (test 102): during a push of 300 or more against the player, the icon's face, the drops flying off it, its
+flashes and the shake's length match the game on 42 updates in a row. The burning face of a special matches from the
+update before its start line, on 28 updates in a row.
 
 ## Gauges
 
@@ -96,7 +128,7 @@ ID13713 (`FUN_00073d4c`, called with each new gauge value): anims 0–2 are the 
 |---|---|
 | under 500 | ring 1 at frame gauge × 180 / 500 |
 | 500–999 | ring 1, and ring 2 at frame (gauge × 180 − 90000) / 500 + 1 (at most 180) |
-| 1000 | the full glow, looping frames 20–108 |
+| 1000 | the full glow, looping frames 20–108, with the label, the △ or nothing in the middle (below) |
 
 **Checked**: gauge 104 shows a small orange arc and 500 a green half ring, as in the game. Ring 1 keeps the frame of
 the last value under 500 that the shown value passed. The shown value (widget +0x28) moves at most 10 a frame towards
@@ -109,14 +141,43 @@ battle enters state 6 (a reply follows) or 0xF (none does; tests 55, 57 and 99).
 the update before its start line's frame 0 (test 99). The engine changes both on the same updates since test 99
 (`battle::SETTLE`; [battle-flow.md](battle-flow.md#the-round)).
 
-Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**:
-壹 and 敵 in the tutorial). Each side's label is 敵 when that side is marked a CPU, else 壹 for side 0 and 貳 for
-side 1 (`FUN_000738f8`). Only side 1 is ever marked, and only in modes 0 (free battle) and 2 (story)
-(`FUN_0006a93c`, `FUN_00073b9c`). So in mode 1 (net battle) side 1's label is 貳; a player on side 1 sees 貳 at the
-left (anim 10) and 壹 at the right (read from the code, 2026-12-10). The engine has no net battles. With a full
-gauge the player's label is hidden and anim 12, a △ glow, loops frames 0–9. The shown value crossing 250 or 500
-upwards plays anim 6 (the player's) or 8 over 17 frames; reaching 1000 plays anim 7 or 9 over 21 frames and sound
-effect 0x16 (`FUN_00073fd4`; read from the code). The engine draws anims 6–9 since 2026-12-09.
+Labels: anim 10 is the player's, anim 11 the other side's. Frame 0 is 壹 (01), 1 貳 (02), 2 敵 (com) (**checked**: 壹 and 敵
+in the tutorial). Each side's label is 敵 when that side is marked a CPU, else 壹 for side 0 and 貳 for side 1
+(`FUN_000738f8`). Only side 1 is ever marked, and only in modes 0 (free battle) and 2 (story) (`FUN_0006a93c`,
+`FUN_00073b9c`). So in mode 1 (net battle) side 1's label is 貳; a player on side 1 sees 貳 at the left (anim 10) and 壹 at
+the right (read from the code, 2026-12-10). The engine has no net battles.
+
+With a full gauge anim 12, a △ glow that loops frames 0–9, takes the label's place while side 0 may choose (below). The
+shown value crossing 250 or 500 upwards plays anim 6 (the player's) or 8 over 17 frames; reaching 1000 plays anim 7 or 9
+over 21 frames and sound effect 0x16 (`FUN_00073fd4`; read from the code). The engine draws anims 6–9 since 2026-12-09.
+**Checked** (test 102, every update logged): at 250 and at 500 the player's anim 6 shows its frame 1 on the update where
+the shown value crosses. The engine had started it on frame 0, one update late, and now does the same as the game.
+
+**A gauge that fills.** On the update where the shown value reaches 1000, the player's anim 7 and the bar-tip icon's
+anim 11 both show their frame 1. The middle of the ring is then plain white, with no label and no △ (seen in test 102;
+until then the engine drew the △ at once). By the code, the arriving value hides the label but does not show the △
+(`FUN_00073d4c`). The △ comes when side 0 may next choose, as long as its special is not used up (player +0x28 clear).
+That is when its mode (player +0x2C) goes to 2 on its own turn (`FUN_0003c538`), or to 4 as the CPU's card starts
+(`FUN_0003c654`).
+
+In the log the △ came 15 updates after the gauge had filled, on the first update of side 0's turn. The loops of the △
+and of the glow both count from the update the gauge fills. So the △'s two white frames came 19 and 20 updates after
+that update.
+
+The label comes back in three cases, each through `FUN_00073c5c`:
+
+- *Side 0 has chosen.* In test 102 the label came back on the update the battle entered state 2.
+- *Side 0's own turn is over* (`FUN_00039b7c` → `FUN_0003c4a8`, as state 0xF ends). This shows only when the gauge fills
+  after the choice, for example while the CPU's reply plays. Test 102 captured that once. The ring stayed white through
+  the reply, and the label came back on the update state 0 started, 1 update after state 0xF. The △ followed 4 updates
+  later, as the CPU's card started.
+- *The round is over* (the same two functions, called for the defender too; read from the code). One round of test 102
+  ended with side 0's gauge full, but the label was already back, so it does not show this case.
+
+The engine does the same since test 102 (`hud::Middle`). Its white ring, △ and glow match the game's captures on every
+update compared (updates 1–27 after the gauge filled). After the CPU's reply and at a round's end it brings the label
+back 3 updates after the scene is finished, 1 update after state 0xF, as the game did after the reply
+(`hud::Shown::turn_over`). A unit test covers this; the frames were not compared there.
 
 Anims 14 / 15 (🚫) mark a side whose special is used up: anim 14 on the player's side, 15 on the other side
 (`FUN_00073cc8`). The mark plays frames 0–5 once and holds frame 5. Its colour key fades it in from frame 0
@@ -169,58 +230,70 @@ The cards are a tall strip at the left of the screen. The 3D view and the subtit
   arrows lie over the bar, within a pixel of where the engine draws them.
 - The front card's type icon: anim 10 + 6 × type, so 10 石 (type 0), 16 鋏 (1), 22 紙 (2) (**checked**: 石 on the
   tutorial's front card). The spread view uses anims 11–12, 17–18, 23–24 (read).
-- Marks on cards: anims 31–33 a combo starter, 34–39 a gauge line (read).
-- A time limit of 150 updates for side 0's choice (read from the code). The hand's count, +0x54, starts at 150.
-  While its run flag, +0x50, is set, `FUN_000745ec` lowers the count by 1 each update. When side 0's turn starts
-  (`FUN_0003c538`), `FUN_0007484c` sets +0x50 and starts tone 3. A pick (event 4) and the hand's reset
-  (`FUN_000743bc`) set +0x54 back to 150. Anim 2, the time bar, shows frame 100 − left × 100 / 150, where left is
-  +0x54, with integer division (`FUN_00075b00`). From frame 0 to 100 the bar grows up the card's frame, from
-  nothing to 207 pixels (drawn from ID13711). In test 95's game captures it is green early in the count, then
-  orange, and red near the end. At 0, `FUN_000748b8` reports the time-out, and the battle posts the front card's
-  slot event, as ○ does (`FUN_0003f0b8`). On an empty front slot, the time-out plays a turn with no card (seen live
-  in test 96, [battle-flow.md](battle-flow.md#scene-slots)). The engine's window does the same (from its code; the
-  window was not run in test 96). **Checked** (test 95, every update logged): while the CPU's card played with side
-  0's hand open (the defender's mode 4, [battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)), +0x50 was 0
-  and +0x54 stayed 150. At the first logged update with the battle in state 1 (the attacker chooses,
-  [battle-flow.md](battle-flow.md#the-round)) and side 0 attacking, +0x50 was 1 and +0x54 was 149. +0x54 then fell
-  by 1 each update, down to 74 at the last update logged. In another run with no key pressed, the hand went to the
-  decide (state 5) 152 updates after the battle entered state 1 with side 0 attacking.
+- Marks beside the front card (read from the code; the engine draws them since test 102). A card that can start a combo
+  shows anim 31 (連撃), one that can cut in anim 34 (割り込み), and one that can do both anim 40. The mark comes in with
+  the front card's icon over frames 0–10, loops 10–18 and leaves over 21–24. While the front card has a mark, the □ sign
+  (anim 5, frame 0) sits on anim 1's node 6 (`FUN_00075c38`). The battle sends the two flags for each card
+  (`FUN_0003c654` and `FUN_0003f5e8` → `FUN_00074810`). A card counts as a starter when `FUN_0004b2ac` says so and its
+  next line exists (`FUN_00040494`), and as a cut-in when `FUN_0004b3b0` says so. The spread view has marks of its own
+  among anims 31–39 (read); the engine has no spread view.
+- A time limit of 150 updates for side 0's choice (read from the code). The hand's count, +0x54, starts at 150. While
+  its run flag, +0x50, is set, `FUN_000745ec` lowers the count by 1 each update. When side 0's turn starts
+  (`FUN_0003c538`), `FUN_0007484c` sets +0x50 and starts tone 3. A pick (event 4) and the hand's reset (`FUN_000743bc`)
+  set +0x54 back to 150. Anim 2, the time bar, shows frame 100 − left × 100 / 150, where left is +0x54, with integer
+  division (`FUN_00075b00`). From frame 0 to 100 the bar grows up the card's frame, from nothing to 207 pixels (drawn
+  from ID13711). In test 95's game captures it is green early in the count, then orange, and red near the end. At 0,
+  `FUN_000748b8` reports the time-out, and the battle posts the front card's slot event, as ○ does (`FUN_0003f0b8`). On
+  an empty front slot, the time-out plays a turn with no card (seen live in test 96,
+  [battle-flow.md](battle-flow.md#scene-slots)). The engine's window does the same (from its code; the window was not
+  run in test 96). **Checked** (test 95, every update logged): while the CPU's card played with side 0's hand open (the
+  defender's mode 4, [battle-flow.md](battle-flow.md#drawing-and-the-cpus-choice)), +0x50 was 0 and +0x54 stayed 150. At
+  the first logged update with the battle in state 1 (the attacker chooses, [battle-flow.md](battle-flow.md#the-round))
+  and side 0 attacking, +0x50 was 1 and +0x54 was 149. +0x54 then fell by 1 each update, down to 74 at the last update
+  logged. In another run with no key pressed, the hand went to the decide (state 5) 152 updates after the battle entered
+  state 1 with side 0 attacking. Test 102 logged the count down to 5. The engine's window was then run on a fixed clock,
+  with the same two keys pressed at the same counts. On 112 updates in a row its bar had the game's height, within one
+  pixel row, and the same change from green to orange.
 
-**Card text**: a text list of 34 entries (read). Entries 0–29 are the player's 30 deck positions, with the card's
-line text from the character's text file. Entries 30–33 are "……" for empty slots. Each is written vertically in
-the game's font ([font-format.md](font-format.md#vertical-text)), white, size 13 (`FUN_00075444`, read). The column
-is centred on a node of ID13711 anim 0, its top 100 pixels above it. The node is found by its segment's id
-(`FUN_0006b9a0`, `FUN_0002b9a4`); ids 0–4 are the anim's five card nodes, and "node N" below is the node with id N.
-`FUN_00079134` picks the id: 3 for the front card, but 1 in the hand's states 5 and 0xE (the decide and the update
-after it; read from the code). On anim 0's frames 120–150, node 3 moves to x 148 and is hidden, and node 1 is the
-card shown, at (28, 154), where the idle hand's node 3 stands (drawn from ID13711). So the chosen card's text
-stays in place through the decide, as test 94's frames show. Each text's opacity depends on the hand's state
-(widget +0xC; `FUN_00075444`, read). In states 4, 5, 6, 0xA and 0xE only the front card's text shows, at full
-opacity. In 0xD (the spread view) all three show. In 1 and 2 (a turn) two texts cross-fade (below). In the other
-states, 0xC included, the text of the card in +0x3C shows at twice its node's alpha.
-**Checked** (test 32): the front card's text lands at the game's place, y 55–222, within about a pixel
-in x, drawn at 0.65 of the font's pixels: 13 / 20, the vertical text's scale
-([font-format.md](font-format.md#drawing); read from the code, 2026-12-10). The engine draws the front card's text while
-side 0 chooses (`--battle --window`), and the played card's text through the decide and the close (`--out` and the
-window, test 94). During the hand's turn (below) it also draws the old front card's text as it fades out (test 95); the
-other cards' texts are not drawn. Live in a free battle (test 92), the 15-character card その手の期待はするだけ無駄だぞ showed its
-first 13 characters and "…", matching `hud::card_column`. The card どうもしない　続けて kept its full-width space as a gap (the
-font file has U+3000, glyph 107; read from the character map in test 92), matching how the engine sets it.
+**Card text**: a text list of 34 entries (read). Entries 0–29 are the player's 30 deck positions, with the card's line
+text from the character's text file. Entries 30–33 are "……" for empty slots. Each is written vertically in the game's
+font ([font-format.md](font-format.md#vertical-text)), white, size 13 (`FUN_00075444`, read). The column is centred on a
+node of ID13711 anim 0, its top 100 pixels above it. The node is found by its segment's id (`FUN_0006b9a0`,
+`FUN_0002b9a4`); ids 0–4 are the anim's five card nodes, and "node N" below is the node with id N. `FUN_00079134` picks
+the id: 3 for the front card, but 1 in the hand's states 5 and 0xE (the decide and the update after it; read from the
+code). On anim 0's frames 120–150, node 3 moves to x 148 and is hidden, and node 1 is the card shown, at (28, 154),
+where the idle hand's node 3 stands (drawn from ID13711). So the chosen card's text stays in place through the decide,
+as test 94's frames show. Each text's opacity depends on the hand's state (widget +0xC; `FUN_00075444`, read). In states
+4, 5, 6, 0xA and 0xE only the front card's text shows, at full opacity. In 0xD (the spread view) all three show. In 1
+and 2 (a turn) two texts cross-fade (below). In the other states, 0xC included, the text of the card in +0x3C shows at
+twice its node's alpha. **Checked** (test 32): the front card's text lands at the game's place, y 55–222, within about a
+pixel in x, drawn at 0.65 of the font's pixels: 13 / 20, the vertical text's scale
+([font-format.md](font-format.md#drawing); read from the code, 2026-12-10). The text has no black outline, unlike the
+subtitle (test 102). The engine draws the front card's text while side 0 chooses (`--battle --window`), and the played
+card's text through the decide and the close (`--out` and the window, test 94). During the hand's turn (below) it also
+draws the old front card's text as it fades out (test 95); the other cards' texts are not drawn. Live in a free battle
+(test 92), the 15-character card その手の期待はするだけ無駄だぞ showed its first 13 characters and "…", matching `hud::card_column`.
+The card どうもしない　続けて kept its full-width space as a gap (the font file has U+3000, glyph 107; read from the character map
+in test 92), matching how the engine sets it.
 
-**The turn** (← / → while side 0 chooses; read from the code, logged once per update in test 95). In state 0xC,
-→ is event 1 and ← event 2 (`FUN_00078278`). The front slot (+0x38) moves one up (→) or down (←), wrapping. Anim 0
-plays frames 31–35 (→) or 41–45 (←) once (`FUN_0006ba64`), so 31–34 or 41–44 show. The arrow on that side plays
-its frames 10–15. The old front card's type icon plays its fade-out, frames 20–25 (`FUN_00079728`); drawn from
-ID13711, it is at half opacity on frame 21 and gone from frame 22. The hand then goes to state 2 (→) or 1 (←).
-+0x48 starts at 0, and `FUN_0007577c` adds 32 to it each update before the texts are drawn, up to 255. In states
-1 and 2 the new front card's text has opacity +0x48 / 255, the old front card's (the slot in +0x3C)
-(255 − +0x48) / 255, and the other texts are hidden (`FUN_00075444`). The new text sits on node 2 (→) or node 4
-(←), and the old one on node 3 (`FUN_00079134`). Over anim 0's frames 31–35 every node moves one place, 6 pixels
-up and to the right; over 41–45, 6 pixels down and to the left. So the new card slides into the front place (node
-positions drawn from ID13711). Once anim 0 stops, after 4 updates, `FUN_00074d9c` (state 2) or `FUN_00074c54`
-(state 1) sets +0x3C to the new front slot, starts the new front card's icon (frames 0–5, `FUN_00079554`) and
-returns to state 0xC, where only the front card's text shows. It also restarts anim 0's idle loop on frame 10
-(`FUN_0006bb64`) and resets the arrows and the bar's place (`FUN_0007597c`).
+**The turn** (← / → while side 0 chooses; read from the code, logged once per update in test 95). In state 0xC, → is
+event 1 and ← event 2 (`FUN_00078278`). The front slot (+0x38) moves one up (→) or down (←), wrapping. Empty slots are
+not skipped (seen live in test 102). Anim 0 plays frames 31–35 (→) or 41–45 (←) once (`FUN_0006ba64`), so 31–34 or 41–44
+show. The arrow on that side plays its frames 10–15. The old front card's type icon plays its fade-out, frames 20–25
+(`FUN_00079728`); drawn from ID13711, it is at half opacity on frame 21 and gone from frame 22. The hand then goes to
+state 2 (→) or 1 (←). +0x48 starts at 0, and `FUN_0007577c` adds 32 to it each update before the texts are drawn, up to
+255. In states 1 and 2 the new front card's text has opacity +0x48 / 255, the old front card's (the slot in +0x3C) (255
+− +0x48) / 255, and the other texts are hidden (`FUN_00075444`). The new text sits on node 2 (→) or node 4 (←), and the
+old one on node 3 (`FUN_00079134`). Over anim 0's frames 31–35 every node moves one place, 6 pixels up and to the right;
+over 41–45, 6 pixels down and to the left. So the new card slides into the front place (node positions drawn from
+ID13711). Once anim 0 stops, after 4 updates, `FUN_00074d9c` (state 2) or `FUN_00074c54` (state 1) sets +0x3C to the new
+front slot, starts the new front card's icon (frames 0–5, `FUN_00079554`) and returns to state 0xC, where only the front
+card's text shows. It also restarts anim 0's idle loop on frame 10 (`FUN_0006bb64`) and resets the arrows and the bar's
+place (`FUN_0007597c`).
+
+The front slot stays the same from one of side 0's turns to the next, even when its card has been played and no new one
+came. Each round's set-up puts it back to 0 (`FUN_0006946c` → `FUN_000743bc`; seen live in test 102). The engine's
+window does the same.
 
 **Keys during the turn** (read from the code): ← and → are dropped (`FUN_000749b0`). ✕, ○, □ and the time-out
 are read only in states 0xC and 0xD: `FUN_0003f0b8` returns at once in any other state (`FUN_000748e0`). It tests
@@ -237,7 +310,8 @@ and +0x48 at 32. Over the next updates +0x48 was 64, 96 and 128, and on the fift
 +0x3C equal to +0x38. ← gave the same with state 1. In test 95's game captures the two texts overlap in one
 column as one fades into the other, and the type icon changes the same way. Test 92's "within about 0.15 s" fits
 the 4 updates. The engine plays the turn in the window, as read from the code (`hud::items`, unit test
-`hand_turn`).
+`hand_turn`). **Checked** (test 102): with the window on a fixed clock, the turn matches the game update by update,
+the fading texts included.
 
 **Buttons while choosing** (read): ←/→ rotate the hand, L toggles the spread view, ○ plays the front card, □ plays
 it as a combo (or a cut-in card), ✕ puts the front card back and draws a new one, ending the turn with no
@@ -315,7 +389,9 @@ set +0x40 to 3. Only `FUN_0007482c` sets it to a slot; the battle's choice code 
 
 **Checked** live in test 101, with every update logged. ○ on a card (once) set the slot, and state 5 lasted 30 updates.
 ✕ (four times) left +0x40 at 3, and state 5 lasted 5 updates; then came states 0xE and 0x10. Test 96 logged the same
-states for the time-out on an empty slot. △ and the round's end were not logged.
+states for the time-out on an empty slot. Test 102 logged △ for a special, the round's end (from the update the battle
+enters state 20) and ○ on an empty slot. Each left +0x40 at 3, with 5 updates in state 5. □ on an empty slot (twice) did
+the same, with state 5 starting 4 updates after the press. △ for a counter was not logged.
 
 Until scene frame 27 the game shows the chosen card, its text and its type icon at the hand's place, with the 決
 emblem over the card's middle (test 94's captures). The emblem is fully shown from about scene frame 0 to 12, very
@@ -334,9 +410,26 @@ text. It draws the 決 emblem as anim 62 at frame scene frame + 4, up to anim fr
 draws no hand (a shortcut): the game holds the close's end frame, 255, but by frame 254 the cards are off screen at
 alpha 0.04 (drawn from ID13711). The engine places the text and the emblem on node 1 during the decide, where the game's
 frames show them, and the text on node 3 during the close (see **Card text** above). It draws the decide for side 0's
-plain card and for a combo's starter, from 4 updates before the scene's frame 0 (`hud::lead_in`). It draws no hand for a
-cut-in card; what the game's hand does there has not been seen live. It does not have the decide's short form (+0x40 =
-3), which was logged for a pick on an empty slot (test 96) and for ✕ (test 101, above).
+plain card and for a combo's starter, from 4 updates before the scene's frame 0 (`hud::lead_in`). Since test 102 the
+window also plays the decide's short form, for △ and for a turn with no card (`hud::Hand::short`, `hud::SHORT`). For △,
+the frames drawn match the game on 7 updates in a row. ✕ is not in the engine.
+
+**The hand while the CPU's card plays, and a cut-in** (test 102, every update logged). While the CPU's card plays, the
+game shows side 0's hand, open so that side 0 can cut in. □ on a cut-in card started the decide's long form 6 updates
+before the cut-in card's frame 0, where a plain card's starts 4 before. The 2 extra updates are battle states 0xF and 0,
+which end the CPU's turn first. The decide lasts 30 updates as usual, so it ends 2 scene frames earlier than a plain
+card's, and all that follows comes 2 frames earlier too:
+
+| Scene frame of the cut-in card | Hand state | What happens |
+|---|---|---|
+| 0–23 | 5 | the decide |
+| 24 | 0xE | anim 0 has ended |
+| 25 | 10 | the icon's fly-in starts |
+| 35 | 0xB | 属性 starts |
+| 90 | 0x10 | 属性 has ended |
+
+On a plain card the fly-in starts on frame 27, and 属性 starts on 37 and has ended on 92. The engine has none of this and
+shows no hand during the CPU's card, because its side 0 cannot interrupt.
 
 **Checked** (test 94). In a `--battle 0:0 --seed 1 --out` render, frames 0–31 of KYM line 151 matched the game's
 per-update captures in the card's place, its icon, the emblem's fade and the close. The card's text was not
@@ -344,8 +437,8 @@ compared. Test 94 had overwritten all 30 entries of side 0's deck (player +0x3C)
 card kept the text of the card dealt before it (いや、違う違う違う！自分…) while line 151 played. The engine draws
 the played line's text, which is what a card's text holds (entries 0–29 above). In the window
 (`--battle 0:0 --seed 1 --window`, captures about 0.05 s apart), one pick showed the decide with the played card's
-text (ひねてなんかない, KYM line 56) and the emblem, then the close. The window's frames were not compared with the
-game's.
+text (ひねてなんかない, KYM line 56) and the emblem, then the close. In test 102 the window's frames were the same as `--out`'s
+through the whole card, except for the bar-tip icon, which was at another point of its loop.
 
 In the game the banner shows, for example, 鋏 and 石 with "属性: ✕" (test 90's tutorial capture of KYM line 151,
 frame 55). **Checked** (test 36): side 1's parts sit where the `.ama` file puts them, as in a game frame. Side 1's
@@ -391,8 +484,9 @@ frames:
   from the code, test 101). It had rewritten side 0's deck but not the cards already dealt, so the icon in the hand (鋏)
   did not match the type of the line that played (石). State 0xE flies in the icon of the hand's slot (`FUN_000751b8`).
   The combo's states (7, 8, 9 and 0xF) wait for the icon of the line's own type instead, and play that one on. For a
-  starter that the game dealt, the two icons are the same. Its banner should then run as a plain card's does, with the
-  row on frame 37 and the icon's fade on 88–91 (not seen live, [open-checks.md](open-checks.md#battle-screen)).
+  starter that the game dealt, the two icons are the same, and its banner runs as a plain card's does. Test 102 saw this
+  live: the icon played on and the row started on frame 37, while the hand went to state 7 on frame 28 and 0xF on 33, as
+  above.
 
 **A missed combo sequence** (test 99, run e1). The first sequence's first button was wrong. The next card still came in
 on scene frame 28 and stayed to the scene's end. The hand went to state 8 as the battle entered state 0xF, then to 9,
@@ -402,13 +496,13 @@ glow lasted 9 updates more. Side 0's 属性 row then played once more, over TUB'
 The game's own code repeats that row; the rewritten deck is not the cause (read from the code, test 101). When no next
 line comes, state 8 clears the mark "banner played" (widget +0x70, `FUN_00076e34`). State 9 plays the current line's
 banner whenever the mark is clear (`FUN_0007759c`). After a landed combo, that is the last line's banner. After a missed
-sequence it is the missed line's banner, which then plays a second time. With a card that the game dealt, the type icon
-should play again too (inferred).
+sequence it is the missed line's banner, which then plays a second time. **Checked** (test 102): with a card that the
+game dealt, the type icon plays again too. It starts from its frame 10 as the row starts again from its frame 0.
 
 Since test 99 the engine draws the next card with its icon and text, a next line's banner 28 frames earlier, the count
 and the glow from the update before the scene, the glow's play-out, and the waiting card's exit after a missed sequence
-(`hud::lead_in`, `hud::Shown::end_combo`). It gives the starter a plain card's banner, and, unlike the game, it does not
-play the 属性 row again after a missed sequence.
+(`hud::lead_in`, `hud::Shown::end_combo`). It gives the starter a plain card's banner. Since test 102 it also plays the
+row and the icon again after a missed sequence.
 
 **When the banners and type icons hide** (read from the code, 2026-12-10). A part played once stops on its last
 frame and stays shown. The 属性 and 相性 parts are clear on their last frame by their own fade, and side 0's type
@@ -455,11 +549,11 @@ turn showed no banner, only the subtitle "……".
   (tests 34 and 85): shot 42 of test 30 is the olive 壹試合目 card with the letterbox, and test 85 matched the 貳試合目
   card (mean 0.39 levels), as the engine draws them.
 
-  **Checked** live (tests 96, 98 and 99, every update logged). A later round starts the same way each time:
+  **Checked** live (tests 96, 98, 99 and 102, every update logged). Each round starts the same way, round 1 included:
 
   | Updates | What shows |
   |---|---|
-  | 2 | one flat colour, RGB (90, 35, 0) in 教室 |
+  | 2 | one flat colour, RGB (90, 35, 0) in 教室. Before round 1 it is white instead, for at least 1 update |
   | 29 | the round's title (貳試合目 in tests 98 and 99, 參試合目 in test 96) |
   | 31 | 開始 |
   | 1 | the flat colour again |
@@ -470,10 +564,9 @@ turn showed no banner, only the subtitle "……".
   scene slots (`FUN_000354d8`), so the screen is cleared and nothing is drawn on it (read from the code). The CPU's
   first card cuts the start line after its frame 52 ([battle-flow.md](battle-flow.md#the-round)).
 
-  The engine follows this from round 2 on (`hud::BEGIN`, `hud::TITLE`, `hud::flat`). Against test 98's captures, its
-  flat colour is the same, and its 貳試合目 and 開始 differ by a mean of 0.23 and 0.14 of 255. Round 1 has no capture of
-  its start. There the engine shows the title at once, and the start line and the battle screen together on update 60
-  ([open-checks.md](open-checks.md#battle-screen)). It does not draw the free battle's "×".
+  The engine follows this (`hud::BEGIN`, `hud::TITLE`, `hud::flat`), since test 102 for round 1 too. Against test 98's
+  captures, its flat colour is the same, and its 貳試合目 and 開始 differ by a mean of 0.23 and 0.14 of 255. Before round 1 it
+  shows the stage's clear colour, not the game's white. It does not draw the free battle's "×".
 
   Between the letterbox bars (rows 32–239), the 參試合目 capture matches ID13709 anim 3 drawn from the file to a mean of
   0.004 levels, with no pixel more than 16 levels apart. The bars cover rows 0–31 and 240–271 in both the capture and
@@ -510,8 +603,9 @@ turn showed no banner, only the subtitle "……".
   through `FUN_0002b568`), pulses over 10–19 in a loop (`FUN_0006eef4`), and plays out over 20–29 when the combo
   ends (`FUN_0003cfcc` → `FUN_0006f3f0`, which also hides the count and sets +0x434 to 0). **Checked** (test 37):
   live, 壹連, 貳連 and 參連 show on the starter's and the next lines' scenes, and the engine's pieces match the
-  game's to the pixel. The engine shows the count and the glow from the update before each combo line's scene, and it
-  draws the glow's play-out (since test 99; [Hand cards](#hand-cards-id13711)).
+  game's to the pixel. Test 102 compared side 1's 壹連, which is drawn 300 pixels to the right: the engine's play-in
+  matches the game on all 14 updates. The engine shows the count and the glow from the update before each combo line's
+  scene, and it draws the glow's play-out (since test 99; [Hand cards](#hand-cards-id13711)).
   More from the code (2026-12-10; keys read from ID13707):
   - *Play-in*: each digit anim (5, 16–25) moves from y 89 to 100 over frames 0–7 while its height shrinks from 2×
     to 1×, with a blue flash that turns white by frame 9 and is gone by 14; it holds frame 19. 連 (anim 4) is one
@@ -534,7 +628,8 @@ turn showed no banner, only the subtitle "……".
   plate plays anim 0 and side 1's anim 3 for 90 frames; then `FUN_0006ddac` swaps them for anims 2 and 5. But
   the plates are never seen: each round's start first hides the widget (case 3, `FUN_000698c0`, through its
   vtable +0x34; a widget draws only while its word +0 is set and +4 is clear, `FUN_0006b40c`), and no code shows
-  it again. **Checked** (test 38): in the tutorial the widget runs its 90 frames with +0 = 0 and nothing is drawn.
+  it again. **Checked** (tests 38 and 102): in the tutorial, and in three normal matches, the widget runs its 90 frames
+  with +0 = 0 and nothing is drawn.
   The engine does not draw them.
 - **Button prompts** (ID13659, HUD widget +0x3C; the engine draws them for side 0). The game starts them only for
   the side the player holds (`FUN_000307c8`: `FUN_00069f1c` when the press's side is the local one). The widget
@@ -570,8 +665,10 @@ turn showed no banner, only the subtitle "……".
   4 frames and the markers 11. In a race after a lost one, neither marker showed until its side's first press.
 
   The engine follows these frames since test 99, except for the late markers: a second race does not happen in normal
-  play. Its frames differ from the game's by at most 0.5 of 255 in the parts compared. A lost race was not compared
-  ([open-checks.md](open-checks.md#battle-screen)).
+  play. Its frames differ from the game's by at most 0.5 of 255 in the parts compared. Test 102 compared a lost race,
+  played in a test build of the engine, with the one in test 98's run A. All its frames fit, with a mean difference of
+  1.4–2.5 of 255, though the scenes behind the two races differ. The broken prompts are gone after their frame 79,
+  before the result ends.
 
   Anim 49 is 割込, shown for a cut-in (choice 3, `FUN_00071fdc`; [battle-flow.md](battle-flow.md), read from the
   code). 割込's tone 0x1A and anim 49 (frames 0–35) start on the cut card's scene frame 46, and the cut-in card's
@@ -612,8 +709,8 @@ turn showed no banner, only the subtitle "……".
     so since test 81 (`hud::View::carried`). **Checked** (test 99, runs d1 and e1): 成功 first shows 15 updates after
     the last button. After a wrong button, its mark shows at once from its frame 1. 失敗 follows 15 updates later and
     shows for 34, and the slots are gone 9 updates into it. `FUN_00071dc8` starts the sequence on the previous scene's
-    last frame (test 55), so its slots and icons are on their frame 2 at the line's frame 0. The engine draws them from
-    that frame 0 on since test 99, but not on the one update before it (a shortcut, for the timed presses too).
+    last frame (test 55), so its slots and icons are on their frame 2 at the line's frame 0. Since
+    test 102 the engine also draws them from the previous scene's last frame on (`hud::Prompt::before`).
 
     The rule (read from the code, 2026-12-10): the sequence starts (`FUN_000301f8` → `FUN_00069eac` →
     `FUN_00071dc8`, only for the local side) in the same update and the same branch of `FUN_0003829c` that starts the

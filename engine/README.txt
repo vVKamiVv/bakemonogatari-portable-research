@@ -72,7 +72,7 @@ Button prompts (specials and combos)
     Z circle   X square   C triangle   V cross   A L   S R   A and S together L + R
 
 Esc leaves a match. When a match is over, Z goes back to the start screen, or after a story's match
-opens the list of what next.
+opens the result pages and then the list of what next.
 
 
 Not in this version
@@ -80,8 +80,8 @@ Not in this version
 
 The tutorial's lessons, the story's talk parts, the deck editor (its rows in the list after a battle
 play on as the first row), the game's menus past the story list (character select, options and the
-rest), saves, and the winner's line and the result pages after a match. You cannot counter the
-computer's special, interrupt its card or answer its missed button press yet.
+rest), saves, and the winner's line after a match. You cannot counter the computer's special,
+interrupt its card or answer its missed button press yet.
 Other gaps and what is not yet checked against the game are listed in the source repository's docs:
 docs/release.md and docs/open-checks.md.
 

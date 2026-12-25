@@ -47,11 +47,12 @@ open research questions are listed at the end ([Not yet known](#not-yet-known)).
   title movie's sound, a story movie's, and a won match's end (0x1A). Check: fit those files to a tap of a story battle
   won in the window.
 - **The navigator's voices in the engine.** The engine plays them since test 99, at the title, the logo page, the main
-  menu, the story list and the dialogs ([menus.md](menus.md#navigator-voices)). They were checked by their number and
-  file only, not by ear, and not line by line against test 87's log. Whether the start of a match stops a voice in the
-  game is not yet known; the engine stops every sound there. Left out: the greetings of 24 and 25 December, the voices
-  of refused items, the save's navigator and its visit count, and an `audio.wav` for `--menu --out`. Check: run
-  `--menu --window`, compare the printed voices with test 87's log, and start a match while a voice plays.
+  menu, the story list and the dialogs, and since test 102 at the result page's verdict
+  ([menus.md](menus.md#navigator-voices)). They were checked by their number and file only, not by ear, and not line by
+  line against test 87's log. Whether the start of a match stops a voice in the game is not yet known; the engine stops
+  every sound there. Left out: the greetings of 24 and 25 December, the voices of refused items, the save's navigator
+  and its visit count, and an `audio.wav` for `--menu --out`. Check: run `--menu --window`, compare the printed voices
+  with test 87's log, and start a match while a voice plays.
 - **When a round's BGM starts again.** The game starts the battle BGM in step 0xF of a round's set-up
   (`FUN_00043398`, read from the code). The engine starts it on the start line's frame 3. The game's own sound was not
   measured there, nor how long the stream takes to load. Check: record a round's change with `DumpAudio`, with every
@@ -144,96 +145,36 @@ round's end with the replay offer ([battle-flow.md](battle-flow.md#the-round)). 
 
 ## Battle screen
 
-- **The banner on a combo starter dealt by the game.** Side 0's plain cards (test 94) and its combo lines (test 99) are
-  settled with every update logged, and the engine follows both
-  ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Left over:
-  - *The starter's banner.* In test 99 it was off, because the test had rewritten the deck but not the cards already
-    dealt (read from the code, test 101). So a starter that the game dealt should have a plain card's banner, as the
-    engine draws it. This was not seen live.
-  - *After a missed sequence.* In test 99 side 0's 属性 row played once more over TUB's card. That is the game's own (read
-    from the code, test 101). With a card that the game dealt, the type icon should play again too (inferred, not seen
-    live). The engine plays neither of them again.
-  - *A cut-in card of side 0's.* What the hand does during it was not seen. The engine draws no hand there.
-  - *The decide in the engine's window* was seen for one pick only, and was not compared with a game frame (test 94).
+Test 102 settled the twelve checks that stood here ([testing.md](testing.md)). These smaller points are left:
 
-  Check: play a combo from a starter that the game dealt, land it once and miss it once, play a cut-in card, and log
-  every update.
-- **The hand's short form of the decide.** After a pick the hand plays the decide (its state 5), which normally lasts 30
-  updates. When the hand's chosen slot (widget +0x40) is 3, it lasts only 5. By the code this happens when △ starts a
-  special or a counter, and when a round's end closes the hand (test 101,
-  [battle-screen.md](battle-screen.md#hand-cards-id13711)). Only two other cases were logged: ✕ (test 101) and the
-  time-out on an empty slot (test 96). Check: log the hand's state (widget +0xC) and +0x40 on every update while △
-  starts a special, and at a round's end.
-- **A turn with no card, as the game reaches it.** Test 96 emptied hand slots at a turn's start, after the slots'
-  scenes had been preloaded, so the scene that played was the old card's
-  ([battle-flow.md](battle-flow.md#scene-slots)). From the code, a hand that runs out plays system line 32 (CMN scene
-  135), as the engine does. When side 0 has no card left, the game still starts its turn as with cards: `FUN_0003c538`
-  sends the hand event 0 (`FUN_00069b94`) and starts the time limit (`FUN_00069d68`) without checking any slot (read
-  from the code). So the game's turn waits for ○ or the time-out, while the engine plays such a turn at once, unless a
-  special can start. Five more things were not seen live. ○ on an empty slot: test 96 used the time-out, and the code
-  takes both through the same slot event. □ on an empty slot: `FUN_0003f5e8` takes the empty slot's path before it
-  looks at □ (read from the code), and the engine refuses it. The pick's tone 0: read from the code, and the engine's
-  window plays it. The CPU's interrupt decision during side 0's turn with no card: in test 96's log the defender went
-  to mode 4 (defending, [battle-flow.md](battle-flow.md#the-player-object)), but the engine draws none of the
-  decision's random numbers there, so a seeded match drifts from the game after such a turn. The CPU's +0x328 on
-  that turn: it becomes −1 (`FUN_0003d6b8`, read from the code at test 98's review). The engine's `Battle::seen`
-  keeps side 0's last card instead, so when the CPU answers a later missed press, the engine can skip a cut-in roll
-  that the game draws. Check: in the test PPSSPP, before a state 3, mark every deck entry of one side as dealt
-  (entry +8), so that its hand runs out the game's own way. Log the turns that follow, and during side 0's turn
-  with no card log the CPU's mode (+0x2C), its countdown (+0x5B0), its +0x328 and the calls of `FUN_0003e3a4`.
-- **Round 1's start.** From round 2 on, the clear colour, the title, 開始 and the battle screen's return are settled
-  (tests 96, 98 and 99), and the engine follows them ([battle-screen.md](battle-screen.md#other-widgets-read)). The
-  game runs the same code before round 1, so it may show the clear colour there too, and bring the battle screen back
-  on the start line's frame 2. No capture shows it. The engine shows round 1's title at once, and the line and the
-  battle screen together on update 60. Check: log and capture the first 70 updates of a match.
-- **The hand's turn, arrows and time bar against game frames.** Test 95 logged the hand's turn (← / →) once per
-  update, and read the turn, the arrows (anims 6 and 7), the time bar (anim 2) and the 150-update time limit from
-  the code. The engine's window plays them as read ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Its
-  arrows lie within a pixel of the game's. Not compared frame by frame: the turn, because the engine's window was
-  captured about every 1.4 frames, so its captures do not line up with the game's updates; and the bar at the same
-  count of the time limit. The game's bar was green early in the count, then orange, and red near the end. The
-  engine's window captures cover only about the first half of the count, where its bar was green. Also not known:
-  how the game fades a card text's outline. The engine draws a card text in 5 passes (4 black outline passes and
-  1 white) and fades each pass by the same opacity. So under a half-faded text the 4 black passes overlap and
-  darken the card more than one pass would (read from `Hud::text` in `main.rs` in test 95's code review). Check:
-  capture a turn and the bar at a few counts frame-exact in the window, and compare them with test 95's captures,
-  including the fading texts over a light part of the card.
-- **The bar-tip icon and the gauges' anims, against game frames.** The icon's states and their anims, and the gauges'
-  anims at 250, 500 and 1000, are read from the code and drawn by the engine since 2026-12-09
-  ([battle-screen.md](battle-screen.md#bar)); test 85's `--out` render shows them (the icon's anims, a full gauge's
-  burst). These were not compared with a game frame. The engine also leaves out the shake that the game adds to the
-  icon's place (the widget's +0x18 / +0x1C, read from the code). A gauge written through the debugger (player +0x10) is
-  not redrawn (test 97), because the gauge widget draws its own copy of the value (widget +0x20, set by `FUN_00073bb0`;
-  read from the code). Check: screenshots of the icon after a push and of a gauge filled by play in the test PPSSPP,
-  compared with `--out`.
-- **Line 4, the used-up marks and the CPU's answer in the window.** The engine showed line 4 after a missed press, the
-  used-up marks and their replay at a round's start in `--out` only (tests 97 and 98), and the CPU's answer to a missed
-  press only through a test build whose side 0 missed every press (test 98). In test 99 the window ran whole matches
-  with posted keys, but these moments were not watched. Check: run `--battle 0:0 --window` with posted keys, start a
-  special with C, and miss a press while the CPU's gauge is full and its +0x28 clear. Watch the mark, line 4 and the
-  answer; then play into round 2.
-- **A prompt's first update.** The game starts a timed press's or a sequence's prompt on the update before the scene's
-  frame 0 (tests 55 and 99). The engine shows it from frame 0 on. The later frames agree. Check: draw the prompt one
-  update earlier, and compare it with test 99's run d1.
-- **The combo counter's play-in and side 1.** The digits' 20-frame play-in is not compared frame by frame, and side
-  1's counter, drawn 300 pixels to the right, is checked by eye in the engine only (test 37). Check: screenshots
-  during a CPU combo (seen live in test 66) compared with `--out`.
-- **Name plates in other battles.** Test 38 saw the plates stay hidden in the tutorial only (the code path is the
-  same). Check: test 38's polling with another CPU swapped in, as in test 68.
-- **A lost race in the engine.** Test 99 settled the race's frames with every update logged, and the engine follows
-  them ([battle-screen.md](battle-screen.md#other-widgets-read)). Its frames were compared for the start and for a race
-  side 0 won. The loss (負, the prompts breaking) was logged in the game, but the engine's own side 0 wins its races.
-  Check: lose a race in the window and compare its frames with the captures of test 98's run A.
-- **The battle's result pages.** After a match, the game shows page 0xF (time, awards, verdict stamp, and doughnuts).
-  Depending on the battle, it then shows page 0x10, page 24 after the tutorial, and page 0x12, followed by the save
-  (read from the code; [menus.md](menus.md#after-a-story-battle),
-  [battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)). The stamps (ID14141 anims 0x43–0x47: 可, 良, 優, 秀,
-  不可) and the doughnuts (ID14139 anims 1–5: +0, +2, +3, +5, +10) were drawn from the files (test 91). Live, test 66 saw
-  the loss stamp (recorded as 否; it is 不可) and test 88 saw 可. Test 93 captured page 0xF after a won story battle (可,
-  thinking time 1:01) and after a lost one (不可), and page 0x10 after chapter 1's battle 3 (可 優 優 優). The engine shows
-  none of these pages: it shows its own 勝利 / 敗北 over the last scene. Their timing cannot be compared until the engine
-  has them. Check: draw page 0xF in the engine from ID14141 and ID14139 with the result numbers
-  ([battle-flow.md](battle-flow.md#after-a-match-the-result-numbers)), then compare its frames with test 93's captures.
+- **The first updates of a match.** The game shows white before round 1's title, where a later round shows the stage's
+  clear colour ([battle-screen.md](battle-screen.md#other-widgets-read)). Test 102 saw at least 1 white update; the full
+  number is not known. The engine shows the clear colour. Check: start the logger before the battle loads, and count the
+  white updates.
+- **Two moments of the bar-tip icon** ([battle-screen.md](battle-screen.md#bar)): the end of state 7, the special's
+  burning face, after a race that side 0 lost; and the return to idle on frame 0. Both are read from the code only, and
+  the engine follows the code. Check: log the icon's widget on every update of such a round.
+- **△ for a counter.** By the code the hand plays the decide's short form there too
+  ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Test 102 logged △ only for a special. Check: log the hand
+  while △ counters a CPU's special.
+- **The hand during the CPU's card, and side 0's cut-in.** Both are logged in the game (test 102,
+  [battle-screen.md](battle-screen.md#hand-cards-id13711)). The engine has neither, because its side 0 cannot interrupt.
+  Check: compare them with test 102's captures once the engine has them.
+- **The CPU's random draws after a turn with no card.** During side 0's turn with no card the game decides on the CPU's
+  interrupt once, and sets the CPU's +0x328 (side 0's last card) to −1 ([battle-flow.md](battle-flow.md#scene-slots)).
+  The engine does both since test 102, but its random draws were not compared with the game's. Check: replay test 102's
+  log with its random state.
+- **The start of pages 0x10 and 0x12.** On page 0xF the game's first step comes 3 updates after the last update of the
+  fade in (test 102, [menus.md](menus.md#after-a-story-battle)). By the code the game starts all three pages in the same
+  way, so the engine waits 3 updates on each, but only page 0xF was timed. Check: capture every update after a chapter's
+  battle 3.
+- **The label 壹 at a round's end.** With a full gauge, the end of a round brings the label back in side 0's ring. This
+  is read from the code, and the engine does it ([battle-screen.md](battle-screen.md#gauges)). In the one such round of
+  test 102 the label was already back. Check: fill side 0's gauge, and lose the round to a plain card of the CPU's while
+  the △ shows.
+- **The award lines on page 0xF.** The engine draws them as read from the code, in a column and with an outline
+  ([font-format.md](font-format.md#drawing)). The captured pages it was compared with have none. Check: win a round with
+  a combo or a special, and compare the page.
 
 ## Font
 
@@ -252,15 +193,13 @@ Test 92 settled the subtitle's row layout and page timing; the engine follows bo
   frames sooner. By the code the pace counts updates, so pauses should not matter. Check: read more lines without
   pauses, timed by the scene's own frame counter.
 - **Other card texts.** Live in test 92, a 15-character card showed its first 13 characters and "…", and a full-width
-  space stayed a gap, matching how the engine sets them ([battle-screen.md](battle-screen.md#hand-cards-id13711)). The
-  engine has drawn the texts' cross-fade during the hand's turn since test 95; its frame-by-frame check is listed under
-  Battle screen above. Two things remain uncompared. First, a card with a line break and under 14 characters (the break
-  is dropped, read from the code). Of the 11 battle characters' card lines, only SNB line 50 is such a card (read from
-  the line files, test 96). SNB is side 1 in every story and other battle ([battle-flow.md](battle-flow.md#models)), so
-  the check needs a free battle with SNB on side 0, with a deck of SNB's own cards
-  ([testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input)). Second, the window's card text against a
-  game frame (the window draws it with the same `Hud::text` as `--out`, which test 32 compared). Check: deal such a card
-  in the test PPSSPP, and capture the window's hand at a known frame.
+  space stayed a gap, matching how the engine sets them ([battle-screen.md](battle-screen.md#hand-cards-id13711)). Test
+  102 compared the window's card texts with the game's, through the hand's turn. One thing remains uncompared: a card
+  with a line break and under 14 characters (the break is dropped, read from the code). Of the 11 battle characters'
+  card lines, only SNB line 50 is such a card (read from the line files, test 96). SNB is side 1 in every story and
+  other battle ([battle-flow.md](battle-flow.md#models)), so the check needs a free battle with SNB on side 0, with a
+  deck of SNB's own cards ([testing.md](testing.md#headless-testing-no-window-no-sound-no-real-input)). Check: deal such
+  a card in the test PPSSPP.
 
 ## Scenes and sprites
 
@@ -342,7 +281,7 @@ Test 100 captured 46 scenes in the test PPSSPP, once per update, and compared th
     samples the pad is a likely cause, not proven.
   - *The story list's glow and "new" mark.* They are loops of 61 updates. Where they stand depends on how long the list
     was open, so four updates of the story dialog do not fit.
-  - *The story list's intro* is 8 updates longer in the captures because of a rank stamp. The engine has no ranks.
+  - *The story list's intro* is 8 updates longer in the captures because of a rank stamp. The engine draws no stamps.
   - *The story dialog's はい and いいえ.* What the page behind does after the box closes is assumed to be as in the quit
     dialog.
   - *The main menu's closing flag* (+0x90). The game reads it one update after it is set, so the fade starts one update
@@ -352,14 +291,14 @@ Test 100 captured 46 scenes in the test PPSSPP, once per update, and compared th
   Check: repeat the quit capture a few times, and capture the story dialog's two answers once per update.
 - **The story list and the main menu's description against the game.** Tests 75 and 84 compared the idle story list on
   the tutorial, and test 93 the idle list on ひたぎクラブ (2.9 levels, mean). In test 93 the engine's story list description
-  sat 2 pixels higher than the game's, and its main menu description (size 14) 1 pixel higher, with rows ending 4–5
-  pixels sooner, so a little narrower; why is not yet known. Test 99 found the same heights again. The description's
-  timing differs too: the game hides it for 36 updates after the main menu's intro, the engine does not. A sub-item's
-  description shows 6 updates after ○ in the game and 11 in the engine. The game draws a rank stamp per story (秀 on the
-  tutorial, and 良 on ひたぎクラブ after chapter 1, test 93); the engine draws none, as it keeps no ranks. 続きから始める and
-  最初から始める leave a story's "new" mark (`FUN_00019474`; read from the code, not seen live). Not compared: the other
-  stories' captures. Check: draw the stamps once the engine keeps ranks; check the descriptions' y and the size 14
-  text's width against the font code.
+  sat 2 pixels higher than the game's, and its main menu description (size 14) 1 pixel higher. Test 102 found the cause
+  and moved the rows ([font-format.md](font-format.md#drawing)); the main menu's now lies within 0.25 pixels in height.
+  In test 93 the main menu's rows also ended 4–5 pixels sooner; test 102 did not measure the rows' ends on their own.
+  The description's timing differs too: the game hides it for 36 updates after the main menu's intro, the engine does
+  not. A sub-item's description shows 6 updates after ○ in the game and 11 in the engine. The game draws a rank stamp
+  per story (秀 on the tutorial, and 良 on ひたぎクラブ after chapter 1, test 93); the engine draws none. 続きから始める and 最初から始める
+  leave a story's "new" mark (`FUN_00019474`; read from the code, not seen live). Not compared: the other stories'
+  captures. Check: draw the stamps, as the engine now keeps ranks for the session; measure where the size 14 rows end.
 - **The tutorial from はじめから.** Sequence 24 has no scene or dialog of its own: it goes straight to the tutorial
   battle, then page 24's result (read from the code). The engine plays it as the story list's chapter 0 (test 79):
   its movie, then the match, then, after a win, the main menu with no list (since test 93). Test 93 could not check
@@ -375,19 +314,17 @@ Test 100 captured 46 scenes in the test PPSSPP, once per update, and compared th
     2 white updates and "Now Loading".
   - *After a chapter's battle 3:* pages 0xF, 0x10 and 0x12, and the main menu.
 
-  The engine shows its 勝利 / 敗北, waits for Z, draws the list over the battle's last frame and fades to black once. After
-  a win in the tutorial or a chapter's battle 3 it shows no list and fades to the main menu, where the game goes after
-  its result pages (seen after chapter 1's battle 3 in test 93; read from the code for the tutorial). Not checked:
-  - *The path with no list* has unit tests (`decide_after_battle`) but was not run in the window: the script that played
-    the tutorial lost it (test 93).
+  The engine shows its 勝利 / 敗北, waits for Z, and then shows page 0xF and, after a chapter's battle 3, pages 0x10 and
+  0x12 (test 102, [menus.md](menus.md#after-a-story-battle)). The list opens over page 0xF, and the engine fades to
+  black once. Not in the engine: "Now Loading", the notices, the save and the tutorial's page 24. Not checked:
   - *The engine's list* was not compared with the game's. Test 77 ran it in the window after two won battles (次へ, the
     main menu's confirm answered いいえ, the story list's answered はい), and test 93 after a lost tutorial (再戦する played the
     tutorial's opening movie again). The main menu's はい and ✕ (rows 0 and 1 open the list again on row 0, rows 2 and 3
     ask as ○ does; read from the code) are covered by unit tests only.
-  - *Which of the game's pages wait for ○* is not settled (test 93 pressed ○ every 3 s).
+  - *Which of the game's pages wait for ○.* Page 0xF stayed open while only ✕ and START were pressed (test 102). For the
+    other pages this is read from the code only (`result::Page::press`), because test 93 pressed ○ every 3 s throughout.
 
-  Check: once the result pages are in the engine, compare them and the list with test 93's captures. Win the tutorial or
-  a chapter's battle 3 in the window.
+  Check: compare the list with test 93's captures. Win the tutorial in the game, and wait on each page.
 - **The player's deck in chapters 1–5.** Sequence 21 takes side 0's deck from the save there (`FUN_0002ece0`); the
   engine, with no saves, gives the new game's deck for that character. Check: compare once saves are read.
 - **The dialog box against the game.** Tests 76 and 84 compared the story's dialog and the main menu's quit with

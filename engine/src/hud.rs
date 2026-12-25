@@ -3,6 +3,7 @@
 //! The name plates never show in the game (FUN_000698c0 hides them) and rock-paper-scissors belongs to free battles,
 //! which the engine does not play.
 
+use crate::battle;
 use crate::battle::Input;
 
 /// The bar strip and combo counter (ID13707), the gauges (ID13713), the hand cards (ID13711), the button prompts
@@ -53,13 +54,16 @@ pub struct Shown {
     pub under: [i32; 2],
     /// the `es_s_btl` tones the battle screen played this frame (`tones()` takes them)
     tones: Vec<i32>,
-    /// the scene's frames stepped, whether it starts a round, the rounds started, and its card's attacker and push
+    /// the scene's frames stepped, whether it starts a round, and its card's attacker and push
     frame: u32,
     round: bool,
-    rounds: usize,
     push: Option<(Banner, i32)>,
     /// the scene frame an interrupt cuts the scene on (`cut_at`)
     cut: Option<u32>,
+    /// whether the move is a push of 300 or more, which shakes the bar until 9 updates after it (battle +100, the
+    /// widget's +0x34: FUN_0003a2bc, FUN_00037114, FUN_0006eef4), and the updates it still shakes
+    hard: bool,
+    shaking: i32,
     fx: Fx,
 }
 
@@ -83,6 +87,20 @@ pub struct Fx {
     /// per side, frames since its used-up mark (🚫) last started (gauge anim 14 the player's, 15 the other's,
     /// FUN_00073cc8): frames 0–5 once, then held (`Shown::mark`); negative while a round's title hides it
     pub used: [Option<f32>; 2],
+    /// where the shaking bar and its icon stand off their place, in pixels (`Shown::shaking`)
+    pub shake: [f32; 2],
+    /// what the middle of side 0's ring shows at a full gauge
+    pub middle: Middle,
+}
+
+/// The middle of side 0's full ring: the label until side 0 may choose (its mode 2 or 4), then the △ until it has
+/// (FUN_00073c5c). Filling takes the label away and does not bring the △ (FUN_00073d4c; test 102).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Middle {
+    #[default]
+    Label,
+    Empty,
+    Special,
 }
 
 /// The bar-tip icon's widget (FUN_0006eccc; its state at +0x10): what it plays and frames since it started, and
@@ -95,10 +113,12 @@ pub struct Icon {
 }
 
 impl Icon {
-    fn set(&mut self, state: u8) {
+    /// The HUD manager updates the gauges, this widget and then the bar (FUN_0006ae24). So a state the battle or a
+    /// gauge sets is first drawn on its anims' frame 1, and the idle one the bar sets on frame 0 (test 102).
+    fn set(&mut self, state: u8, t: f32) {
         *self = Icon {
             state,
-            t: 0.0,
+            t,
             full: None,
         };
     }
@@ -114,7 +134,7 @@ impl Shown {
             // a round's set-up plays a shown used-up mark again as the HUD comes back (FUN_00043398 case 0xE ->
             // FUN_00035510): test 98 saw KYM's frames 1–5 on the start line's frames 2–6. The first view is one
             // step in
-            let used = self.fx.used.map(|u| u.map(|_| -hud_back(self.rounds)));
+            let used = self.fx.used.map(|u| u.map(|_| -HUD_BACK));
             *self = Shown {
                 target: m,
                 bar: m.bar,
@@ -122,7 +142,6 @@ impl Shown {
                 meters: m,
                 under: m.gauge.map(|g| g.min(499)),
                 round: true,
-                rounds: self.rounds + 1,
                 // tones stepped but not yet taken still play
                 tones: std::mem::take(&mut self.tones),
                 // the next round's start resets the icon (FUN_00043398 case 3 -> FUN_0006e478) and drops side 1's
@@ -145,11 +164,16 @@ impl Shown {
         if let Some(b) = banner.filter(|b| b.side == 1 && (0..=2).contains(&b.kind)) {
             self.fx.held = Some(b.kind);
         }
+        // side 0 may answer the CPU's card (mode 4, FUN_0003c654), though not yet in the engine
+        if banner.is_some_and(|b| b.side == 1) {
+            self.choosing(true);
+        }
         if let Some(b) = banner.filter(|b| b.side == 0) {
             // its first step() counts to frame 0
             self.fx.card = Some((*b, -1.0));
         }
-        if banner.is_some_and(|b| b.combo > 0) {
+        // a missed combo's banner, which plays again, gives way to side 0's next card
+        if banner.is_some_and(|b| b.combo > 0 || b.side == 0) {
             self.fx.out = None;
         }
         // FUN_0003c5dc: a combo line with a next line queued plays 23 as it starts, either side (test 55)
@@ -179,17 +203,65 @@ impl Shown {
     pub fn no_card(&mut self, side: usize) {
         if side == 1 {
             self.fx.held = None;
+            // side 0 may answer it as a card (mode 4)
+            self.choosing(true);
         }
     }
 
-    /// Whether the scene just set is a line of side 0's special: the icon shows state 7 from its first line until
-    /// it ends (FUN_0003cdc0; FUN_0003ceec, FUN_0003d088).
-    /// shortcut: the special is told by its lines asking for timed presses; pushes inside it keep state 7
-    pub fn special(&mut self, on: bool) {
-        if on != (self.fx.icon.state == 7) {
-            self.fx.icon.set(if on { 7 } else { 0 });
-            // set before the scene's first step(), which counts it to frame 0
-            self.fx.icon.t = -1.0;
+    /// Side 0 may choose from now on (its mode 2 or 4: FUN_0003c538, FUN_0003c654), or no more (FUN_0003c4a8): a full
+    /// gauge's △ comes, unless its special is used up, or goes.
+    pub fn choosing(&mut self, on: bool) {
+        if self.meters.gauge[0] < 1000 {
+            return;
+        }
+        if !on {
+            self.fx.middle = Middle::Label;
+        } else if self.fx.used[0].is_none() {
+            self.fx.middle = Middle::Special;
+        }
+    }
+
+    /// `side`'s `line` comes next, before the step of the update before its frame 0: the icon burns (state 7) from
+    /// side 0's special's start line (FUN_0003cdc0) until its missed press's line 4 (FUN_0003ceec; test 102).
+    pub fn coming(&mut self, side: usize, line: usize) {
+        if (side, line) == (0, battle::special_line(0, false)) {
+            self.fx.icon.set(7, 0.0);
+        } else if (side, line) == (0, 4) {
+            self.special_over();
+        } else if (side, line) == (1, 4) {
+            // the CPU missed its special's press, which side 0 may answer (FUN_000394d4)
+            self.choosing(true);
+        }
+    }
+
+    /// The line `last` is over (`battle::SETTLE` updates after its scene is finished): a race that side 0 lost ends the
+    /// burning face (FUN_0003d088).
+    pub fn line_over(&mut self, last: (usize, usize)) {
+        if last == (0, battle::race_line(true, false)) {
+            self.special_over();
+        }
+    }
+
+    /// The line `last` ended its turn (`battle::TURN` updates after its scene is finished, tests 96–102), and the round
+    /// too if it has a loser: the icon then shows it won (4) or lost (5) until the next one (state 20, FUN_0003b210).
+    /// `chr1` is side 1's character.
+    pub fn turn_over(&mut self, last: (usize, usize), chr1: usize, loser: Option<usize>) {
+        if let Some(loser) = loser {
+            if !matches!(self.fx.icon.state, 4 | 5) {
+                // once: the window calls this on every update until the next line, and the gauge may fill in between
+                // (FUN_00039b7c -> FUN_0003c4a8)
+                self.choosing(false);
+                self.fx.icon.set(if loser == 1 { 4 } else { 5 }, 0.0);
+            }
+        } else if last == (1, battle::reply_line(chr1)) {
+            // side 0's own turn ends only here after its choice's: its label comes back (FUN_0003c4a8)
+            self.choosing(false);
+        }
+    }
+
+    fn special_over(&mut self) {
+        if self.fx.icon.state == 7 {
+            self.fx.icon.set(0, 0.0);
         }
     }
 
@@ -247,7 +319,7 @@ impl Shown {
             self.fx.cut = Some(1.0);
         }
         // FUN_00070e94: the round's title plays 28 on its second frame, 開始 on its third (its count 0x1C)
-        if self.round && [1.0, 31.0].contains(&(self.frame as f32 - before_title(self.rounds - 1))) {
+        if self.round && [1.0, 31.0].contains(&(self.frame as f32 - BEFORE_TITLE)) {
             self.tones.push(28);
         }
         self.frame += 1;
@@ -255,6 +327,8 @@ impl Shown {
             self.wait -= 1;
             if self.wait == 0 {
                 (self.start, self.change, self.left) = (self.bar, self.target.bar - self.bar, 30);
+                // shortcut: a push cut short at the bar's end may miss the 300, as in `push_tones`
+                self.hard = self.push.map_or(self.change, |p| p.1).abs() >= 300;
                 if let Some((b, push)) = self.push.take() {
                     self.tones.extend(push_tones(push, b.side));
                     // FUN_0003a2bc at the push's start: for side 0 state 1, its combo 8, its cut-in 10; against it
@@ -268,7 +342,7 @@ impl Shown {
                         _ => 3,
                     };
                     if push != 0 && self.fx.icon.state != 7 {
-                        self.fx.icon.set(state);
+                        self.fx.icon.set(state, 1.0);
                     }
                 }
             }
@@ -276,39 +350,49 @@ impl Shown {
             self.left -= 1;
             let bar = self.start + self.change * ((30 - self.left) * 100 / 30) / 100;
             self.bar = bar.clamp(-1000, 1000);
+            if self.hard {
+                self.shaking = 10;
+            }
             // the widget blends again from what it shows
             self.from = self.meters.bar;
             if self.meters.bar != self.bar {
                 self.blend = 0.0;
             }
         }
+        // each axis at random by −2 to 2 pixels, the same for the bar and its icon
+        // shortcut: the numbers are the engine's own, not the game's shared generator's
+        self.shaking = (self.shaking - 1).max(0);
+        self.fx.shake = match self.shaking {
+            0 => [0.0; 2],
+            _ => [7919u32, 104_729]
+                .map(|m| (self.frame.wrapping_add(1).wrapping_mul(m) >> 4) % 5)
+                .map(|n| n as f32 - 2.0),
+        };
         if self.blend < 1.0 {
             self.blend = (self.blend + 0.2).min(1.0);
             let b = self.bar as f32 * self.blend + self.from as f32 * (1.0 - self.blend);
             self.meters.bar = b as i32;
             // FUN_0006eef4 -> FUN_0006e5c0: the blend done, a push's state goes back to idle (not 4, 5 or 7)
             if self.blend >= 1.0 && matches!(self.fx.icon.state, 1..=3 | 8 | 10) {
-                self.fx.icon.set(0);
+                self.fx.icon.set(0, 0.0);
             }
-        }
-        // FUN_0003b210: the bar at ±1000 wins (4) or loses (5) the round, held until the next round
-        if self.meters.bar.abs() >= 1000 && !matches!(self.fx.icon.state, 4 | 5) {
-            self.fx.icon.set(if self.meters.bar > 0 { 4 } else { 5 });
         }
         for k in 0..2 {
             let g = &mut self.meters.gauge[k];
             let was = *g;
             *g += (self.target.gauge[k] - *g).clamp(-10, 10);
             // FUN_00073fd4, on the shown value rising: past 250 or 500 anim 6 (the other side's 8) plays once,
-            // reaching full anim 7 (9) and tone 22, and the player's full gauge plays the icon's anim 11
+            // reaching full anim 7 (9) and tone 22, and the player's full gauge plays the icon's anim 11. Each is first
+            // drawn on its frame 1 (test 102)
             if was < 1000 && *g >= 1000 {
                 self.tones.push(22);
-                self.fx.gauge[k] = Some((7 + 2 * k, 0.0));
+                self.fx.gauge[k] = Some((7 + 2 * k, 1.0));
                 if k == 0 {
-                    self.fx.icon.full = Some(0.0);
+                    self.fx.icon.full = Some(1.0);
+                    self.fx.middle = Middle::Empty;
                 }
             } else if [250, 500].iter().any(|&l| was < l && *g >= l) {
-                self.fx.gauge[k] = Some((6 + 2 * k, 0.0));
+                self.fx.gauge[k] = Some((6 + 2 * k, 1.0));
             }
             if *g < 500 {
                 self.under[k] = *g;
@@ -373,6 +457,14 @@ impl Prompt {
             late: false,
             wrong: vec![],
         }
+    }
+
+    /// What the next scene's `input` shows on the update before it (test 99): a button sequence, on its frame 1.
+    pub fn before(input: &Option<Input>) -> Option<Prompt> {
+        input
+            .clone()
+            .filter(|i| matches!(i, Input::Sequence(_)))
+            .map(Prompt::new)
     }
 
     /// As the engine's own side 0 plays it (battle::Auto lands everything): a press on its frame, a sequence's
@@ -556,6 +648,25 @@ pub struct Hand {
     pub turn: Option<(usize, bool, f32)>,
     /// frames since side 0's turn started (the engine's hand opens then), for the time bar
     pub open: f32,
+    /// each slot's mark (`mark`)
+    pub marks: [Option<usize>; 3],
+    /// frames since △ or an empty slot was taken: the hand leaves without a decide (`SHORT`)
+    pub short: Option<f32>,
+}
+
+/// The updates the hand leaves in once △ or an empty slot is taken (FUN_00078278 event 4 with +0x40 = 3, FUN_000750b8; test 102).
+pub const SHORT: f32 = 5.0;
+
+/// The mark (CARDS anim) beside the front card (FUN_00079268): 連撃 for one that can start a combo, 割り込み for one
+/// with a cut-in the gauge pays, 割り込み／連撃 for both. The game would alternate two of them by the hand's +0x64,
+/// which it only ever sets to 0 (read).
+pub fn mark(starts: bool, cut_in: bool) -> Option<usize> {
+    match (starts, cut_in) {
+        (true, false) => Some(31),
+        (false, true) => Some(34),
+        (true, true) => Some(40),
+        _ => None,
+    }
 }
 
 /// What the screen shows: the meters, side 0's battle character, side 0's hand while it chooses, and `t`, frames
@@ -629,31 +740,23 @@ pub fn subtitle_shows(page: &str) -> f32 {
 const TITLE: f32 = 60.0;
 const BEGIN: f32 = 29.0;
 
-/// Updates before the title of round `round` (0-based). A round's end empties the scene slots (FUN_000354d8), so
-/// the stage's clear colour shows alone on 2 updates before a later round's title and on 1 between 開始 and the
-/// start line (seen live, tests 96 and 98).
-/// shortcut: not in round 1, whose set-up runs the same code; no capture shows its start
-fn before_title(round: usize) -> f32 {
-    if round == 0 { 0.0 } else { 2.0 }
-}
+/// Updates before a round's title. A round's end empties the scene slots (FUN_000354d8), so the stage's clear colour
+/// shows alone on 2 updates before a later round's title and on 1 between 開始 and the start line (seen live, tests 96
+/// and 98). From the title on, round 1 is the same (seen live, test 102).
+/// shortcut: 2 before round 1's title too; the game shows white there (test 102), for how long was not logged
+const BEFORE_TITLE: f32 = 2.0;
 
 /// Updates from a round's start to its start line's frame 0.
-pub fn lead(round: usize) -> f32 {
-    before_title(round) + TITLE + if round == 0 { 0.0 } else { 1.0 }
-}
+pub const LEAD: f32 = BEFORE_TITLE + TITLE + 1.0;
 
-/// Whether update `t` of a round's start shows the stage's clear colour alone (`before_title`).
-pub fn flat(round: usize, t: f32) -> bool {
-    let title = before_title(round);
-    t < title || (title + TITLE..lead(round)).contains(&t)
+/// Whether update `t` of a round's start shows the stage's clear colour alone (`BEFORE_TITLE`).
+pub fn flat(t: f32) -> bool {
+    t < BEFORE_TITLE || (BEFORE_TITLE + TITLE..LEAD).contains(&t)
 }
 
 /// The update of a round's start the battle screen shows on again: hidden from the title on (FUN_00043398 step 3 ->
-/// FUN_000698c0), it comes back on the start line's frame 2 (step 0xE, FUN_00069790; test 98).
-/// shortcut: on frame 0 in round 1, as `before_title`
-fn hud_back(round: usize) -> f32 {
-    lead(round) + if round == 0 { 0.0 } else { 2.0 }
-}
+/// FUN_000698c0), it comes back on the start line's frame 2 (step 0xE, FUN_00069790; tests 98 and 102).
+const HUD_BACK: f32 = LEAD + 2.0;
 
 /// A round's end (FUN_00044614), in frames of the loser's line: its timer of 90 starts one update before frame 0.
 /// At 40 (state 3) the battle screen hides (FUN_000698c0) and the round card shows at once (FUN_0006a094). The line
@@ -781,10 +884,10 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         }
         return out;
     }
-    if let Some((round, t)) = v.round.filter(|&(round, t)| t < hud_back(round)) {
+    if let Some((round, t)) = v.round.filter(|r| r.1 < HUD_BACK) {
         // FUN_000710c0 (story battles): the round's title, then 開始 from `BEGIN`, over the letterbox; shown,
         // not played, so each stays on frame 0 (FUN_00070e94). A free battle opens with "×" first (not reachable here)
-        let t = t - before_title(round);
+        let t = t - BEFORE_TITLE;
         if (0.0..TITLE).contains(&t) {
             let anim = if t < BEGIN { round.min(2) + 1 } else { 4 };
             out.push(item(ROUND, anim, 0.0));
@@ -792,9 +895,11 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         }
         return out;
     }
-    // FUN_00073d4c: a ring per half; at 1000 the full glow loops and the player's label gives way to the △ glow
+    // FUN_00073d4c: a ring per half; at 1000 the full glow loops, and in side 0's middle the label or the △ glow
+    // (`Middle`). Both loops start as the gauge fills
     for (side, &g) in v.meters.gauge.iter().enumerate() {
         let base = 3 * side;
+        let full = v.fx.gauge[side].map_or(v.t, |g| g.1);
         match g {
             ..500 => out.push(item(GAUGES, base, (g.max(0) * 180 / 500) as f32)),
             500..1000 => {
@@ -803,7 +908,7 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
                 let f = ((g * 180 - 90000) / 500) as f32 + 1.0;
                 out.push(item(GAUGES, base + 1, f.min(180.0)));
             }
-            _ => out.push(item(GAUGES, base + 2, looped(v.t, 20.0, 109.0))),
+            _ => out.push(item(GAUGES, base + 2, looped(full, 20.0, 109.0))),
         }
         // FUN_00073fd4's threshold anims, once over their length (6 / 8: 17 frames, 7 / 9: 21), where the file puts
         // them; hidden on the update after their end
@@ -814,9 +919,12 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             }
         }
         // labels: anim 10 the player's (frame 0 壹), anim 11 the other's (frame 2 敵, a CPU)
-        match (side, g >= 1000) {
-            (0, true) => out.push(item(GAUGES, 12, looped(v.t, 0.0, 10.0))),
-            (0, false) => out.push(item(GAUGES, 10, 0.0)),
+        match (side, v.fx.middle) {
+            (0, Middle::Special) if g >= 1000 => {
+                out.push(item(GAUGES, 12, looped(full, 0.0, 10.0)))
+            }
+            (0, Middle::Empty) if g >= 1000 => {}
+            (0, _) => out.push(item(GAUGES, 10, 0.0)),
             _ => out.push(item(GAUGES, 11, 2.0)),
         }
         // the used-up mark (🚫) over the label: frames 0–5 once, then held
@@ -826,8 +934,12 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     }
     // FUN_0006f2e4: the strip (anim 0) and its fill (anim 1), frame (v + 1000) * 200 / 2000
     let bar = ((v.meters.bar.clamp(-1000, 1000) + 1000) / 10) as f32;
-    out.push(item(BAR, 0, 0.0));
-    out.push(item(BAR, 1, bar));
+    for (anim, frame) in [(0, 0.0), (1, bar)] {
+        out.push(Item {
+            at: v.fx.shake,
+            ..item(BAR, anim, frame)
+        });
+    }
     // FUN_0006f438 / FUN_0006f574, at each play of a combo: 連 (anim 4) and the count, played over frames 0–19 and
     // held: the ones digit 壹..玖 (anims 16–24) or, at exactly 10, a red 拾 (anim 5); a white 拾 (anim 25) from 11;
     // small digits below (anim 14 the ones, anim 15 the tens, held frames). The other side's sit 300 to the right.
@@ -840,7 +952,10 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     if let Some((_, x)) = v.fx.out.filter(|o| o.1 < 10.0) {
         out.push(item(BAR, 2, 20.0 + x));
     }
-    if let Some((b, t)) = v.banner.filter(|&(b, t)| (1..20).contains(&b.combo) && t >= -1.0 && !ended(t)) {
+    if let Some((b, t)) = v
+        .banner
+        .filter(|&(b, t)| (1..20).contains(&b.combo) && t >= -1.0 && !ended(t))
+    {
         let t = t + 2.0;
         let glow = if t < 10.0 {
             t
@@ -885,22 +1000,38 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     if let Some(h) = v.hand {
         let turn = h.turn.map(|(old, right, t)| (old, right, t.floor()));
         let turning = turn.filter(|&(_, _, u)| u < 4.0);
+        let short = h.short.map(f32::floor);
         let f = match turn {
+            // FUN_00078278 event 4 without a card: frames 20–25, the cards leaving to the left
+            _ if short.is_some() => 20.0 + short.unwrap_or(0.0),
             Some((_, right, u)) if u < 4.0 => (if right { 31.0 } else { 41.0 }) + u,
             Some((_, _, u)) => looped(u - 4.0, 10.0, 20.0),
             None => looped(v.t, 10.0, 20.0),
         };
         out.push(item(CARDS, 0, f));
-        out.push(item(CARDS, 1, 10.0));
+        // △ hides the front card's frame at once, the time bar, □ and the arrows an update later (test 102)
+        if short.is_none() {
+            out.push(item(CARDS, 1, 10.0));
+        }
+        let controls = short.is_none_or(|u| u < 1.0);
         // FUN_00075b00: the bar shows frame 100 − left × 100 / 150 (integer division), left being the updates left;
         // it grows up the card's frame as the time runs. It lies under the arrows, as in the game's frames (test 95)
         let at = anchor(CARDS, 1, 10.0, Some(6));
         let left = (TIME_LIMIT - h.open.floor()).max(0.0);
-        out.push(Item {
-            at,
-            ..item(CARDS, 2, 100.0 - (left * 100.0 / TIME_LIMIT).floor())
-        });
-        for (anim, right) in [(6, false), (7, true)] {
+        if controls {
+            out.push(Item {
+                at,
+                ..item(CARDS, 2, 100.0 - (left * 100.0 / TIME_LIMIT).floor())
+            });
+            // FUN_00075c38: a □ at the frame's corner when the front card has a mark
+            if h.marks[h.front].is_some() {
+                out.push(Item {
+                    at,
+                    ..item(CARDS, 5, 0.0)
+                });
+            }
+        }
+        for (anim, right) in [(6, false), (7, true)].into_iter().filter(|_| controls) {
             let fa = match turning {
                 Some((_, r, u)) if r == right => 10.0 + u,
                 _ => 0.0,
@@ -915,8 +1046,21 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
             Some((_, _, u)) if u < 9.0 => (h.front, u - 4.0),
             _ => (h.front, 10.0),
         };
+        let frame = short.map_or(frame, |u| 20.0 + u);
         if let Some(k @ 0..=2) = h.kinds[slot] {
             out.push(item(CARDS, 10 + 6 * k as usize, frame));
+        }
+        // the mark goes with the icon: in over 0–10, a loop of 10–18, out over 21–24 (FUN_00079aa8, FUN_00079268,
+        // FUN_00079d4c)
+        if let Some(anim) = h.marks[slot] {
+            let frame = match (short, turn) {
+                (Some(u), _) => (21.0 + u).min(24.0),
+                (_, Some((_, _, u))) if u < 4.0 => 21.0 + u,
+                (_, Some((_, _, u))) if u < 14.0 => u - 4.0,
+                (_, Some((_, _, u))) => looped(u - 14.0, 10.0, 19.0),
+                _ => looped(v.t, 10.0, 19.0),
+            };
+            out.push(item(CARDS, anim, frame));
         }
         // FUN_00075444: a text is top-aligned and centred 100 above its node of anim 0
         let text = |which: usize, node: u32, opacity: f32| {
@@ -932,7 +1076,8 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
                 out.push(text(0, if right { 2 } else { 4 }, a));
                 out.push(text(1, 3, 1.0 - a));
             }
-            None => out.push(text(0, 3, 1.0)),
+            // FUN_00079134: node 1 as the hand leaves
+            None => out.push(text(0, if short.is_some() { 1 } else { 3 }, 1.0)),
         }
     }
     // FUN_00075f50: the matchup banner, each part played once from the card, then hidden on the update after its last
@@ -955,7 +1100,7 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     // (drawn from ID13711).
     // shortcut: the engine stops drawing the hand from scene frame 40 instead of holding frame 255
     // A combo's starter plays the same (test 99).
-    // shortcut: a cut-in and the other choices (+0x40 = 3: frames 20–25) are not drawn so, not checked live
+    // shortcut: a cut-in's decide is not drawn so, as side 0 has none; △ and an empty slot leave by `Hand::short`
     if let Some((b, t)) = v
         .banner
         .filter(|(b, _)| b.side == 0 && b.combo <= 1 && !b.cut_in)
@@ -1011,7 +1156,10 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
     {
         combo_card(1, 20.0 + x, Some((kind, 20.0 + x)));
     }
-    if let Some((b, t)) = v.banner.filter(|&(b, t)| b.side == 0 && b.combo > 0 && !ended(t)) {
+    if let Some((b, t)) = v
+        .banner
+        .filter(|&(b, t)| b.side == 0 && b.combo > 0 && !ended(t))
+    {
         if b.combo > 1 && t < 4.0 {
             combo_card(0, 21.0 + t, None);
         }
@@ -1030,7 +1178,21 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         _ => (b, t + 2.0),
     });
     // side 0's last card plays on beside side 1's (test 99) and through the scenes without one
-    let last = (v.fx.card.filter(|_| !v.banner.is_some_and(|(b, _)| b.side == 0))).map(|(b, t)| (b, fly(&b, t)));
+    // after a missed sequence the starter's parts all play once more, 属性 from frame 0 as its next card has left
+    // (FUN_00078958 event 6 with nothing queued, FUN_0007759c; seen live, test 102)
+    let again =
+        v.fx.out
+            .filter(|(b, x)| b.side == 0 && b.next.is_some() && *x >= 7.0)
+            .map(|(b, x)| (b, x + 3.0));
+    let last = (v
+        .fx
+        .card
+        .filter(|_| !v.banner.is_some_and(|(b, _)| b.side == 0)))
+    .map(|(b, t)| (b, fly(&b, t)));
+    let (last, banner) = match again {
+        Some(_) => (again, banner.filter(|(b, _)| b.side == 1)),
+        None => (last, banner),
+    };
     for (b, t) in [last, banner].into_iter().flatten().filter(|c| c.1 >= 0.0) {
         // FUN_0006ba64's end frame is exclusive
         let (icon, end, f, base) = if b.side == 0 {
@@ -1059,10 +1221,10 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
         out.push(item(CARDS, 14 + 6 * k, 48.0));
     }
     // the bar-tip icon: anims 1.. drawn at anim 0's node, which the bar's frame moves (FUN_0006eccc)
-    // shortcut: the widget's shake offset (+0x18 / +0x1C) is not added
     let icon = ICONS[v.chr];
     if icon != 0 {
-        let at = anchor(icon, 0, bar, None);
+        let [x, y] = anchor(icon, 0, bar, None);
+        let at = [x + v.fx.shake[0], y + v.fx.shake[1]];
         for (anim, frame) in icon_anims(&v.fx.icon) {
             out.push(Item {
                 at,
@@ -1104,8 +1266,7 @@ pub fn items(v: &View, anchor: impl Fn(u32, usize, f32, Option<u32>) -> [f32; 2]
 /// □ 25–48). Button k is i = 3 − n + k: landed, its icon (27 + i) gives way to 32 + i and 37 + i; missed, 42 + i
 /// shows (FUN_00071e50). 15 frames after the last button or the miss, 成功 (47) or 失敗 (48) plays over frames
 /// 0–34 while the slots play out (40–49) and the icons hide (FUN_000727ec); then all of it hides.
-/// shortcut: the prompt shows from the scene's first frame; the game starts it one update earlier, on the previous
-/// scene's last frame (tests 55 and 99)
+/// A sequence starts on the update before its scene, frame -1 here (`Prompt::before`).
 fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
     let mut out = vec![];
     let mut push = |anim: usize, frame: f32, x: f32| {
@@ -1239,7 +1400,9 @@ fn prompt_items(p: &Prompt, t: f32) -> Vec<Item> {
                 let (lit, unlit) =
                     [(25.0, 20.0), (5.0, 0.0), (35.0, 30.0), (15.0, 10.0)][b as usize & 3];
                 let frame = match p.hits.get(k).filter(|&&h| t >= h) {
-                    _ if won == Some(false) => (51.0 + after.unwrap()).min(79.0),
+                    // 壊 is gone once its frames are over (live, test 98's run a2)
+                    _ if won == Some(false) && after.unwrap() > 28.0 => continue,
+                    _ if won == Some(false) => 51.0 + after.unwrap(),
                     Some(&h) => (41.0 + t - h).min(48.0),
                     None if k == 0 => looped(shown, lit, lit + 4.0),
                     None => unlit,
@@ -1418,8 +1581,8 @@ mod tests {
             true,
             None,
         );
-        assert_eq!(steps(&mut s, 60), [(1, 28), (31, 28)]);
-        // a later round's title comes 2 updates in
+        // a round's title comes 2 updates in
+        assert_eq!(steps(&mut s, 62), [(3, 28), (33, 28)]);
         let mut later = s.clone();
         later.set(Meters::default(), true, None);
         assert_eq!(steps(&mut later, 63), [(3, 28), (33, 28)]);
@@ -1764,24 +1927,36 @@ mod tests {
         s.set(m(-200, 0), false, Some(&card(1, 0)));
         let seen = states(&mut s, 30);
         assert_eq!(seen[29], 3);
-        assert_eq!(icon_anims(&s.fx.icon), [(3, 0.0), (7, 0.0), (8, 0.0)]);
+        assert_eq!(icon_anims(&s.fx.icon), [(3, 1.0), (7, 1.0), (8, 1.0)]);
         // the player's gauge filling: anim 11 over 0-20, 6-14 hidden, then hidden too
         s.set(m(-200, 1000), false, None);
         states(&mut s, 100);
-        assert_eq!(s.fx.icon.full, Some(0.0));
-        assert_eq!(icon_anims(&s.fx.icon)[1..], [(11, 0.0)]);
+        assert_eq!(s.fx.icon.full, Some(1.0));
+        assert_eq!(icon_anims(&s.fx.icon)[1..], [(11, 1.0)]);
         states(&mut s, 21);
         assert!(icon_anims(&s.fx.icon).iter().all(|&(a, _)| a < 6));
         assert_eq!(s.fx().gauge[0].map(|f| f.0), Some(7));
-        // a special: state 7 until a line outside it
-        s.special(true);
-        assert_eq!(s.fx.icon.state, 7);
-        s.special(false);
-        assert_eq!(s.fx.icon.state, 0);
-        // the bar at 1000 wins the round
+        // a special: state 7 from its start line until a missed press's line 4 or the line after a lost race
+        for lost in [false, true] {
+            s.coming(0, battle::special_line(0, false));
+            s.coming(0, 2);
+            s.line_over((0, 1));
+            s.step();
+            assert_eq!(icon_anims(&s.fx.icon), [(2, 1.0), (12, 1.0)]);
+            if lost {
+                s.line_over((0, battle::race_line(true, false)));
+            } else {
+                s.coming(0, 4);
+            }
+            assert_eq!(s.fx.icon.state, 0);
+        }
+        // the bar at 1000 shows the round won only once the round is over
         s.set(m(1000, 1000), false, Some(&card(0, 0)));
         states(&mut s, 120);
-        assert_eq!(s.fx.icon.state, 4);
+        assert_eq!(s.fx.icon.state, 0);
+        s.turn_over((0, 3), 1, Some(1));
+        s.step();
+        assert_eq!(icon_anims(&s.fx.icon), [(4, 1.0), (9, 1.0)]);
     }
 
     #[test]
@@ -1849,11 +2024,43 @@ mod tests {
         assert_eq!(it[3], item(GAUGES, 4, 1.0));
         assert_eq!(it[6], item(BAR, 1, 100.0));
         assert_eq!(it.last().unwrap().at, [240.0, 15.0]);
-        // a full gauge loops its glow; the player's label becomes the △ glow
-        let it = items(&view(-1000, [1000, 0]), |_, _, _, _| [0.0; 2]);
+        // a full gauge loops its glow; the player's label becomes the △ glow while side 0 may choose
+        let mut v = view(-1000, [1000, 0]);
+        v.fx.middle = Middle::Special;
+        let it = items(&v, |_, _, _, _| [0.0; 2]);
         assert_eq!(it[0], item(GAUGES, 2, 20.0));
         assert_eq!(it[1], item(GAUGES, 12, 0.0));
         assert_eq!(it[5], item(BAR, 1, 0.0));
+    }
+
+    /// The △ comes with side 0's next choice, not as the gauge fills, and not once its special is used up (test 102).
+    #[test]
+    fn full_gauge_waits_for_a_choice() {
+        let full = Meters {
+            bar: 0,
+            gauge: [1000, 0],
+        };
+        let mut s = Shown::default();
+        s.choosing(true);
+        s.set(full, false, None);
+        (0..100).for_each(|_| s.step());
+        assert_eq!(s.fx.middle, Middle::Empty);
+        s.choosing(true);
+        assert_eq!(s.fx.middle, Middle::Special);
+        s.choosing(false);
+        assert_eq!(s.fx.middle, Middle::Label);
+        s.choosing(true);
+        s.turn_over((1, 60), 1, Some(0));
+        assert_eq!(s.fx.middle, Middle::Label);
+        // the CPU's reply ends side 0's turn, another line of the CPU's does not
+        s.choosing(true);
+        s.turn_over((1, 60), 1, None);
+        assert_ne!(s.fx.middle, Middle::Label);
+        s.turn_over((1, battle::reply_line(1)), 1, None);
+        assert_eq!(s.fx.middle, Middle::Label);
+        s.mark(0);
+        s.choosing(true);
+        assert_eq!(s.fx.middle, Middle::Label);
     }
 
     #[test]
@@ -1927,8 +2134,17 @@ mod tests {
             cut_in: false,
         };
         // a chosen card's decide starts 4 updates early, a combo's next line and side 1's card 1
-        assert_eq!([(0, 0), (0, 1), (0, 2), (1, 0)].map(|(s, c)| lead_in(&card(s, c, None))), [4, 4, 1, 1]);
-        assert_eq!(lead_in(&Banner { cut_in: true, ..card(1, 0, None) }), 0);
+        assert_eq!(
+            [(0, 0), (0, 1), (0, 2), (1, 0)].map(|(s, c)| lead_in(&card(s, c, None))),
+            [4, 4, 1, 1]
+        );
+        assert_eq!(
+            lead_in(&Banner {
+                cut_in: true,
+                ..card(1, 0, None)
+            }),
+            0
+        );
         // test 99, run e1: the count goes at once, the waiting card after 5 updates, the border after 9
         let line = card(0, 1, Some((1, 100)));
         let mut s = Shown::default();
@@ -1940,7 +2156,11 @@ mod tests {
         let mut counts = [0; 3];
         for i in 0..20 {
             s.step();
-            let v = View { fx: s.fx(), banner: Some((line, 60.0 + i as f32)), ..view() };
+            let v = View {
+                fx: s.fx(),
+                banner: Some((line, 60.0 + i as f32)),
+                ..view()
+            };
             let it = items(&v, |_, _, _, _| [0.0; 2]);
             for (n, (file, anim)) in counts.iter_mut().zip([(BAR, 4), (CARDS, 9), (BAR, 2)]) {
                 *n += it.iter().any(|i| (i.file, i.anim) == (file, anim)) as i32;
@@ -1949,10 +2169,19 @@ mod tests {
         assert_eq!(counts, [0, 5, 9]);
         // the starter's count shows 1 update early, its decide 4
         let early = |t| {
-            let it = items(&View { banner: Some((line, t)), ..view() }, |_, _, _, _| [0.0; 2]);
+            let it = items(
+                &View {
+                    banner: Some((line, t)),
+                    ..view()
+                },
+                |_, _, _, _| [0.0; 2],
+            );
             [(BAR, 4), (CARDS, 0)].map(|p| it.iter().any(|i| (i.file, i.anim) == p))
         };
-        assert_eq!([-4.0, -2.0, -1.0].map(early), [[false, true], [false, true], [true; 2]]);
+        assert_eq!(
+            [-4.0, -2.0, -1.0].map(early),
+            [[false, true], [false, true], [true; 2]]
+        );
         // side 0's icon plays on through side 1's scene: 27 + 65 updates from its own card's frame 0
         s = Shown::default();
         s.set(Meters::default(), false, Some(&card(0, 0, None)));
@@ -1962,15 +2191,20 @@ mod tests {
         s.set(Meters::default(), false, None);
         let shows = (0..40).filter(|_| {
             s.step();
-            let v = View { fx: s.fx(), ..view() };
-            items(&v, |_, _, _, _| [0.0; 2]).iter().any(|i| (i.file, i.anim) == (CARDS, 13))
+            let v = View {
+                fx: s.fx(),
+                ..view()
+            };
+            items(&v, |_, _, _, _| [0.0; 2])
+                .iter()
+                .any(|i| (i.file, i.anim) == (CARDS, 13))
         });
         assert_eq!(shows.count(), 92 - 80);
     }
 
-    /// Test 98: round 2's clear colour alone on updates 0, 1 and 62, its title from 2 and 開始 from 31, the HUD back
-    /// 2 updates after the start line's frame 0 (63); round 1 has its title from 0 and its line and HUD from 60. A
-    /// round's end keeps the HUD to the loser's line's frame 48, then shows the card alone.
+    /// Tests 98 and 102: the clear colour alone on updates 0, 1 and 62, the title from 2 and 開始 from 31, the HUD
+    /// back 2 updates after the start line's frame 0 (63). A round's end keeps the HUD to the loser's line's frame
+    /// 48, then shows the card alone.
     #[test]
     fn round_start_and_end() {
         let mut view = View {
@@ -1992,13 +2226,12 @@ mod tests {
             let it = items(&view, |_, _, _, _| [0.0; 2]);
             (it.len(), it.first().map(|i| (i.file, i.anim, i.frame)))
         };
-        assert_eq!((0..90).filter(|&t| flat(1, t as f32)).collect::<Vec<_>>(), [0, 1, 62]);
-        assert!((0..90).all(|t| !flat(0, t as f32)));
-        assert_eq!((lead(0), lead(1)), (60.0, 63.0));
+        assert_eq!(
+            (0..90).filter(|&t| flat(t as f32)).collect::<Vec<_>>(),
+            [0, 1, 62]
+        );
         for (round, t, first) in [
-            (0, 0.0, Some((ROUND, 1, 0.0))),
-            (0, 59.0, Some((ROUND, 4, 0.0))),
-            (0, 60.0, Some((GAUGES, 0, 0.0))),
+            (0, 2.0, Some((ROUND, 1, 0.0))),
             (1, 1.0, None),
             (1, 2.0, Some((ROUND, 2, 0.0))),
             (1, 30.0, Some((ROUND, 2, 0.0))),
@@ -2007,11 +2240,21 @@ mod tests {
             (1, 64.0, None),
             (1, 65.0, Some((GAUGES, 0, 0.0))),
         ] {
-            assert_eq!(shows(Some((round, t)), None).1, first, "round {round}, update {t}");
+            assert_eq!(
+                shows(Some((round, t)), None).1,
+                first,
+                "round {round}, update {t}"
+            );
         }
         assert_eq!(shows(None, Some((0, 1, 48.0))).1, Some((GAUGES, 0, 0.0)));
-        assert_eq!(shows(None, Some((0, 1, 49.0))), (3, Some((ROUND_CARD, 2, 1.0))));
-        assert_eq!(shows(None, Some((0, 0, 90.0))), (3, Some((ROUND_CARD, 0, 42.0))));
+        assert_eq!(
+            shows(None, Some((0, 1, 49.0))),
+            (3, Some((ROUND_CARD, 2, 1.0)))
+        );
+        assert_eq!(
+            shows(None, Some((0, 0, 90.0))),
+            (3, Some((ROUND_CARD, 0, 42.0)))
+        );
     }
 
     #[test]
@@ -2026,6 +2269,8 @@ mod tests {
                 front: 0,
                 turn: None,
                 open: 0.0,
+                marks: [None; 3],
+                short: None,
             }),
             subtitle: false,
             round: None,
@@ -2044,6 +2289,104 @@ mod tests {
         assert_eq!(card.frame, 1.0);
     }
 
+    /// After a missed sequence the starter's icon and 属性 row play again, 6 updates after the combo's end (which its
+    /// first step() counts as 1), on the frames they had as its scene's 27 + 10 (test 102).
+    #[test]
+    fn missed_combo_plays_its_banner_again() {
+        let b = Banner {
+            side: 0,
+            kind: 0,
+            matchup: 2,
+            pct: 100,
+            combo: 1,
+            next: Some((1, 9)),
+            cut_in: false,
+        };
+        let row = |x| {
+            let v = View {
+                fx: Fx {
+                    out: Some((b, x)),
+                    ..Default::default()
+                },
+                meters: Meters::default(),
+                under: [0; 2],
+                chr: 0,
+                hand: None,
+                subtitle: false,
+                round: None,
+                ended: None,
+                banner: Some((b, 200.0)),
+                prompt: None,
+                carried: None,
+                t: 0.0,
+            };
+            let it = items(&v, |_, _, _, _| [0.0; 2]);
+            [13, 46].map(|a| {
+                it.iter()
+                    .find(|i| i.file == CARDS && i.anim == a)
+                    .map(|i| i.frame)
+            })
+        };
+        assert_eq!(
+            [row(6.0), row(7.0), row(61.0)],
+            [[None; 2], [Some(10.0), Some(0.0)], [Some(64.0), Some(54.0)]]
+        );
+        // side 0's next card ends it, the CPU's does not
+        let mut s = Shown::default();
+        s.end_combo(&b);
+        let card = |side| Banner {
+            side,
+            combo: 0,
+            next: None,
+            ..b
+        };
+        s.set(Meters::default(), false, Some(&card(1)));
+        assert!(s.fx.out.is_some());
+        s.set(Meters::default(), false, Some(&card(0)));
+        assert!(s.fx.out.is_none());
+    }
+
+    /// A push of 300 shakes the bar from its move's start until 9 updates after its end, a smaller one does not.
+    #[test]
+    fn hard_push_shakes() {
+        let shakes = |push| {
+            let mut s = Shown::default();
+            let b = Banner {
+                side: 0,
+                kind: 0,
+                matchup: 2,
+                pct: 100,
+                combo: 0,
+                next: None,
+                cut_in: false,
+            };
+            s.set(Meters::default(), true, None);
+            s.set(
+                Meters {
+                    bar: push,
+                    gauge: [0; 2],
+                },
+                false,
+                Some(&b),
+            );
+            (0..100)
+                .map(|_| {
+                    s.step();
+                    s.shaking > 0
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(shakes(299).iter().all(|&x| !x));
+        let on = shakes(300);
+        assert_eq!(
+            (
+                on.iter().position(|&x| x),
+                on.iter().filter(|&&x| x).count()
+            ),
+            (Some(30), 38)
+        );
+    }
+
     #[test]
     fn hand_turn() {
         let v = |turn, open| View {
@@ -2056,6 +2399,8 @@ mod tests {
                 front: 1,
                 turn,
                 open,
+                marks: [Some(31), None, None],
+                short: None,
             }),
             subtitle: false,
             round: None,
@@ -2088,6 +2433,9 @@ mod tests {
         assert_eq!(find(&it, CARDS, 6).unwrap().frame, 0.0);
         assert_eq!(find(&it, CARDS, 10).unwrap().frame, 22.0);
         assert!(find(&it, CARDS, 16).is_none());
+        // its mark (連撃) fades out with it, and the new front card, without one, has no □
+        assert_eq!(find(&it, CARDS, 31).unwrap().frame, 23.0);
+        assert!(find(&it, CARDS, 5).is_none());
         // ← : frames 41–44 and node 4
         let it = items(&v(Some((2, false, 0.0)), 0.0), anchor);
         assert_eq!(find(&it, CARDS, 0).unwrap().frame, 41.0);

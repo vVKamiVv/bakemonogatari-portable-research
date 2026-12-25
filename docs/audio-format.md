@@ -375,9 +375,9 @@ With `--out`, a render also writes `audio.wav` (44,100 Hz, stereo, 16-bit) besid
   gauges, the round title, a combo's next line and 割込 (tests 53, 55 and 85);
 - the tones of the stage parts' animations
   ([stage-format.md](stage-format.md#part-list-stage_stagebin-32-bytes-per-part));
-- with `--battle`, the battle's BGM, looped. From the first frame of a round's loser's line it fades out over 30
-  updates (`audio::mix`'s fade times), and it starts again on frame 3 of the next round's start line. A shortcut:
-  round 1's plays from the round title on.
+- with `--battle`, the battle's BGM, looped. From the first frame of a round's loser's line it fades out over 30 updates
+  (`audio::mix`'s fade times), and it starts again on frame 3 of the next round's start line. Since test 102 round 1's
+  BGM also starts on frame 3 of its start line, as in the game.
 
 **Checked** in the engine: in the sound of `--battle 0:0 --seed 4 --out`, the BGM reaches 0 at 30 frames after the
 loser's line's start, and stays there until the next round (2026-12-20). In a window's `--sound-tap` it falls to 0

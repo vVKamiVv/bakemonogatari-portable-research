@@ -53,7 +53,7 @@ impl Anim {
     }
 
     /// One frame (`FUN_000934b0`).
-    fn step(&mut self) {
+    pub fn step(&mut self) {
         match self.play {
             Play::Hidden | Play::Hold(Some(_)) | Play::Keep => {}
             Play::Hold(None) | Play::Once(None) | Play::Unseen(None) => self.t += 1.0,
@@ -72,7 +72,7 @@ impl Anim {
 
     /// `FUN_00093b08`: a played-once animation is done at its to frame, or past its length (the root segment's
     /// longest non-looping track: the title's flash shows frames 1–12 of 12); the others count as done.
-    fn done(&self, len: f32) -> bool {
+    pub fn done(&self, len: f32) -> bool {
         match self.play {
             Play::Once(Some((_, to))) | Play::Unseen(Some((_, to))) => self.t >= to,
             Play::Once(None) | Play::Unseen(None) => self.t > len,
@@ -424,7 +424,7 @@ pub struct MainMenu {
     /// ID14199's animations
     pub anims: Vec<Anim>,
     pub state: MainState,
-    /// the item (0 シングルモード … 7 しのびューアー)
+    /// the item (0 シングルモード … 7 しのビューアー)
     pub cursor: usize,
     /// シングルモード's sub-item
     pub sub: usize,
@@ -694,6 +694,9 @@ pub enum StoryResult {
 pub struct Progress {
     pub open: [bool; STORIES],
     pub new: [bool; STORIES],
+    /// each story battle's rank (save +0x50) and the doughnuts (save +0x707C)
+    pub ranks: [[usize; 4]; STORIES],
+    pub doughnuts: u32,
 }
 
 impl Default for Progress {
@@ -701,6 +704,8 @@ impl Default for Progress {
         let mut p = Progress {
             open: [false; STORIES],
             new: [false; STORIES],
+            ranks: [[0; 4]; STORIES],
+            doughnuts: 0,
         };
         p.open[..2].fill(true);
         p.new[1] = true;
@@ -709,8 +714,29 @@ impl Default for Progress {
 }
 
 impl Progress {
+    /// A finished story battle: a win keeps its rank and clears the later battles' (`FUN_000c3f74`).
+    pub fn add(&mut self, s: &crate::result::Score) {
+        self.doughnuts = (self.doughnuts + crate::result::doughnuts(s)).min(9999);
+        if s.won {
+            self.ranks[s.at.0][s.at.1..].fill(0);
+            self.ranks[s.at.0][s.at.1] = s.rank;
+            self.won(s.at);
+        }
+    }
+
+    /// A story's rank once its battle 3 is won (`FUN_000c4074`), 2 to 5.
+    pub fn story_rank(&self, c: usize) -> usize {
+        match self.ranks[c].iter().map(|r| r.saturating_sub(1)).sum() {
+            _ if c == 0 => 5,
+            0..=7 => 2,
+            8..=11 => 3,
+            12..=15 => 4,
+            _ => 5,
+        }
+    }
+
     /// A won story battle (chapter, battle).
-    pub fn won(&mut self, (c, b): (usize, usize)) {
+    fn won(&mut self, (c, b): (usize, usize)) {
         if b == 3 && c + 1 < STORIES && !self.open[c + 1] {
             self.open[c + 1] = true;
             self.new[c + 1] = true;
@@ -766,7 +792,7 @@ impl StoryMenu {
 
     /// `FUN_000a6ccc`: a table on ID14145, the anims it does not list hidden. The titles (1–6) show for a story
     /// the save has opened, the "new" marks (7–12) for a new one, the rank stamps (13–18) from its rank
-    /// (`FUN_000a6640`). shortcut: no story has a rank, until saves are in
+    /// (`FUN_000a6640`). shortcut: the ranks kept since test 102 are not drawn here
     fn apply(&mut self, table: usize) {
         let rows = &self.tables[table];
         let p = self.progress;
@@ -1128,6 +1154,36 @@ impl Dialog {
 mod tests {
     use super::*;
 
+    /// A win keeps its rank and clears the later battles', a loss changes nothing.
+    #[test]
+    fn progress_keeps_ranks() {
+        let mut p = Progress::default();
+        let mut play = |b, won, rank| {
+            p.add(&crate::result::Score {
+                at: (1, b),
+                won,
+                rank,
+                ..Default::default()
+            });
+            (p.ranks[1], p.story_rank(1))
+        };
+        play(0, true, 2);
+        play(1, true, 4);
+        play(2, true, 4);
+        // test 93: 可 優 優 優 is a 良
+        assert_eq!(play(3, true, 4), ([2, 4, 4, 4], 3));
+        assert_eq!(play(3, false, 1).0, [2, 4, 4, 4]);
+        assert_eq!(play(1, true, 5).0, [2, 5, 0, 0]);
+        assert!(p.open[2] && p.new[2]);
+        p.doughnuts = 9999;
+        p.add(&crate::result::Score {
+            won: true,
+            rank: 5,
+            ..Default::default()
+        });
+        assert_eq!(p.doughnuts, 9999);
+    }
+
     /// An EBOOT holding a page's tables: each row {anim, mode, from, to}.
     fn eboot(tables: &[((usize, usize), &[(i32, i32, f32, f32)])]) -> Vec<u8> {
         let mut d = vec![0u8; 0x157000];
@@ -1213,7 +1269,7 @@ mod tests {
             (Play::Loop(20.0, 80.0), 120.0, 20.0)
         );
         assert_eq!(m.text(), Some(27));
-        // → from シングルモード wraps to しのびューアー; ← comes back; 通信対戦 is refused
+        // → from シングルモード wraps to しのビューアー; ← comes back; 通信対戦 is refused
         m.move_cursor(false);
         m.step(len);
         assert_eq!(
@@ -1303,6 +1359,7 @@ mod tests {
             Progress {
                 open: [true; STORIES],
                 new: [false; STORIES],
+                ..Progress::default()
             },
         );
         // the "new" marks and rank stamps stay hidden (none new, no ranks); the intro takes 11 frames, and the

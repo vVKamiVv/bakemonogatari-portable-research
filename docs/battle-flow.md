@@ -602,16 +602,16 @@ press 1, line 4 showed over frames 3707–3758, and TUB's start line (line 38) f
 was not rendered again with 50.
 
 Without an answer, line 4 plays to its end, and then the turn passes. After a lost race the engine plays no line
-4, as the game does, because the defender's special follows. Four shortcuts remain:
+4, as the game does, because the defender's special follows. Three shortcuts remain:
 
 - Side 0 never answers a CPU's missed press, because the engine's side 0 never interrupts.
 - Side 0's hand stays closed during line 4, where the game's opens (test 97).
 - The cut-in roll takes the card odds (AI +0x10), where the game picks the odds by the CPU's +0x32C, the last
-  line's combo flag (read from the code).
-- After side 0's turn with no card, the game's +0x328 is −1 (`FUN_0003d6b8`), while `Battle::seen` keeps side 0's
-  last card. So the engine can skip a cut-in roll that the game draws (read from the code).
+  line's combo flag (read from the code). This changes only later random draws, because the cut-in is dropped
+  either way.
 
-The last two change only the seed's later draws, because the cut-in is dropped either way.
+After side 0's turn with no card, the game sets the CPU's +0x328 to −1 (`FUN_0003d6b8`; read from the code, logged in
+test 102). Since test 102 the engine clears `Battle::seen` on such a turn too.
 
 ## The player object
 
@@ -692,14 +692,26 @@ next card played against that side wins its matchup. `FUN_00075f50` hides side 1
 Live in test 96 (every update logged), two of side 0's turns (the time-out on an emptied front slot) and three of side
 1's turns (an emptied hand) each played such a turn. No banner showed, the bar did not move, the defender went to mode 4
 (defending, [the player object](#the-player-object)) as for a card, and state 3 refilled the emptied slots. ○ on an
-empty slot was not tried. In the last run (h1), side 1 played a card first. On its next turn, with its hand emptied, its
-held type icon (紙) was gone from the update the battle entered state 3, one update before the turn's scene showed its
-frame 0 ([battle-screen.md](battle-screen.md#hand-cards-id13711)). The test emptied the slots at the turn's start, after
-state 3 had already preloaded slots 2–7 with the old cards, so the scene that played was the old card's. When the game
-reaches such a turn itself, the slot it plays holds line −1, and `FUN_00031a94` loads line −1 as system line 32 (read
-from the code). Every character's line 32 uses common scene 34 (CMN 135), as its line 8, the round's start line, does
-(read from the line files). Test 92 saw CMN 135 play for a deck card that the hand showed as empty. The engine plays
-system line 32 (`battle::NO_CARD_LINE`).
+empty slot was not tried until test 102 (below). In the last run (h1), side 1 played a card first. On its next turn,
+with its hand emptied, its held type icon (紙) was gone from the update the battle entered state 3, one update before the
+turn's scene showed its frame 0 ([battle-screen.md](battle-screen.md#hand-cards-id13711)). The test emptied the slots at
+the turn's start, after state 3 had already preloaded slots 2–7 with the old cards, so the scene that played was the old
+card's. When the game reaches such a turn itself, the slot it plays holds line −1, and `FUN_00031a94` loads line −1 as
+system line 32 (read from the code). Every character's line 32 uses common scene 34 (CMN 135), as its line 8, the
+round's start line, does (read from the line files). Test 92 saw CMN 135 play for a deck card that the hand showed as
+empty. The engine plays system line 32 (`battle::NO_CARD_LINE`).
+
+Test 102 emptied side 0's slots the game's own way. It marked every card of side 0's deck as dealt, so a played card was
+not replaced (every update logged):
+
+- The turn starts as with cards, and waits. ○ and □ on the empty slot both gave the turn with no card, with CMN 135.
+- On the update a card would start on, the CPU goes to mode 4 with its countdown (+0x5B0) at 45, and its +0x328 becomes
+  −1.
+- The CPU can cut such a turn. With a full gauge its special did so once: state 0xF came on the scene's frame 46, and
+  the special's start line followed after frame 49, as on a card.
+
+The engine does the same since test 102: side 0's turn waits for a choice, and the CPU decides once whether to
+interrupt.
 
 ### System lines
 
@@ -1021,9 +1033,10 @@ Phase 6 (read from the code, 2026-12-10; its states are the vtable at 0x192100 f
    phase 7, the result pages ([menus.md](menus.md#after-a-story-battle)).
 
 The engine plays the last round's loser's line and round card, then the match-end BGM (entries 0x1A and 0x1B). The
-window then writes the result and the rounds won over the last scene, with the battle screen hidden (port-only). A lost
-match's 敗北 shows as 敗, as the game's font has no 北 (looked up in the font). The engine does not play the winner's
-line or the result pages yet.
+window then writes the result and the rounds won over the last scene, with the battle screen hidden, and waits for Z
+(port-only). A lost match's 敗北 shows as 敗, as the game's font has no 北 (looked up in the font). Since test 102 the
+result pages follow after a story battle ([menus.md](menus.md#after-a-story-battle)). The engine does not play the
+winner's line yet.
 
 ### After a match: the result numbers
 
@@ -1061,7 +1074,10 @@ What the result pages show (read from the code, 2026-12-10):
 - **The doughnut count** on page 0xF, for example ×0000, is that save +0x707C (`FUN_000a4db4`). In test 88 it rose from
   ×0000 to ×0002 on a rank 2 win with the 可 stamp.
 
-The engine does not show the result pages yet.
+The engine works these numbers out since test 102 (`engine/src/result.rs`, unit test `ranks`). Of the award bits it can
+set only bit 2 and bits 6–19, because its side 0 cannot do the things behind bits 0, 1 and 3–5. It counts the thinking
+time from the hand's opening to the choice, at most 150 updates a turn. It keeps the doughnuts and the ranks in memory
+only (`menu::Progress`), because it has no saves.
 
 ### Replays
 

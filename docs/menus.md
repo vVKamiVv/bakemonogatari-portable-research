@@ -403,7 +403,8 @@ Ids 0x50, 0x51, 0x54, 0x57, 0x62 and 0x6C–0x6F are played by other pages, not 
 
 The engine plays the voices of the screens it has (`menu::voice_entries`, `menu::navigator`, `App::voice`): 0 and 1 on
 the logo page, 2 on the title, 3 after the main menu's intro (entry 8 on every 100th visit), 0xC, 0xF and 0x12 on
-シングルモード and its sub-items, 0x3A when a dialog has opened, 0x3D on the quit dialog's はい, and 0x66 + n on a story.
+シングルモード and its sub-items, 0x3A when a dialog has opened, 0x3D on the quit dialog's はい, 0x66 + n on a story, and
+(since test 102) 0x40 to 0x44 with the verdict on the result page 0xF.
 Voice 0x3A plays on the quit dialog and the confirms after a battle, not on the story's dialog. The main menu's
 navigator is taken as 0, a new game's, and the visits are counted from the program's start (port-only: no saves yet).
 Not played: the greetings of 24 and 25 December, and the voices of the items the engine refuses. The voices were
@@ -626,9 +627,9 @@ these are the places where the game played them in test 93:
 - a story battle's (chapter + 1, battle, 0) before its match: from the story list, from the title's はじめから (the
   tutorial, movie 21) and from the list after a battle (the next battle, or the same again on 再戦する);
 - after a won story match, on Z: the battle's after-movie (chapter + 1, battle, 1), then column 2 of the same row
-  (only battle 3's row has one: the chapter's end), then the list after the battle, or the main menu after a win in
-  the tutorial or a chapter's battle 3. The game needs no Z: it plays the after-movie on its own, 2–4 s after 勝者
-  shows, and the result page after it (test 93). Movie 1 (row 11, 0, 0) is not played.
+  (only battle 3's row has one: the chapter's end), then the [result pages](#after-a-story-battle). The game needs no Z:
+  it plays the after-movie on its own, 2–4 s after 勝者 shows, and the result page after it (test 93). Movie 1 (row 11, 0,
+  0) is not played.
 
 Enter (START) skips a story movie at once. On the title's movie it fades to white and brings the page in from white,
 as the game does ([above](#the-title-page-1)). A movie's sound takes the BGM's stream, which stops at once
@@ -713,7 +714,7 @@ In order, what showed:
   menu, with no list. The story's 良 is what the rank rule in [the story list](#the-story-list-page-13) gives: the
   stamps are ranks 2, 4, 4 and 4, so (4 · (2 − 1) + 3 · 4 · (4 − 1)) / 4 = 10, which maps to rank 3, 良.
 
-The engine shows its own 勝利 / 敗北 instead of the result pages, and none of the notices.
+The pages, as read from the code:
 
 - **Page 0xF** (`FUN_000a2bac`; files ID14137, ID14141, ID14139 and the chapter's file): the player's choice time
   (battle +0x80, frames in state 1, added up over the rounds; shown / 30 s, at most 5999), the award bits and the
@@ -747,6 +748,37 @@ The engine shows its own 勝利 / 敗北 instead of the result pages, and none o
   0xF; the fade and "Now Loading" at 0x11. So the fade covers the pages, the list and the bar (read from the code,
   2026-12-10).
 
+**In the engine** (since test 102, `engine/src/result.rs`, `After` in `engine/src/main.rs`). The window first shows its
+own 勝利 / 敗北 and waits for Z (port-only), then plays any after-movie, then shows page 0xF. What follows depends on the
+match:
+
+- a lost battle, or a won battle 0–2: the list, over page 0xF;
+- a chapter's battle 3, won: page 0x10, page 0x12 and then the main menu;
+- the tutorial, won: page 0x12 and then the main menu, as the engine has no page 24.
+
+On pages 0xF and 0x10, Z cuts a wait short, and ends the page once it is done. Page 0x12 is timed and takes no key. The
+engine shows no "Now Loading" between the pages and no notices, and it does not save.
+
+**Checked** (test 102). Against test 93's captures, all parts of page 0xF after a win, of page 0x10 and of page 0x12's
+first card lie at the game's place, to the pixel. The page 0xF compared has no award lines, so those were not compared.
+
+The timing of page 0xF was compared with a won match, captured on every update. The match was the tutorial's battle
+played as a normal one, with a thinking time of 0:01, no awards and the stamp 優, as the rank rule gives:
+
+- The fade in took 6 updates, as in the engine.
+- The page's first step came 3 updates after the fade's last. The engine had no wait there. It now waits 3 updates on
+  all three pages, because the game starts each by the same code (`FUN_000464e8`, `FUN_000469b4`, `FUN_000473b4`; read).
+- Counted from that step, the seconds changed after 82 updates, the verdict came after 123 and the doughnuts after 143.
+  The recorder logged 46 updates in battle state 1, the choice. The engine's page gives the same three numbers for a
+  choice time of 46 or 47 updates (worked out from its rules).
+- The doughnut count went from 19 to 24 as the "+5" appeared.
+- The page then stayed open to the end of the capture, about 770 updates. ✕ and START were pressed over and over, and
+  did nothing. ○ was not pressed.
+
+The window's code then ran a won match of its own, on the fixed clock without a window (ひたぎクラブ's first battle), to page
+0xF. The fade in took 6 updates, the first step came 3 updates after the fade's last, and the time counted up over 30
+updates, as in the game.
+
 A match's end also plays BGM entry 0x1A after a win or 0x1B after a loss (`FUN_00041534`;
 [audio-format.md](audio-format.md#how-the-game-plays-sound)).
 
@@ -777,7 +809,8 @@ The engine does not read or write saves yet.
 (`menu::Logo`), the main menu page (`menu::MainMenu`), the story list (`menu::StoryMenu`), the dialog (`menu::Dialog`:
 yes/no, or the list of 4 rows) and the button bar's layout (`menu::bar_layout`); the window code in
 `engine/src/main.rs` (`TitleScreen`, `LogoScreen`, `MainScreen`, `StoryScreen`, `After`, `dialog_draws`, `bar_draws`)
-draws them. Their texts have no outline, as in the game.
+draws them. The result pages are in `engine/src/result.rs` (`result::Page`). The menus' texts have no outline, as in the
+game; only the result page's award lines have one ([font-format.md](font-format.md#drawing)).
 
 `--menu --out DIR --frames N` renders the same screens without a window, one PNG for each game update; `--keys` gives
 the presses ([engine.md](engine.md)).
@@ -793,20 +826,19 @@ program. シングルモード opens its column. ストーリーモード opens 
 (port-only: character select is not there yet). The other items are refused (`not in the engine yet` is printed). ✕ at
 the items asks タイトルに戻ります… in the yes/no dialog, and はい goes back to the title.
 
-The story list: ←/→ choose, Z is ○, V is ✕, X is △ (refused: 暦語録選択 is not there yet). ○ asks "…を開始します。よろしいですか？", and はい
-plays the story's first battle (`--battle n:0`; the game runs sequence 21 there).
+The story list: ←/→ choose, Z is ○, V is ✕, X or C is △ (refused: 暦語録選択 is not there yet).
+○ asks "…を開始します。よろしいですか？", and はい plays the story's first battle (`--battle n:0`; the game runs sequence 21 there).
 
-Once a story's match is over, Z opens the list after a story battle over its last frame (`After`, `menu::Dialog::list`,
-[above](#after-a-story-battle)): ↑/↓ choose, Z is ○, V is ✕ (on the first two rows the list opens again on row 0, on the
-last two it asks as ○ does). 次へ plays the story's next battle (`--battle n:b+1`) and 再戦する the same battle again. 語録選択して…
-does the same (port-only: the deck editor is not there yet). The last two rows ask first, then open the story list on
-that story or the main menu. Esc during a story's match goes back to the story list (port-only). The engine's 勝利 / 敗北
-stands in for the game's result screens.
+Once a story's match is over, Z opens the result pages ([above](#after-a-story-battle)). Once page 0xF is done, Z opens
+the list after a story battle over it (`After`, `menu::Dialog::list`): ↑/↓ choose, Z is ○, V is ✕ (on the first two rows
+the list opens again on row 0, on the last two it asks as ○ does). 次へ plays the story's next battle (`--battle n:b+1`)
+and 再戦する the same battle again. 語録選択して… does the same (port-only: the deck editor is not there yet). The last two rows
+ask first, then open the story list on that story or the main menu. Esc during a story's match goes back to the story
+list (port-only).
 
 After a win in the tutorial or in a chapter's battle 3 (its last), the game shows no list: it shows its result pages,
-then the main menu (`FUN_00047df8`, read from the code; seen after chapter 1's battle 3 in test 93). Since test 93 the
-engine shows no list there either: after Z on its 勝利 and any after-movies, it fades to black over 6 updates and opens
-the main menu (`After::new` in `engine/src/main.rs`).
+then the main menu (`FUN_00047df8`, read from the code; seen after chapter 1's battle 3 in test 93). The engine shows no
+list there either: its last result page fades to black over 6 updates and the main menu opens.
 
 Before the next screen opens, the list fades to black over 6 updates, as `FUN_00097270(0.2, 1)` does. It then shows the
 fully black frame for one update, as the game did in test 93. The fade with no list does the same. The engine does not
@@ -824,15 +856,16 @@ anchors. It shows nothing and takes no key for its first updates (`menu::dialog_
 [above](#the-dialog-box-page-22); a unit test in `menu.rs` checks both), then opens with tone 3 (tests 84 and 93). The
 stories open as in a new game, the tutorial and ひたぎクラブ, the second marked new, and a chapter's first win of its battle
 3 opens the next, marked new (`menu::Progress`; shortcut: kept in memory for the session, as the engine has no saves).
-The cursor skips the closed stories. The engine clears a story's new mark when the story is started from はい, as the
-game does; no story has a rank stamp. Every page plays its `es_s_sys` tones, the same ids the game played in test 84,
-and the main menu and the story list play BGM entry 1. The main menu and the story list draw the button
-bar, its labels as wide as their advances; it opens as the page starts. Centred texts (the descriptions, the dialog's)
-follow the code's rule (`text_block`, [font-format.md](font-format.md#drawing)); test 84 compared them with captures.
-The main menu's skyline plays from frame 0 when the main menu opens and scrolls with its texture repeated: the engine
-repeats a sprite texture whose key has clamp word 0 and clamps the others, as `FUN_000f74a0` does (checked on the
-skyline in the window, 2026-12-10). The navigator's voices play as [above](#navigator-voices). The engine does not
-draw the main menu's "new" marks, a wallpaper or the first-visit dialogs yet.
+The cursor skips the closed stories. The engine clears a story's new mark when the story is started from はい, as the game
+does. It keeps each battle's rank for the session too, but the story list does not show the rank stamps yet. Every page
+plays its `es_s_sys` tones, the same ids the game played in test 84, and BGM entry 1 plays on the main menu and the
+story list. The main menu and the story list draw the button bar, its labels as wide as their advances; it opens as the
+page starts. Centred texts (the descriptions, the dialog's) follow the code's rule (`text_block`,
+[font-format.md](font-format.md#drawing)); test 84 compared them with captures. The main menu's skyline plays from frame
+0 when the main menu opens and scrolls with its texture repeated: the engine repeats a sprite texture whose key has
+clamp word 0 and clamps the others, as `FUN_000f74a0` does (checked on the skyline in the window, 2026-12-10). The
+navigator's voices play as [above](#navigator-voices). The engine does not draw the main menu's "new" marks, a wallpaper
+or the first-visit dialogs yet.
 
 The engine steps the pages 30 times a second, as the game's menus run (read). The window queues every non-repeat key
 press and release and delivers it at the start of a redraw once 2/30 s have passed (`App::keys`, `App::deliver`). This
@@ -864,9 +897,9 @@ In the one quit update that does not fit, the game shows the cursor's move one u
 sample's timing is a likely cause, not proven. In the four of the story's dialog, the cursor bar's glow and the "new"
 mark are at another point of their loop, which depends on how long the list was open.
 
-Known differences: the descriptions sit 1–2 pixels higher in the engine; the cause is not yet known. Their timing after
-the main menu's intro and after ○ differs too ([above](#the-main-menu-page-2)). Not compared: the page behind after the
-story dialog's いいえ, and what its はい does update by update.
+Known differences: the descriptions' timing after the main menu's intro and after ○ ([above](#the-main-menu-page-2)).
+Until test 102 the engine also drew the descriptions 1–2 pixels too high; [font-format.md](font-format.md#drawing) gives
+the cause. Not compared: the page behind after the story dialog's いいえ, and what its はい does update by update.
 
 Checked in a window (tests 74–76, 84 and 93), for what is drawn: test 74 matched the title's "press START button"
 screen within about 1 level, the idle main menu within 2–3 and the opened シングルモード within 2–5. Test 75 matched the idle
@@ -887,5 +920,4 @@ engine's main menu description rows sat 1 pixel higher than the game's and ended
 of the main menu and the story list placed every icon and label within 1 pixel of the game's.
 
 A script then played the tutorial from はじめから and lost it 0–2: the list after the loss opened, and 再戦する faded to black
-and played the tutorial's opening movie again. The path with no list after a won tutorial or battle 3 was not run
-(unit tests only). Not compared: the other stories' captures.
+and played the tutorial's opening movie again. Not compared: the other stories' captures.
